@@ -295,3 +295,45 @@ func TestEmptyMetadataLists(t *testing.T) {
 		t.Errorf("metadata lists = %+v, want empty", got.Metadata)
 	}
 }
+
+// Regression tests for the third review of PR #4.
+
+// TestStageAllReplacements: StageAll stages a file replaced by a directory
+// and a directory replaced by a file, and skips ignored files.
+func TestStageAllReplacements(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, ".gitignore", "*.tmp\n")
+	writeFile(t, w, "was-file", "a file")
+	writeFile(t, w, "was-dir/a.md", "a")
+	writeFile(t, w, "was-dir/sub/b.md", "b")
+	commitAll(t, w, "base")
+
+	removeFile(t, w, "was-file")
+	writeFile(t, w, "was-file/inner.md", "now a directory")
+	writeFile(t, w, "was-file/scratch.tmp", "ignored")
+	if err := os.RemoveAll(filepath.Join(w.Path(), "was-dir")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, w, "was-dir", "now a file")
+
+	if err := w.StageAll(ctx); err != nil {
+		t.Fatalf("StageAll: %v", err)
+	}
+	want := map[string]storage.FileStatus{
+		"was-file":          {Path: "was-file", Staged: storage.Deleted},
+		"was-file/inner.md": {Path: "was-file/inner.md", Staged: storage.Added},
+		"was-dir/a.md":      {Path: "was-dir/a.md", Staged: storage.Deleted},
+		"was-dir/sub/b.md":  {Path: "was-dir/sub/b.md", Staged: storage.Deleted},
+		"was-dir":           {Path: "was-dir", Staged: storage.Added},
+	}
+	if got := statusMap(t, w); !reflect.DeepEqual(got, want) {
+		t.Errorf("status:\n got %v\nwant %v", got, want)
+	}
+	if _, err := w.Commit(ctx, storage.CommitRequest{Message: "swap", Author: testAuthor}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if st := statusMap(t, w); len(st) != 0 {
+		t.Errorf("status after commit = %v", st)
+	}
+	fsck(t, r)
+}

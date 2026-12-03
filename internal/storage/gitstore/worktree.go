@@ -153,11 +153,14 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 }
 
 // stageMatching stages every change that status reports under one of the
-// given paths: deletions are removed from the index, and other changes are
-// added file by file. Working from status covers deleted directories and
-// files replaced by directories, which go-git's directory add does not, and
-// skips ignored files, as git add does. The caller holds the lock.
+// given paths. Deletions are removed from the index first: go-git's add
+// fails on index entries whose parent became a file, and its directory add
+// does not stage deletions. Other changes are then added: all at once with
+// go-git's add-all when rels is ["."], which is much faster than adding
+// files one by one, and file by file otherwise. Ignored files are skipped,
+// as git add does. The caller holds the lock.
 func (w *WorkTree) stageMatching(rels []string) error {
+	all := len(rels) == 1 && rels[0] == "."
 	st, err := w.files.Status()
 	if err != nil {
 		return fmt.Errorf("stage: %w", err)
@@ -201,9 +204,17 @@ func (w *WorkTree) stageMatching(rels []string) error {
 			return fmt.Errorf("stage: %w", err)
 		}
 	}
+	if all {
+		if err := w.files.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+			return fmt.Errorf("stage: %w", err)
+		}
+		return nil
+	}
 	for _, path := range added {
-		// Path without All: go-git ignores Path when All is set
-		if err := w.files.AddWithOptions(&git.AddOptions{Path: path}); err != nil {
+		// Path without All: go-git ignores Path when All is set. status was
+		// computed above and lists no ignored files, so skip go-git's own
+		// status check, which would run once per file.
+		if err := w.files.AddWithOptions(&git.AddOptions{Path: path, SkipStatus: true}); err != nil {
 			return fmt.Errorf("stage %s: %w", path, err)
 		}
 	}
@@ -214,9 +225,10 @@ func (w *WorkTree) stageMatching(rels []string) error {
 // separator. p must name a file or directory that exists in the work tree
 // or in the index, so that deletions can be staged.
 func (w *WorkTree) checkPathspec(p string) (string, error) {
-	// filepath.Clean turns "" into ".", which would mean everything
-	if p == "" {
-		return "", fmt.Errorf("stage: empty path")
+	// filepath.Clean turns "" into ".", which would mean everything, and
+	// Windows strips trailing spaces, so "   " would name the work tree root
+	if strings.TrimSpace(p) == "" {
+		return "", fmt.Errorf("stage %q: empty path", p)
 	}
 	if filepath.IsAbs(p) {
 		return "", fmt.Errorf("stage %s: path must be relative to the work tree", p)
@@ -246,7 +258,7 @@ func (w *WorkTree) StageAll(ctx context.Context) error {
 		return err
 	}
 	return w.repo.withLock(func() error {
-		if err := w.files.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		if err := w.stageMatching([]string{"."}); err != nil {
 			return fmt.Errorf("stage all: %w", err)
 		}
 		return nil
