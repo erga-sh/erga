@@ -49,9 +49,10 @@ flowchart TB
 | `internal/capsule` | capsule export, import, inspection, and `HANDOFF.md` generation | `repository`, `task`, `session`, `privacy` |
 | `internal/recovery` | restore, reset, revert, and reflog semantics | `repository`, `storage` |
 | `internal/privacy` | secret detection and redaction | standard library only |
+| `internal/lock` | the repository lock file (`.erga/lock`) | standard library only |
 | `internal/transport` | remotes, fetch, and push | `repository`, `storage`, `privacy` |
 
-`internal/cli`, `internal/session`, `internal/privacy`, and `internal/code` are additions to the initial repository sketch. they keep command handling out of the domain packages and avoid import cycles between `agent`, `capsule`, and `transport`.
+`internal/cli`, `internal/session`, `internal/privacy`, `internal/code`, and `internal/lock` are additions to the initial repository sketch. they keep command handling out of the domain packages and avoid import cycles between `agent`, `capsule`, and `transport`.
 
 packages are created when the first code that needs them is written, not before.
 
@@ -90,7 +91,13 @@ packages are created when the first code that needs them is written, not before.
 
 ## storage strategy
 
-[ADR-0003](adr/0003-storage-architecture.md) decides a dedicated Git object database at `.erga/store/`, implemented with go-git behind a `storage` interface, so that another backend can replace it without changes outside `internal/storage`. the first M1 issue is a prototype that confirms the library before any dependent code is merged.
+[ADR-0003](adr/0003-storage-architecture.md) decides a dedicated Git object database at `.erga/store/`, implemented with go-git behind a `storage` interface, so that another backend can replace it without changes outside `internal/storage`. the storage prototype ([#3](https://github.com/erga-sh/erga/issues/3)) confirmed go-git v5 for this design. its findings:
+
+- the store is a bare repository; `git.Open` with a separate work tree file system works without a `.git` file in the work tree.
+- the index is kept outside the store, at `.erga/index`, by wrapping go-git's storage. this is what makes the index per work tree. `HEAD` still lives in the store while there is one work tree; callers reach it only through the work tree.
+- in the prototype, every storage write takes the repository lock itself. when `internal/repository` needs to hold the lock across several steps (for example, validate and then commit), the storage API will accept a held lock instead.
+- go-git's transport for remotes on a local path runs the `git-upload-pack` and `git-receive-pack` executables. SSH and HTTPS remotes need no Git installation. M5 decides whether local-path remotes need an in-process alternative.
+- go-git cannot clone a repository whose `HEAD` names a branch that does not exist. M5 must handle remotes created by other tools.
 
 on-disk layout (ADR-0003, ADR-0005):
 

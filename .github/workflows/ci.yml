@@ -27,6 +27,9 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test -race ./...
+        env:
+          # interoperability tests with the git executable must not be skipped in CI
+          ERGA_REQUIRE_GIT: "1"
 
   lint:
     runs-on: ubuntu-latest

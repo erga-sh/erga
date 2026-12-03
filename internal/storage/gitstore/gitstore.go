@@ -1,0 +1,371 @@
+// Package gitstore implements storage.Store with a bare Git repository,
+// using go-git. See docs/adr/0003-storage-architecture.md.
+//
+// It is the only package that may import go-git. Its API uses the types of
+// package storage only.
+package gitstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/go-git/go-billy/v5/osfs"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/storer"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+
+	"github.com/erga-sh/erga/internal/lock"
+	"github.com/erga-sh/erga/internal/storage"
+)
+
+// Names inside the erga directory. See docs/ARCHITECTURE.md.
+const (
+	storeDir  = "store"
+	workDir   = "work"
+	indexFile = "index"
+	lockFile  = "lock"
+)
+
+// DefaultBranch is the branch HEAD points to in a new repository.
+const DefaultBranch = "main"
+
+// Repo is an erga repository backed by a bare Git store.
+type Repo struct {
+	dir string
+	fs  *filesystem.Storage
+	git *git.Repository
+}
+
+var _ storage.Store = (*Repo)(nil)
+
+// Init creates a repository in dir, the erga directory (usually ".erga"),
+// with an empty store and an empty default work tree.
+func Init(ctx context.Context, dir string) (*Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("init: %w", err)
+	}
+	storePath := filepath.Join(dir, storeDir)
+	// Mkdir fails if the store exists, so two concurrent inits cannot both
+	// succeed.
+	if err := os.Mkdir(storePath, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("init: repository already exists in %s", dir)
+		}
+		return nil, fmt.Errorf("init: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, workDir), 0o755); err != nil {
+		return nil, fmt.Errorf("init: %w", err)
+	}
+	st := newStorage(storePath)
+	_, err := git.InitWithOptions(st, nil, git.InitOptions{
+		DefaultBranch: plumbing.NewBranchReferenceName(DefaultBranch),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init store: %w", err)
+	}
+	// the repository exists: cancelling now must not report a failure
+	return Open(context.WithoutCancel(ctx), dir)
+}
+
+// Open opens the repository in dir, the erga directory. It returns an error
+// wrapping storage.ErrNotFound if dir holds no repository.
+func Open(ctx context.Context, dir string) (*Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	storePath := filepath.Join(dir, storeDir)
+	if _, err := os.Stat(storePath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: no erga repository in %s", storage.ErrNotFound, dir)
+		}
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	st := newStorage(storePath)
+	g, err := git.Open(st, nil)
+	if err != nil {
+		if errors.Is(err, git.ErrRepositoryNotExists) {
+			return nil, fmt.Errorf("%w: no erga repository in %s", storage.ErrNotFound, dir)
+		}
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	return &Repo{dir: dir, fs: st, git: g}, nil
+}
+
+func newStorage(path string) *filesystem.Storage {
+	return filesystem.NewStorage(osfs.New(path), cache.NewObjectLRUDefault())
+}
+
+// StorePath returns the path of the bare Git store.
+func (r *Repo) StorePath() string { return filepath.Join(r.dir, storeDir) }
+
+// withLock runs fn while holding the repository lock.
+func (r *Repo) withLock(fn func() error) (err error) {
+	l, err := lock.Acquire(filepath.Join(r.dir, lockFile))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, l.Release())
+	}()
+	return fn()
+}
+
+// Commit implements storage.Store.
+func (r *Repo) Commit(ctx context.Context, id storage.ID) (storage.Commit, error) {
+	if err := ctx.Err(); err != nil {
+		return storage.Commit{}, err
+	}
+	h, err := toHash(id)
+	if err != nil {
+		return storage.Commit{}, err
+	}
+	c, err := object.GetCommit(r.fs, h)
+	if err != nil {
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			return storage.Commit{}, fmt.Errorf("%w: commit %s", storage.ErrNotFound, id)
+		}
+		return storage.Commit{}, fmt.Errorf("read commit %s: %w", id, err)
+	}
+	return fromCommit(c)
+}
+
+// Resolve implements storage.Store.
+func (r *Repo) Resolve(ctx context.Context, name storage.RefName) (storage.ID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ref, err := storer.ResolveReference(r.fs, plumbing.ReferenceName(name))
+	if err != nil {
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return "", fmt.Errorf("%w: ref %s", storage.ErrNotFound, name)
+		}
+		return "", fmt.Errorf("resolve %s: %w", name, err)
+	}
+	h, err := r.peel(ref.Hash())
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", name, err)
+	}
+	return storage.ID(h.String()), nil
+}
+
+// Refs implements storage.Store.
+func (r *Repo) Refs(ctx context.Context, prefix string) ([]storage.Ref, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	iter, err := r.fs.IterReferences()
+	if err != nil {
+		return nil, fmt.Errorf("list refs: %w", err)
+	}
+	var refs []storage.Ref
+	err = iter.ForEach(func(ref *plumbing.Reference) error {
+		name := ref.Name().String()
+		if ref.Type() != plumbing.HashReference || !strings.HasPrefix(name, "refs/") || !strings.HasPrefix(name, prefix) {
+			return nil
+		}
+		h, err := r.peel(ref.Hash())
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		refs = append(refs, storage.Ref{Name: storage.RefName(name), Target: storage.ID(h.String())})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list refs: %w", err)
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })
+	return refs, nil
+}
+
+// UpdateRef implements storage.Store.
+func (r *Repo) UpdateRef(ctx context.Context, name storage.RefName, target, old storage.ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateRefName(name); err != nil {
+		return err
+	}
+	h, err := toHash(target)
+	if err != nil {
+		return err
+	}
+	if _, err := r.Commit(ctx, target); err != nil {
+		return fmt.Errorf("update %s: %w", name, err)
+	}
+	return r.withLock(func() error {
+		if err := r.checkRef(name, old); err != nil {
+			return err
+		}
+		if err := r.checkNameConflict(name); err != nil {
+			return err
+		}
+		if err := r.fs.SetReference(plumbing.NewHashReference(plumbing.ReferenceName(name), h)); err != nil {
+			return fmt.Errorf("update %s: %w", name, err)
+		}
+		return nil
+	})
+}
+
+// DeleteRef implements storage.Store.
+func (r *Repo) DeleteRef(ctx context.Context, name storage.RefName, old storage.ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateRefName(name); err != nil {
+		return err
+	}
+	if old == "" {
+		return fmt.Errorf("delete %s: the expected current value is required", name)
+	}
+	return r.withLock(func() error {
+		if err := r.checkRef(name, old); err != nil {
+			return err
+		}
+		if err := r.fs.RemoveReference(plumbing.ReferenceName(name)); err != nil {
+			return fmt.Errorf("delete %s: %w", name, err)
+		}
+		return nil
+	})
+}
+
+// checkRef reports storage.ErrRefChanged unless name currently points at
+// want. An empty want means the ref must not exist. The caller holds the lock.
+func (r *Repo) checkRef(name storage.RefName, want storage.ID) error {
+	ref, err := r.fs.Reference(plumbing.ReferenceName(name))
+	switch {
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		if want != "" {
+			return fmt.Errorf("%w: %s does not exist, expected %s", storage.ErrRefChanged, name, want)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	if ref.Type() != plumbing.HashReference {
+		return fmt.Errorf("%w: %s is a symbolic ref", storage.ErrRefChanged, name)
+	}
+	peeled, err := r.peel(ref.Hash())
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	got := storage.ID(peeled.String())
+	if got != want {
+		if want == "" {
+			return fmt.Errorf("%w: %s already exists", storage.ErrRefChanged, name)
+		}
+		return fmt.Errorf("%w: %s is %s, expected %s", storage.ErrRefChanged, name, got, want)
+	}
+	return nil
+}
+
+// checkNameConflict reports storage.ErrRefNameConflict if creating name
+// would conflict with an existing ref: one ref cannot be a path prefix of
+// another, as in refs/heads/topic and refs/heads/topic/sub. The file system
+// prevents this for loose refs only, so it is checked here for packed refs
+// too. The caller holds the lock.
+func (r *Repo) checkNameConflict(name storage.RefName) error {
+	iter, err := r.fs.IterReferences()
+	if err != nil {
+		return fmt.Errorf("list refs: %w", err)
+	}
+	n := string(name)
+	return iter.ForEach(func(ref *plumbing.Reference) error {
+		other := ref.Name().String()
+		if strings.HasPrefix(n, other+"/") || strings.HasPrefix(other, n+"/") {
+			return fmt.Errorf("%w: %s conflicts with existing ref %s", storage.ErrRefNameConflict, n, other)
+		}
+		return nil
+	})
+}
+
+// checkUnbornBranch reports storage.ErrRefNameConflict if branch does not
+// exist yet and creating it would conflict with an existing ref. The caller
+// holds the lock.
+func (r *Repo) checkUnbornBranch(branch storage.RefName) error {
+	_, err := r.fs.Reference(plumbing.ReferenceName(branch))
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return r.checkNameConflict(branch)
+	}
+	return err
+}
+
+// peel follows annotated tag objects from h to the commit they tag.
+func (r *Repo) peel(h plumbing.Hash) (plumbing.Hash, error) {
+	for range 16 {
+		obj, err := r.fs.EncodedObject(plumbing.AnyObject, h)
+		if err != nil {
+			if errors.Is(err, plumbing.ErrObjectNotFound) {
+				return plumbing.ZeroHash, fmt.Errorf("%w: object %s", storage.ErrNotFound, h)
+			}
+			return plumbing.ZeroHash, err
+		}
+		switch obj.Type() {
+		case plumbing.CommitObject:
+			return h, nil
+		case plumbing.TagObject:
+			tag, err := object.DecodeTag(r.fs, obj)
+			if err != nil {
+				return plumbing.ZeroHash, err
+			}
+			h = tag.Target
+		default:
+			return plumbing.ZeroHash, fmt.Errorf("object %s is a %s, not a commit", h, obj.Type())
+		}
+	}
+	return plumbing.ZeroHash, fmt.Errorf("tag chain at %s is too long", h)
+}
+
+func validateRefName(name storage.RefName) error {
+	if !strings.HasPrefix(string(name), "refs/") {
+		return fmt.Errorf("invalid ref name %q: must start with refs/", name)
+	}
+	if err := plumbing.ReferenceName(name).Validate(); err != nil {
+		return fmt.Errorf("invalid ref name %q: %w", name, err)
+	}
+	return nil
+}
+
+func toHash(id storage.ID) (plumbing.Hash, error) {
+	if !plumbing.IsHash(string(id)) {
+		return plumbing.ZeroHash, fmt.Errorf("invalid object id %q", id)
+	}
+	return plumbing.NewHash(string(id)), nil
+}
+
+func fromCommit(c *object.Commit) (storage.Commit, error) {
+	msg, meta, err := decodeMessage(c.Message)
+	if err != nil {
+		return storage.Commit{}, fmt.Errorf("commit %s: %w", c.Hash, err)
+	}
+	out := storage.Commit{
+		ID:        storage.ID(c.Hash.String()),
+		Tree:      storage.ID(c.TreeHash.String()),
+		Author:    fromSignature(c.Author),
+		Committer: fromSignature(c.Committer),
+		Message:   msg,
+		Metadata:  meta,
+	}
+	for _, p := range c.ParentHashes {
+		out.Parents = append(out.Parents, storage.ID(p.String()))
+	}
+	return out, nil
+}
+
+func fromSignature(s object.Signature) storage.Signature {
+	return storage.Signature{Name: s.Name, Email: s.Email, When: s.When}
+}
+
+func toSignature(s storage.Signature) *object.Signature {
+	return &object.Signature{Name: s.Name, Email: s.Email, When: s.When}
+}
