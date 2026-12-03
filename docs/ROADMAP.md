@@ -1,0 +1,159 @@
+# roadmap
+
+status: draft.
+
+each milestone ends in something a user can run. each one is split into GitHub issues before work starts. see [issue guidelines](#issue-guidelines).
+
+## overview
+
+```mermaid
+flowchart LR
+    M0[M0 foundation] --> M1[M1 core version control]
+    M1 --> M2[M2 agent integration]
+    M2 --> M3[M3 portable work]
+    M1 --> M4[M4 branching and recovery]
+    M3 --> M5[M5 remote collaboration]
+    M4 --> M5
+    M4 --> M6[M6 advanced version control]
+    M5 --> M7[M7 erga registry]
+```
+
+most of M4 depends only on M1, so it can run in parallel with M2 and M3 when there is capacity. only `--code` recovery from snapshots waits for M2's snapshot design.
+
+## M0: project foundation
+
+**goal:** every agent that works on erga has the same understanding of what to build and how.
+
+scope: vision, core specifications, architecture, roadmap, initial ADRs, threat model draft, development guidelines, Go module, CI.
+
+acceptance criteria:
+
+- [ ] VISION, CORE, CLI, CAPSULE, AGENT, ARCHITECTURE, ROADMAP, and THREAT_MODEL documents exist and do not contradict each other.
+- [ ] ADR-0003 (storage), ADR-0004 (relationship to source code), and ADR-0005 (work tree) are accepted or replaced.
+- [ ] `go build ./...`, `go test ./...`, and lint pass in CI on every pull request.
+- [ ] `erga version` and `erga help` work.
+
+## M1: core version control
+
+**goal:** a single person can version task state locally, with Git-like commands.
+
+scope: the storage prototype, `init`, `status`, `add`, `commit`, `log`, `show`, `diff`, `config`, the repository lock, the storage backend from ADR-0003, and JSON schemas for `task.json` and `artifacts.json`.
+
+depends on: ADR-0003, ADR-0004, ADR-0005 accepted. the first issue is the storage prototype defined in ADR-0003; no other storage-dependent code is merged before it passes.
+
+acceptance criteria:
+
+- [ ] the storage prototype passes, including interoperability with the `git` executable.
+- [ ] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests.
+- [ ] commits record the code reference when the repository is inside a Git working tree, and `status`, `log`, and `show` say whether it is recoverable.
+- [ ] every fixture in `spec/schemas/examples/` gets the same verdict from the JSON Schema and from the Go validator.
+- [ ] when `git` is not installed, commands still work without code features and say so.
+- [ ] `--json` output is available for `status`, `log`, `show`, and `version`.
+- [ ] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message.
+- [ ] works on macOS, Linux, and Windows in CI.
+
+demo: initialize a repository inside an existing project, edit `task.md` and `plan.md` across several commits, and inspect the history with `log`, `show`, and `diff`.
+
+## M2: agent integration
+
+**goal:** work done by Claude Code and Codex is captured automatically and linked to task history.
+
+scope: adapter contract, `generic`, `claude-code`, and `codex` adapters, the work protocol, `agent list`, `agent setup`, `capture`, `session list`, `session show`, and the design and prototype of code snapshots (ADR-0004).
+
+depends on: M1, and [THREAT_MODEL.md](THREAT_MODEL.md) reviewed, because this milestone starts storing transcripts.
+
+acceptance criteria:
+
+- [ ] `spec/adapters/claude-code.md` and `spec/adapters/codex.md` are written and cite the vendor documentation they were verified against.
+- [ ] `erga agent setup <agent>` installs the work protocol and, where supported, hooks; running it twice changes nothing.
+- [ ] sessions from both agents are captured, normalized, and linked to the next commit.
+- [ ] each adapter passes the conformance suite using sanitized fixtures.
+- [ ] `spec/CODE.md` specifies code snapshots, and a prototype answers the questions listed in ADR-0004.
+
+demo: work on a task in Claude Code; checkpoints appear in `erga log` with linked sessions, without manual commands.
+
+## M3: portable work
+
+**goal:** a task started with one agent is continued by another. this is the first meaningful product demo.
+
+scope: `handoff`, `capsule export`, `capsule import`, `capsule inspect`, redaction, code snapshots on checkpoint and handoff commits, `antigravity` and `ollama` adapters.
+
+depends on: M2.
+
+acceptance criteria:
+
+- [ ] a capsule exported by erga can be extracted with `tar` and understood from `HANDOFF.md` alone.
+- [ ] import verifies digests and rejects every case listed in [spec/CAPSULE.md](../spec/CAPSULE.md#safety-on-import), with tests.
+- [ ] export never includes sessions unless asked, and always reports redaction findings.
+- [ ] `erga handoff --to <agent> --launch` starts Claude Code or Codex on the brief.
+- [ ] a handoff taken while the code had uncommitted changes records a code snapshot, and the receiving agent on the same machine continues from exactly that code.
+
+demo: start a task in Claude Code, hand it off with uncommitted code, and finish it in Codex on the same machine; then export a capsule and finish it with a local model.
+
+## M4: branching and recovery
+
+**goal:** try alternative approaches and return to an earlier state safely.
+
+scope: `task new`, `task list`, `branch`, `switch`, `checkout`, `restore`, `reset`, `revert`, `reflog`, `tag`, and `--code` recovery from commits and code snapshots.
+
+acceptance criteria:
+
+- [ ] recovery semantics are specified in `spec/RECOVERY.md` before implementation, including what is and is not restored.
+- [ ] every command that moves a ref writes a reflog entry, and `reflog` can recover a commit lost by `reset`.
+- [ ] `--code` refuses by default to run when the code repository has any uncommitted changes, and leaves both repositories consistent when it fails halfway.
+- [ ] `--code` verifies the code repository's identity before changing it; a repository that only matches by path is refused.
+- [ ] `branch` keeps the task id; only `task new` creates one, as a parentless branch.
+- [ ] `task new` and `switch` refuse to discard uncommitted work.
+
+depends on: M1, and M2's code snapshot design for `--code` from snapshots.
+
+demo: run the same task on two branches, one agent after the other, discard the worse branch, and recover it again from the reflog.
+
+## M5: remote collaboration
+
+**goal:** continue a task on another computer.
+
+scope: `remote`, `clone`, `fetch`, `pull`, `push`, and a remote protocol based on the storage decision.
+
+depends on: M3, M4.
+
+acceptance criteria:
+
+- [ ] remote semantics are specified in `spec/REMOTE.md` before implementation.
+- [ ] a task pushed from one machine is cloned and continued on another, with history.
+- [ ] `push` never transfers sessions unless explicitly requested, scans every blob it sends, and refuses to send a secret found anywhere in history.
+- [ ] code snapshots can be moved to another machine by an explicit command, and a code reference resolves the code repository by identity, not by path.
+- [ ] verified end to end with a remote hosted on a cloud machine (for example AWS) and with a private Git hosting provider, if ADR-0003 makes that possible.
+
+## M6: advanced version control
+
+**goal:** combine and compare lines of work.
+
+scope: `merge`, `cherry-pick`, task-aware conflict resolution, `compare`.
+
+depends on: M4.
+
+acceptance criteria:
+
+- [ ] merging or cherry-picking between different tasks is rejected by default.
+- [ ] merge semantics for each task file are specified before implementation. for example, `decisions.md` combines both sides, and conflicting `task.json` status values require a choice.
+- [ ] `compare` reports, for two branches of the same task: status, steps completed, decisions, agents and models used, and token usage where captured.
+
+## M7: erga registry
+
+**goal:** share, discover, and reuse work across teams and organizations.
+
+scope: to be specified. likely: private organization repositories, search, permissions, and reusable task templates. this is the first milestone that may require hosted infrastructure, and it lives in a separate repository if it does.
+
+depends on: M5.
+
+## later
+
+- **work trees:** several work trees over one store, each with its own `HEAD` and index, so that agents can work on several tasks or branches in parallel. M1 to M4 must not prevent this (ADR-0005).
+
+## issue guidelines
+
+- one issue should be completable by one agent in one session, without waiting for another open issue.
+- each issue links the specification section it implements and states acceptance criteria that a test can check.
+- issues that would decide an open question are design issues: their output is a proposed ADR or a specification change, not code.
+- label every issue with its milestone (`M1`, `M2`, …) and its area (`cli`, `storage`, `task`, `agent`, `capsule`, `recovery`, `transport`, `docs`).
