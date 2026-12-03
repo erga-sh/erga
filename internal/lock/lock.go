@@ -40,10 +40,27 @@ func Acquire(path string) (*Lock, error) {
 
 // Release removes the lock.
 func (l *Lock) Release() error {
-	if err := os.Remove(l.path); err != nil {
+	if err := Retry(func() error { return os.Remove(l.path) }); err != nil {
 		return fmt.Errorf("release lock: %w", err)
 	}
 	return nil
+}
+
+// Retry runs fn until it succeeds or about one second has passed. On
+// Windows, removing or replacing a file fails while another process has it
+// open, for example while a concurrent command reads the lock to report its
+// holder. Such failures are transient; on other systems fn succeeds at once.
+func Retry(fn func() error) error {
+	var err error
+	for delay := time.Millisecond; ; delay *= 2 {
+		if err = fn(); err == nil || errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if delay > 512*time.Millisecond {
+			return err
+		}
+		time.Sleep(delay)
+	}
 }
 
 func heldError(path string) error {

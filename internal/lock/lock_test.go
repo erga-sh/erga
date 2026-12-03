@@ -50,3 +50,27 @@ func TestStaleLockIsReportedNotRemoved(t *testing.T) {
 		t.Errorf("stale lock was removed: %v", err)
 	}
 }
+
+func TestRetry(t *testing.T) {
+	calls := 0
+	err := Retry(func() error {
+		calls++
+		if calls < 3 {
+			return errors.New("transient")
+		}
+		return nil
+	})
+	if err != nil || calls != 3 {
+		t.Errorf("Retry = %v after %d calls, want success after 3", err, calls)
+	}
+
+	calls = 0
+	if err := Retry(func() error { calls++; return os.ErrNotExist }); !errors.Is(err, os.ErrNotExist) || calls != 1 {
+		t.Errorf("Retry on ErrNotExist = %v after %d calls, want it returned at once", err, calls)
+	}
+
+	calls = 0
+	if err := Retry(func() error { calls++; return errors.New("permanent") }); err == nil || calls < 5 {
+		t.Errorf("Retry on a permanent error = %v after %d calls", err, calls)
+	}
+}

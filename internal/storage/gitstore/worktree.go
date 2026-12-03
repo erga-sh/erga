@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 
+	"github.com/erga-sh/erga/internal/lock"
 	"github.com/erga-sh/erga/internal/storage"
 )
 
@@ -290,7 +291,8 @@ func (s *indexStorage) SetIndex(idx *index.Index) (err error) {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("write index: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
+	// on Windows, replacing the index fails while a reader has it open
+	if err := lock.Retry(func() error { return os.Rename(tmp.Name(), s.path) }); err != nil {
 		return fmt.Errorf("write index: %w", err)
 	}
 	return nil
