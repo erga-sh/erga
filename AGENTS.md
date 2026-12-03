@@ -12,7 +12,28 @@ erga is a local-first, agent-agnostic version control system for agentic work. t
 
 ## source of truth
 
-read `docs/VISION.md` and the relevant accepted specifications and architecture decision records (ADRs) before changing behavior. treat missing specifications as open questions. flag contradictions instead of resolving them silently.
+before implementing any change, read the relevant specifications and architecture decision records (ADRs) before changing behavior.
+
+- docs/VISION.md
+- docs/ARCHITECTURE.md
+- docs/ROADMAP.md
+- spec/
+- docs/adr/
+
+do not silently resolve contradictory specifications. identify the conflict and request a decision.
+
+## development principles
+
+- prefer simplicity over premature abstraction.
+- follow git semantics wherever applicable.
+- keep the core independent of agent vendors and cloud providers.
+- local-first functionality must not require a cloud account.
+- do not introduce distributed infrastructure without a demonstrated requirement.
+- treat task state, agent sessions, and source code as distinct concepts.
+- never store credentials or secrets in commits, capsules, or shared repositories.
+- do not claim that external side effects can be automatically reversed.
+- avoid modifying unrelated components.
+- do not introduce dependencies without justification.
 
 ## design and implementation
 
@@ -28,7 +49,25 @@ read `docs/VISION.md` and the relevant accepted specifications and architecture 
 ## workflow
 
 1. state the task and acceptance criteria.
-2. read the relevant documents and identify unresolved decisions.
-3. for design work, compare alternatives and record tradeoffs. seek a decision before coding dependent behavior.
-4. for implementation work, make the smallest complete change, test it, and update the related documents.
-5. record material decisions, validation, limitations, and next steps in existing repository documents or the pull request.
+2. read the relevant documents and identify acceptance criteria.
+3. identify unresolved decisions and architectural implications.
+4. for design work, compare alternatives and record tradeoffs. seek a decision before coding dependent behavior.
+5. for implementation work, make the smallest complete change, write and execute relevant tests. review the implementation against the specification. update affected documentation.
+6. summarize changes, decisions, validation, limitations and next steps.
+
+## definition of done
+
+- acceptance criteria are satisfied.
+- relevant tests pass.
+- existing functionality is not broken.
+- specifications and implementation remain consistent.
+- security and privacy implications are considered.
+- important architectural decisions are documented.
+
+## agent independence
+
+do not assume that future work will be performed by the same agent or model.
+
+persist relevant decisions, progress, evidence, and pending work in repository artifacts rather than relying on conversation history.
+
+erga should eventually be used to develop erga itself.
