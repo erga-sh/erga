@@ -22,16 +22,18 @@ most of M4 depends only on M1, so it can run in parallel with M2 and M3 when the
 
 ## M0: project foundation
 
+status: done ([#2](https://github.com/erga-sh/erga/pull/2)).
+
 **goal:** every agent that works on erga has the same understanding of what to build and how.
 
 scope: vision, core specifications, architecture, roadmap, initial ADRs, threat model draft, development guidelines, Go module, CI.
 
 acceptance criteria:
 
-- [ ] VISION, CORE, CLI, CAPSULE, AGENT, ARCHITECTURE, ROADMAP, and THREAT_MODEL documents exist and do not contradict each other.
-- [ ] ADR-0003 (storage), ADR-0004 (relationship to source code), and ADR-0005 (work tree) are accepted or replaced.
-- [ ] `go build ./...`, `go test ./...`, and lint pass in CI on every pull request.
-- [ ] `erga version` and `erga help` work.
+- [x] VISION, CORE, CLI, CAPSULE, AGENT, ARCHITECTURE, ROADMAP, and THREAT_MODEL documents exist and do not contradict each other.
+- [x] ADR-0003 (storage), ADR-0004 (relationship to source code), and ADR-0005 (work tree) are accepted or replaced.
+- [x] `go build ./...`, `go test ./...`, and lint pass in CI on every pull request.
+- [x] `erga version` and `erga help` work.
 
 ## M1: core version control
 
@@ -43,16 +45,29 @@ depends on: ADR-0003, ADR-0004, ADR-0005 accepted. the first issue is the storag
 
 acceptance criteria:
 
-- [ ] the storage prototype passes, including interoperability with the `git` executable.
+- [x] the storage prototype passes, including interoperability with the `git` executable ([#3](https://github.com/erga-sh/erga/issues/3), [#4](https://github.com/erga-sh/erga/pull/4)).
 - [ ] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests.
-- [ ] commits record the code reference when the repository is inside a Git working tree, and `status`, `log`, and `show` say whether it is recoverable.
+- [ ] commits record the complete code reference, including identity hints and location, when the repository is inside a Git working tree, and `status`, `log`, and `show` say whether it is recoverable and available.
 - [ ] every fixture in `spec/schemas/examples/` gets the same verdict from the JSON Schema and from the Go validator.
 - [ ] when `git` is not installed, commands still work without code features and say so.
+- [ ] an end-to-end test runs the whole local workflow with the real binary: `init`, edit task files, `status`, `add`, `commit`, `log`, `show`, `diff`.
+- [ ] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation.
 - [ ] `--json` output is available for `status`, `log`, `show`, and `version`.
 - [ ] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message.
 - [ ] works on macOS, Linux, and Windows in CI.
 
 demo: initialize a repository inside an existing project, edit `task.md` and `plan.md` across several commits, and inspect the history with `log`, `show`, and `diff`.
+
+issue order. issues that change the same interface are not independent: #5, #7, #11, and #12 all touch `internal/storage`, and the command issues share `internal/cli`. agents work in separate Git worktrees and rebase in this order:
+
+| step | issues | merges after |
+|---|---|---|
+| 1 | [#5](https://github.com/erga-sh/erga/issues/5) storage lock, with [#6](https://github.com/erga-sh/erga/issues/6) task, [#8](https://github.com/erga-sh/erga/issues/8) test harness ADR, [#9](https://github.com/erga-sh/erga/issues/9) CLI foundation in parallel | — |
+| 2 | [#7](https://github.com/erga-sh/erga/issues/7) code references, [#11](https://github.com/erga-sh/erga/issues/11) revisions, [#12](https://github.com/erga-sh/erga/issues/12) contents and diffs | #5 |
+| 3 | [#10](https://github.com/erga-sh/erga/issues/10) repository | #5, #6, #7, #9 |
+| 4 | [#13](https://github.com/erga-sh/erga/issues/13) `init` and `config`, then [#15](https://github.com/erga-sh/erga/issues/15) `add` and `commit` | #8, #10, #12 |
+| 5 | [#14](https://github.com/erga-sh/erga/issues/14) `status`, [#16](https://github.com/erga-sh/erga/issues/16) `log` and `show`, [#17](https://github.com/erga-sh/erga/issues/17) `diff` | #15, #11, #12 |
+| 6 | [#18](https://github.com/erga-sh/erga/issues/18) end-to-end workflow test and dogfooding | all of the above |
 
 ## M2: agent integration
 

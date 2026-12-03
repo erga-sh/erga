@@ -39,8 +39,8 @@ flowchart TB
 | `cmd/erga` | process entry point: parses nothing itself, calls `cli.Run` | `internal/cli` |
 | `internal/cli` | commands, flags, help, human and JSON output, exit codes | every domain package |
 | `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `task`, `session` |
-| `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library only |
-| `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, the Git library |
+| `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library and `lock` only |
+| `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, `lock`, the Git library |
 | `internal/code` | the associated code repository: discovery, code references, exclusion, and later snapshots (ADR-0004); uses the `git` executable | standard library only |
 | `internal/task` | the task model, `task.json` and `artifacts.json` validation, task file templates | standard library only |
 | `internal/session` | the normalized session model, reading and writing JSON Lines | standard library only |
@@ -63,7 +63,7 @@ packages are created when the first code that needs them is written, not before.
 - only `internal/code` runs the `git` executable, and only against the code repository, never against the erga store.
 - the work tree path and per-work-tree state (`HEAD`, index) belong to a repository handle, never to global constants, so that more work trees can be added later.
 - adapters depend on `agent` and `session` only. the core never imports a specific adapter, except the registry that lists the built-in ones.
-- no package other than `transport` opens network connections.
+- no package other than `transport` opens network connections. one exception exists until M5: `gitstore` has push, fetch, and clone functions from the storage prototype, which only tests call. M5 moves remote operations behind `transport`.
 - functions that do input and output take a `context.Context` as their first argument.
 
 ## data flows

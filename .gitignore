@@ -41,3 +41,6 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# erga's own task state, when erga is used to develop erga
+.erga/

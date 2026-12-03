@@ -38,7 +38,7 @@ erga [-C <path>] <command> [<args>]
 | 0 | success |
 | 1 | the command failed (for example, the repository is locked or a revision does not exist) |
 | 2 | usage error (unknown command, invalid flag, missing argument) |
-| 3 | not inside an erga repository |
+| 3 | no erga repository was found. a missing commit, ref, or file inside a repository is exit code 1 |
 
 for commands that compare, such as `diff --exit-code`, exit code 1 means "differences found", as in Git.
 
@@ -130,7 +130,7 @@ records the index as a new commit on the current branch.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
 - `--agent <name>` records agent provenance when it cannot be detected.
-- `--session <id>` links a captured session. may be repeated. from M2, sessions captured since the previous commit are linked automatically.
+- `--session <id>` (M2) links a captured session. may be repeated. sessions do not exist before M2, so M1 does not accept this flag. from M2, sessions captured since the previous commit are linked automatically.
 - the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
 - fails with exit code 1 if `task.json` is invalid, or if it changes the task id.
 
