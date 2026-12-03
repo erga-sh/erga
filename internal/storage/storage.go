@@ -1,0 +1,178 @@
+// Package storage defines erga's history store in erga's own terms: commits
+// with erga metadata, refs, and work trees with their HEAD and index.
+//
+// Implementations live in subpackages. See docs/adr/0003-storage-architecture.md.
+// Nothing in this package depends on a particular storage format.
+package storage
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/erga-sh/erga/internal/lock"
+)
+
+// Errors that callers are expected to handle. Implementations wrap them with
+// context, so compare with errors.Is.
+var (
+	// ErrNotFound reports a missing repository, ref, or object.
+	ErrNotFound = errors.New("not found")
+	// ErrRefChanged reports that a ref did not have the expected value, so a
+	// compare-and-swap update was not applied.
+	ErrRefChanged = errors.New("ref changed concurrently")
+	// ErrLocked reports that another process holds the repository lock.
+	ErrLocked = lock.ErrLocked
+	// ErrEmptyCommit reports a commit that would not change anything.
+	ErrEmptyCommit = errors.New("nothing to commit")
+	// ErrInvalidMetadata reports commit metadata that cannot be encoded or
+	// decoded.
+	ErrInvalidMetadata = errors.New("invalid commit metadata")
+)
+
+// ID identifies an immutable object, such as a commit or a tree. It is
+// lowercase hexadecimal. The zero value means "no object".
+type ID string
+
+// RefName is a full ref name, such as "refs/heads/main" or "refs/tags/v1".
+type RefName string
+
+// Ref name prefixes.
+const (
+	BranchPrefix = "refs/heads/"
+	TagPrefix    = "refs/tags/"
+)
+
+// Branch returns the ref name of the branch with the given short name.
+func Branch(name string) RefName { return RefName(BranchPrefix + name) }
+
+// Tag returns the ref name of the tag with the given short name.
+func Tag(name string) RefName { return RefName(TagPrefix + name) }
+
+// Ref is a named pointer to a commit.
+type Ref struct {
+	Name   RefName
+	Target ID
+}
+
+// Signature identifies a person and a point in time.
+type Signature struct {
+	Name  string
+	Email string
+	When  time.Time
+}
+
+// Commit is a recorded snapshot of a work tree.
+type Commit struct {
+	ID        ID
+	Tree      ID
+	Parents   []ID
+	Author    Signature
+	Committer Signature
+	// Message is the commit message without the metadata block.
+	Message string
+	// Metadata is nil for commits that carry no erga metadata, such as
+	// commits written by other tools.
+	Metadata *Metadata
+}
+
+// Head is the state of a work tree's HEAD.
+type Head struct {
+	// Branch is the checked-out branch, or empty when HEAD is detached.
+	Branch RefName
+	// Commit is the commit HEAD resolves to, or empty when the branch has no
+	// commits yet.
+	Commit ID
+}
+
+// Detached reports whether HEAD points directly at a commit.
+func (h Head) Detached() bool { return h.Branch == "" }
+
+// Change describes how a path differs between two states.
+type Change int
+
+// Changes, in the sense of git status.
+const (
+	Unmodified Change = iota
+	Added
+	Modified
+	Deleted
+	Untracked
+)
+
+func (c Change) String() string {
+	switch c {
+	case Unmodified:
+		return "unmodified"
+	case Added:
+		return "added"
+	case Modified:
+		return "modified"
+	case Deleted:
+		return "deleted"
+	case Untracked:
+		return "untracked"
+	}
+	return "unknown"
+}
+
+// FileStatus is the status of one path in a work tree.
+type FileStatus struct {
+	// Path is relative to the work tree root and uses "/" as separator.
+	Path string
+	// Staged compares HEAD with the index.
+	Staged Change
+	// Unstaged compares the index with the work tree.
+	Unstaged Change
+}
+
+// CommitRequest describes a commit to create from a work tree's index.
+type CommitRequest struct {
+	Message   string
+	Author    Signature
+	Committer Signature
+	Metadata  *Metadata
+	// AllowEmpty permits a commit whose tree equals its parent's.
+	AllowEmpty bool
+}
+
+// Store is the history database of one erga repository.
+type Store interface {
+	// Commit reads a commit.
+	Commit(ctx context.Context, id ID) (Commit, error)
+	// Resolve returns the commit a ref points to.
+	Resolve(ctx context.Context, name RefName) (ID, error)
+	// Refs lists refs whose names start with prefix, sorted by name.
+	Refs(ctx context.Context, prefix string) ([]Ref, error)
+	// UpdateRef points name at target if it currently points at old. An
+	// empty old means the ref must not exist yet.
+	UpdateRef(ctx context.Context, name RefName, target, old ID) error
+	// DeleteRef deletes name if it currently points at old.
+	DeleteRef(ctx context.Context, name RefName, old ID) error
+}
+
+// WorkTree is the editable state of one checked-out branch: files, HEAD,
+// and index. HEAD and the index belong to the work tree, not to the store.
+type WorkTree interface {
+	// Path returns the work tree root directory.
+	Path() string
+	// Head reports the work tree's HEAD.
+	Head(ctx context.Context) (Head, error)
+	// AttachHead points HEAD at a branch, which may not exist yet. Files and
+	// index are not changed.
+	AttachHead(ctx context.Context, branch RefName) error
+	// DetachHead points HEAD directly at a commit. Files and index are not
+	// changed.
+	DetachHead(ctx context.Context, id ID) error
+	// Stage copies the given paths from the work tree into the index,
+	// including deletions.
+	Stage(ctx context.Context, paths ...string) error
+	// StageAll stages every change in the work tree, including deletions.
+	StageAll(ctx context.Context) error
+	// Status lists paths that differ between HEAD, index, and work tree,
+	// sorted by path.
+	Status(ctx context.Context) ([]FileStatus, error)
+	// Commit records the index as a new commit on HEAD and advances the
+	// checked-out branch, or HEAD itself when detached.
+	Commit(ctx context.Context, req CommitRequest) (Commit, error)
+}

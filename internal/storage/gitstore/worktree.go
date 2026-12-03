@@ -1,0 +1,297 @@
+package gitstore
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/go-git/go-billy/v5/osfs"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+
+	"github.com/erga-sh/erga/internal/storage"
+)
+
+// WorkTree is a work tree of a Repo. Its index lives outside the store, so
+// that each work tree can have its own (ADR-0005).
+//
+// In this version HEAD is the store's HEAD. There is one work tree per
+// repository, and callers reach HEAD only through the work tree, so that a
+// per-work-tree HEAD can be introduced without changing callers.
+type WorkTree struct {
+	repo  *Repo
+	path  string
+	git   *git.Repository
+	files *git.Worktree
+}
+
+var _ storage.WorkTree = (*WorkTree)(nil)
+
+// DefaultWorkTree opens the work tree at .erga/work with its index at
+// .erga/index.
+func (r *Repo) DefaultWorkTree() (*WorkTree, error) {
+	return r.WorkTree(filepath.Join(r.dir, workDir), filepath.Join(r.dir, indexFile))
+}
+
+// WorkTree opens a work tree rooted at path, with its index stored in the
+// file indexPath.
+func (r *Repo) WorkTree(path, indexPath string) (*WorkTree, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("work tree: %w", err)
+	}
+	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("%w: work tree directory %s", storage.ErrNotFound, path)
+	}
+	st := &indexStorage{Storage: r.fs, path: indexPath}
+	g, err := git.Open(st, osfs.New(abs))
+	if err != nil {
+		return nil, fmt.Errorf("open work tree: %w", err)
+	}
+	files, err := g.Worktree()
+	if err != nil {
+		return nil, fmt.Errorf("open work tree: %w", err)
+	}
+	return &WorkTree{repo: r, path: abs, git: g, files: files}, nil
+}
+
+// Path implements storage.WorkTree.
+func (w *WorkTree) Path() string { return w.path }
+
+// Head implements storage.WorkTree.
+func (w *WorkTree) Head(ctx context.Context) (storage.Head, error) {
+	if err := ctx.Err(); err != nil {
+		return storage.Head{}, err
+	}
+	head, err := w.repo.fs.Reference(plumbing.HEAD)
+	if err != nil {
+		return storage.Head{}, fmt.Errorf("read HEAD: %w", err)
+	}
+	if head.Type() == plumbing.HashReference {
+		return storage.Head{Commit: storage.ID(head.Hash().String())}, nil
+	}
+	out := storage.Head{Branch: storage.RefName(head.Target())}
+	id, err := w.repo.Resolve(ctx, out.Branch)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		// the branch has no commits yet
+	case err != nil:
+		return storage.Head{}, err
+	default:
+		out.Commit = id
+	}
+	return out, nil
+}
+
+// AttachHead implements storage.WorkTree.
+func (w *WorkTree) AttachHead(ctx context.Context, branch storage.RefName) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateRefName(branch); err != nil {
+		return err
+	}
+	if !plumbing.ReferenceName(branch).IsBranch() {
+		return fmt.Errorf("attach HEAD: %s is not a branch", branch)
+	}
+	return w.repo.withLock(func() error {
+		ref := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.ReferenceName(branch))
+		if err := w.repo.fs.SetReference(ref); err != nil {
+			return fmt.Errorf("attach HEAD: %w", err)
+		}
+		return nil
+	})
+}
+
+// DetachHead implements storage.WorkTree.
+func (w *WorkTree) DetachHead(ctx context.Context, id storage.ID) error {
+	if _, err := w.repo.Commit(ctx, id); err != nil {
+		return fmt.Errorf("detach HEAD: %w", err)
+	}
+	h, err := toHash(id)
+	if err != nil {
+		return err
+	}
+	return w.repo.withLock(func() error {
+		if err := w.repo.fs.SetReference(plumbing.NewHashReference(plumbing.HEAD, h)); err != nil {
+			return fmt.Errorf("detach HEAD: %w", err)
+		}
+		return nil
+	})
+}
+
+// Stage implements storage.WorkTree.
+func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.repo.withLock(func() error {
+		for _, p := range paths {
+			err := w.files.AddWithOptions(&git.AddOptions{All: true, Path: filepath.ToSlash(p)})
+			if err != nil {
+				return fmt.Errorf("stage %s: %w", p, err)
+			}
+		}
+		return nil
+	})
+}
+
+// StageAll implements storage.WorkTree.
+func (w *WorkTree) StageAll(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.repo.withLock(func() error {
+		if err := w.files.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+			return fmt.Errorf("stage all: %w", err)
+		}
+		return nil
+	})
+}
+
+// Status implements storage.WorkTree.
+func (w *WorkTree) Status(ctx context.Context) ([]storage.FileStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	st, err := w.files.Status()
+	if err != nil {
+		return nil, fmt.Errorf("status: %w", err)
+	}
+	var out []storage.FileStatus
+	for path, s := range st {
+		fs := storage.FileStatus{Path: path}
+		if s.Staging == git.Untracked && s.Worktree == git.Untracked {
+			fs.Unstaged = storage.Untracked
+		} else {
+			fs.Staged = fromStatusCode(s.Staging)
+			fs.Unstaged = fromStatusCode(s.Worktree)
+		}
+		if fs.Staged == storage.Unmodified && fs.Unstaged == storage.Unmodified {
+			continue
+		}
+		out = append(out, fs)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func fromStatusCode(c git.StatusCode) storage.Change {
+	switch c {
+	case git.Unmodified:
+		return storage.Unmodified
+	case git.Added:
+		return storage.Added
+	case git.Deleted:
+		return storage.Deleted
+	case git.Untracked:
+		return storage.Untracked
+	default:
+		// modified, renamed, copied, and unmerged entries all differ in content
+		return storage.Modified
+	}
+}
+
+// Commit implements storage.WorkTree.
+func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (storage.Commit, error) {
+	if err := ctx.Err(); err != nil {
+		return storage.Commit{}, err
+	}
+	msg, err := encodeMessage(req.Message, req.Metadata)
+	if err != nil {
+		return storage.Commit{}, err
+	}
+	author := req.Author
+	if author.When.IsZero() {
+		author.When = time.Now()
+	}
+	committer := req.Committer
+	if committer.Name == "" && committer.Email == "" {
+		committer = author
+	}
+	if committer.When.IsZero() {
+		committer.When = author.When
+	}
+
+	var id storage.ID
+	err = w.repo.withLock(func() error {
+		h, err := w.files.Commit(msg, &git.CommitOptions{
+			Author:            toSignature(author),
+			Committer:         toSignature(committer),
+			AllowEmptyCommits: req.AllowEmpty,
+		})
+		if err != nil {
+			if errors.Is(err, git.ErrEmptyCommit) {
+				return storage.ErrEmptyCommit
+			}
+			return fmt.Errorf("commit: %w", err)
+		}
+		id = storage.ID(h.String())
+		return nil
+	})
+	if err != nil {
+		return storage.Commit{}, err
+	}
+	return w.repo.Commit(ctx, id)
+}
+
+// indexStorage stores the index in its own file instead of inside the
+// store, so that each work tree has its own index. Everything else is the
+// shared store.
+type indexStorage struct {
+	*filesystem.Storage
+	path string
+}
+
+func (s *indexStorage) Index() (*index.Index, error) {
+	idx := &index.Index{Version: 2}
+	f, err := os.Open(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return idx, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if err := index.NewDecoder(bufio.NewReader(f)).Decode(idx); err != nil {
+		return nil, fmt.Errorf("read index %s: %w", s.path, err)
+	}
+	return idx, nil
+}
+
+// SetIndex writes the index to a temporary file and renames it into place,
+// so that readers never see a partial index.
+func (s *indexStorage) SetIndex(idx *index.Index) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	bw := bufio.NewWriter(tmp)
+	if err := index.NewEncoder(bw).Encode(idx); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write index: %w", err)
+	}
+	if err := bw.Flush(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write index: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write index: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), s.path); err != nil {
+		return fmt.Errorf("write index: %w", err)
+	}
+	return nil
+}
