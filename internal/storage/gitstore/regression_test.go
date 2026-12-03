@@ -1,8 +1,12 @@
 package gitstore
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/erga-sh/erga/internal/storage"
@@ -155,4 +159,139 @@ func TestAnnotatedTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	fsck(t, r)
+}
+
+// Regression tests for the second review of PR #4.
+
+// TestStageRejectsEmptyPath: an empty path is an error, not "everything".
+func TestStageRejectsEmptyPath(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, "task.md", "v1")
+	commitAll(t, w, "base")
+	writeFile(t, w, "task.md", "v2")
+	writeFile(t, w, "private.md", "secret")
+
+	for _, p := range []string{"", "   "} {
+		if err := w.Stage(ctx, p); err == nil {
+			t.Errorf("Stage(%q) succeeded", p)
+		}
+	}
+	if err := w.Stage(ctx, "task.md", ""); err == nil {
+		t.Error("Stage with one empty path among others succeeded")
+	}
+	want := map[string]storage.FileStatus{
+		"task.md":    {Path: "task.md", Unstaged: storage.Modified},
+		"private.md": {Path: "private.md", Unstaged: storage.Untracked},
+	}
+	if got := statusMap(t, w); !reflect.DeepEqual(got, want) {
+		t.Errorf("status after rejected Stage:\n got %v\nwant %v", got, want)
+	}
+	fsck(t, r)
+}
+
+// TestStageDirectories: staging a directory stages deletions inside it,
+// a file replaced by a directory, and skips ignored files.
+func TestStageDirectories(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, ".gitignore", "*.tmp\n")
+	writeFile(t, w, "gone/a.md", "a")
+	writeFile(t, w, "gone/sub/b.md", "b")
+	writeFile(t, w, "becomes-dir", "a file")
+	writeFile(t, w, "keep.md", "k")
+	commitAll(t, w, "base")
+
+	// a tracked directory deleted entirely
+	if err := os.RemoveAll(filepath.Join(w.Path(), "gone")); err != nil {
+		t.Fatal(err)
+	}
+	// a tracked file replaced by a directory of the same name
+	removeFile(t, w, "becomes-dir")
+	writeFile(t, w, "becomes-dir/inner.md", "now a directory")
+	writeFile(t, w, "becomes-dir/scratch.tmp", "ignored")
+	writeFile(t, w, "keep.md", "changed, not staged")
+
+	if err := w.Stage(ctx, "gone", "becomes-dir"); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	want := map[string]storage.FileStatus{
+		"gone/a.md":            {Path: "gone/a.md", Staged: storage.Deleted},
+		"gone/sub/b.md":        {Path: "gone/sub/b.md", Staged: storage.Deleted},
+		"becomes-dir":          {Path: "becomes-dir", Staged: storage.Deleted},
+		"becomes-dir/inner.md": {Path: "becomes-dir/inner.md", Staged: storage.Added},
+		"keep.md":              {Path: "keep.md", Unstaged: storage.Modified},
+	}
+	if got := statusMap(t, w); !reflect.DeepEqual(got, want) {
+		t.Errorf("status:\n got %v\nwant %v", got, want)
+	}
+	if _, err := w.Commit(ctx, storage.CommitRequest{Message: "restructure", Author: testAuthor}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	fsck(t, r)
+}
+
+// cancelAfterFirstCheck is a context that reports cancellation from its
+// second Err call on, to cancel an operation after it has started.
+type cancelAfterFirstCheck struct {
+	context.Context
+	calls atomic.Int32
+}
+
+func (c *cancelAfterFirstCheck) Err() error {
+	if c.calls.Add(1) > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestCancellationAfterWrite: once a commit, init, or clone has written,
+// its result is returned even if the context is cancelled afterwards.
+func TestCancellationAfterWrite(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, "task.md", "x")
+	if err := w.StageAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c, err := w.Commit(&cancelAfterFirstCheck{Context: ctx}, storage.CommitRequest{Message: "x", Author: testAuthor})
+	if err != nil {
+		t.Fatalf("Commit reported %v after writing", err)
+	}
+	if got, _ := r.Resolve(ctx, storage.Branch("main")); got != c.ID {
+		t.Errorf("main = %s, returned commit %s", got, c.ID)
+	}
+
+	if _, err := Init(&cancelAfterFirstCheck{Context: ctx}, filepath.Join(t.TempDir(), ".erga")); err != nil {
+		t.Errorf("Init reported %v after creating the repository", err)
+	}
+
+	gitPath(t) // local clone uses git-upload-pack
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	runGit(t, nil, "init", "-q", "--bare", "--initial-branch=main", remote)
+	if err := r.Push(ctx, remote, mainSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Clone(&cancelAfterFirstCheck{Context: ctx}, remote, filepath.Join(t.TempDir(), ".erga")); err != nil {
+		t.Errorf("Clone reported %v after cloning", err)
+	}
+}
+
+// TestEmptyMetadataLists: an empty list means the same as no list.
+func TestEmptyMetadataLists(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, "task.md", "x")
+	if err := w.StageAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m := metadata(storage.KindCheckpoint)
+	m.Agents, m.Models, m.Sessions = []string{}, []string{}, []string{}
+	c, err := w.Commit(ctx, storage.CommitRequest{Message: "x", Author: testAuthor, Metadata: m})
+	if err != nil {
+		t.Fatalf("Commit with empty lists: %v", err)
+	}
+	got, err := r.Commit(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Metadata.Agents)+len(got.Metadata.Models)+len(got.Metadata.Sessions) != 0 {
+		t.Errorf("metadata lists = %+v, want empty", got.Metadata)
+	}
 }

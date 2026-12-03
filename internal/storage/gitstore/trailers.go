@@ -47,10 +47,27 @@ func encodeMessage(msg string, m *storage.Metadata) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if gotMsg != msg || !reflect.DeepEqual(gotMeta, m) {
+	if gotMsg != msg || !sameMetadata(gotMeta, m) {
 		return "", fmt.Errorf("%w: the message's last paragraph would be read as erga metadata", storage.ErrInvalidMetadata)
 	}
 	return raw, nil
+}
+
+// sameMetadata reports whether a and b mean the same. Empty and nil lists
+// both mean "no values".
+func sameMetadata(a, b *storage.Metadata) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	norm := func(m storage.Metadata) storage.Metadata {
+		for _, l := range []*[]string{&m.Agents, &m.Models, &m.Sessions} {
+			if len(*l) == 0 {
+				*l = nil
+			}
+		}
+		return m
+	}
+	return reflect.DeepEqual(norm(*a), norm(*b))
 }
 
 // buildMessage formats msg and m without validating them.

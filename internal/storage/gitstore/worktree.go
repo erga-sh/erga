@@ -148,20 +148,76 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 			}
 			rels = append(rels, rel)
 		}
+		return w.stageMatching(rels)
+	})
+}
+
+// stageMatching stages every change that status reports under one of the
+// given paths: deletions are removed from the index, and other changes are
+// added file by file. Working from status covers deleted directories and
+// files replaced by directories, which go-git's directory add does not, and
+// skips ignored files, as git add does. The caller holds the lock.
+func (w *WorkTree) stageMatching(rels []string) error {
+	st, err := w.files.Status()
+	if err != nil {
+		return fmt.Errorf("stage: %w", err)
+	}
+	matches := func(path string) bool {
 		for _, rel := range rels {
-			// Path without All: go-git ignores Path when All is set
-			if err := w.files.AddWithOptions(&git.AddOptions{Path: rel}); err != nil {
-				return fmt.Errorf("stage %s: %w", rel, err)
+			if rel == "." || path == rel || strings.HasPrefix(path, rel+"/") {
+				return true
 			}
 		}
-		return nil
-	})
+		return false
+	}
+	var removed, added []string
+	for path, s := range st {
+		if !matches(path) {
+			continue
+		}
+		switch s.Worktree {
+		case git.Unmodified:
+			// nothing to stage
+		case git.Deleted:
+			removed = append(removed, path)
+		default:
+			added = append(added, path)
+		}
+	}
+	sort.Strings(removed)
+	sort.Strings(added)
+
+	if len(removed) > 0 {
+		idx, err := w.git.Storer.Index()
+		if err != nil {
+			return fmt.Errorf("stage: %w", err)
+		}
+		for _, path := range removed {
+			if _, err := idx.Remove(path); err != nil {
+				return fmt.Errorf("stage deletion of %s: %w", path, err)
+			}
+		}
+		if err := w.git.Storer.SetIndex(idx); err != nil {
+			return fmt.Errorf("stage: %w", err)
+		}
+	}
+	for _, path := range added {
+		// Path without All: go-git ignores Path when All is set
+		if err := w.files.AddWithOptions(&git.AddOptions{Path: path}); err != nil {
+			return fmt.Errorf("stage %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 // checkPathspec returns p relative to the work tree root, with "/" as
 // separator. p must name a file or directory that exists in the work tree
 // or in the index, so that deletions can be staged.
 func (w *WorkTree) checkPathspec(p string) (string, error) {
+	// filepath.Clean turns "" into ".", which would mean everything
+	if p == "" {
+		return "", fmt.Errorf("stage: empty path")
+	}
 	if filepath.IsAbs(p) {
 		return "", fmt.Errorf("stage %s: path must be relative to the work tree", p)
 	}
@@ -290,7 +346,8 @@ func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (stora
 	if err != nil {
 		return storage.Commit{}, err
 	}
-	return w.repo.Commit(ctx, id)
+	// the commit is written: cancelling now must not report a failure
+	return w.repo.Commit(context.WithoutCancel(ctx), id)
 }
 
 // indexStorage stores the index in its own file instead of inside the

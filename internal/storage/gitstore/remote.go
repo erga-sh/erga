@@ -62,7 +62,8 @@ func Clone(ctx context.Context, url, dir string) (*Repo, error) {
 	if _, err := git.CloneContext(ctx, newStorage(storePath), nil, &git.CloneOptions{URL: url}); err != nil {
 		return nil, fmt.Errorf("clone %s: %w", url, err)
 	}
-	return Open(ctx, dir)
+	// the clone exists: cancelling now must not report a failure
+	return Open(context.WithoutCancel(ctx), dir)
 }
 
 // anonymous names a remote that exists only for one operation.

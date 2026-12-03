@@ -74,7 +74,8 @@ func Init(ctx context.Context, dir string) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init store: %w", err)
 	}
-	return Open(ctx, dir)
+	// the repository exists: cancelling now must not report a failure
+	return Open(context.WithoutCancel(ctx), dir)
 }
 
 // Open opens the repository in dir, the erga directory. It returns an error
