@@ -21,6 +21,9 @@ var (
 	// ErrRefChanged reports that a ref did not have the expected value, so a
 	// compare-and-swap update was not applied.
 	ErrRefChanged = errors.New("ref changed concurrently")
+	// ErrRefNameConflict reports a ref name that cannot coexist with an
+	// existing ref, such as refs/heads/topic/sub next to refs/heads/topic.
+	ErrRefNameConflict = errors.New("ref name conflicts with an existing ref")
 	// ErrLocked reports that another process holds the repository lock.
 	ErrLocked = lock.ErrLocked
 	// ErrEmptyCommit reports a commit that would not change anything.
@@ -51,7 +54,8 @@ func Tag(name string) RefName { return RefName(TagPrefix + name) }
 
 // Ref is a named pointer to a commit.
 type Ref struct {
-	Name   RefName
+	Name RefName
+	// Target is the commit, after following annotated tags.
 	Target ID
 }
 

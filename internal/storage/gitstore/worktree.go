@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-billy/v5/osfs"
@@ -103,6 +104,9 @@ func (w *WorkTree) AttachHead(ctx context.Context, branch storage.RefName) error
 		return fmt.Errorf("attach HEAD: %s is not a branch", branch)
 	}
 	return w.repo.withLock(func() error {
+		if err := w.repo.checkUnbornBranch(branch); err != nil {
+			return err
+		}
 		ref := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.ReferenceName(branch))
 		if err := w.repo.fs.SetReference(ref); err != nil {
 			return fmt.Errorf("attach HEAD: %w", err)
@@ -134,14 +138,50 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 		return err
 	}
 	return w.repo.withLock(func() error {
+		// check every path before staging any, so that a bad path stages
+		// nothing
+		rels := make([]string, 0, len(paths))
 		for _, p := range paths {
-			err := w.files.AddWithOptions(&git.AddOptions{All: true, Path: filepath.ToSlash(p)})
+			rel, err := w.checkPathspec(p)
 			if err != nil {
-				return fmt.Errorf("stage %s: %w", p, err)
+				return err
+			}
+			rels = append(rels, rel)
+		}
+		for _, rel := range rels {
+			// Path without All: go-git ignores Path when All is set
+			if err := w.files.AddWithOptions(&git.AddOptions{Path: rel}); err != nil {
+				return fmt.Errorf("stage %s: %w", rel, err)
 			}
 		}
 		return nil
 	})
+}
+
+// checkPathspec returns p relative to the work tree root, with "/" as
+// separator. p must name a file or directory that exists in the work tree
+// or in the index, so that deletions can be staged.
+func (w *WorkTree) checkPathspec(p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return "", fmt.Errorf("stage %s: path must be relative to the work tree", p)
+	}
+	rel := filepath.ToSlash(filepath.Clean(p))
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("stage %s: path is outside the work tree", p)
+	}
+	if _, err := os.Lstat(filepath.Join(w.path, filepath.FromSlash(rel))); err == nil {
+		return rel, nil
+	}
+	idx, err := w.git.Storer.Index()
+	if err != nil {
+		return "", fmt.Errorf("stage %s: %w", p, err)
+	}
+	for _, e := range idx.Entries {
+		if e.Name == rel || strings.HasPrefix(e.Name, rel+"/") {
+			return rel, nil
+		}
+	}
+	return "", fmt.Errorf("stage %s: %w: path did not match any files", p, storage.ErrNotFound)
 }
 
 // StageAll implements storage.WorkTree.
@@ -223,6 +263,16 @@ func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (stora
 
 	var id storage.ID
 	err = w.repo.withLock(func() error {
+		// the first commit on a branch creates its ref
+		head, err := w.repo.fs.Reference(plumbing.HEAD)
+		if err != nil {
+			return fmt.Errorf("read HEAD: %w", err)
+		}
+		if head.Type() == plumbing.SymbolicReference {
+			if err := w.repo.checkUnbornBranch(storage.RefName(head.Target())); err != nil {
+				return err
+			}
+		}
 		h, err := w.files.Commit(msg, &git.CommitOptions{
 			Author:            toSignature(author),
 			Committer:         toSignature(committer),

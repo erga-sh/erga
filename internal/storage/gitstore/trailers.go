@@ -2,6 +2,7 @@ package gitstore
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -33,11 +34,29 @@ func encodeMessage(msg string, m *storage.Metadata) (string, error) {
 	if strings.TrimSpace(msg) == "" {
 		return "", fmt.Errorf("commit message is empty")
 	}
-	if m == nil {
-		return msg + "\n", nil
+	if m != nil {
+		if err := m.Validate(); err != nil {
+			return "", err
+		}
 	}
-	if err := m.Validate(); err != nil {
+	raw := buildMessage(msg, m)
+	// the message must read back exactly as given, or the commit would be
+	// written and then fail to read. this rejects, for example, a message
+	// whose last paragraph would be parsed as erga metadata.
+	gotMsg, gotMeta, err := decodeMessage(raw)
+	if err != nil {
 		return "", err
+	}
+	if gotMsg != msg || !reflect.DeepEqual(gotMeta, m) {
+		return "", fmt.Errorf("%w: the message's last paragraph would be read as erga metadata", storage.ErrInvalidMetadata)
+	}
+	return raw, nil
+}
+
+// buildMessage formats msg and m without validating them.
+func buildMessage(msg string, m *storage.Metadata) string {
+	if m == nil {
+		return msg + "\n"
 	}
 
 	var b strings.Builder
@@ -67,7 +86,7 @@ func encodeMessage(msg string, m *storage.Metadata) (string, error) {
 		add(keyCodeDirty, strconv.FormatBool(*m.CodeDirty))
 	}
 	add(keyCodeSnapshot, m.CodeSnapshot)
-	return b.String(), nil
+	return b.String()
 }
 
 // decodeMessage splits a Git commit message into the message and its erga

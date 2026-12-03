@@ -151,7 +151,11 @@ func (r *Repo) Resolve(ctx context.Context, name storage.RefName) (storage.ID, e
 		}
 		return "", fmt.Errorf("resolve %s: %w", name, err)
 	}
-	return storage.ID(ref.Hash().String()), nil
+	h, err := r.peel(ref.Hash())
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", name, err)
+	}
+	return storage.ID(h.String()), nil
 }
 
 // Refs implements storage.Store.
@@ -169,7 +173,11 @@ func (r *Repo) Refs(ctx context.Context, prefix string) ([]storage.Ref, error) {
 		if ref.Type() != plumbing.HashReference || !strings.HasPrefix(name, "refs/") || !strings.HasPrefix(name, prefix) {
 			return nil
 		}
-		refs = append(refs, storage.Ref{Name: storage.RefName(name), Target: storage.ID(ref.Hash().String())})
+		h, err := r.peel(ref.Hash())
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		refs = append(refs, storage.Ref{Name: storage.RefName(name), Target: storage.ID(h.String())})
 		return nil
 	})
 	if err != nil {
@@ -196,6 +204,9 @@ func (r *Repo) UpdateRef(ctx context.Context, name storage.RefName, target, old 
 	}
 	return r.withLock(func() error {
 		if err := r.checkRef(name, old); err != nil {
+			return err
+		}
+		if err := r.checkNameConflict(name); err != nil {
 			return err
 		}
 		if err := r.fs.SetReference(plumbing.NewHashReference(plumbing.ReferenceName(name), h)); err != nil {
@@ -240,14 +251,78 @@ func (r *Repo) checkRef(name storage.RefName, want storage.ID) error {
 	case err != nil:
 		return fmt.Errorf("read %s: %w", name, err)
 	}
-	got := storage.ID(ref.Hash().String())
-	if ref.Type() != plumbing.HashReference || got != want {
+	if ref.Type() != plumbing.HashReference {
+		return fmt.Errorf("%w: %s is a symbolic ref", storage.ErrRefChanged, name)
+	}
+	peeled, err := r.peel(ref.Hash())
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	got := storage.ID(peeled.String())
+	if got != want {
 		if want == "" {
 			return fmt.Errorf("%w: %s already exists", storage.ErrRefChanged, name)
 		}
 		return fmt.Errorf("%w: %s is %s, expected %s", storage.ErrRefChanged, name, got, want)
 	}
 	return nil
+}
+
+// checkNameConflict reports storage.ErrRefNameConflict if creating name
+// would conflict with an existing ref: one ref cannot be a path prefix of
+// another, as in refs/heads/topic and refs/heads/topic/sub. The file system
+// prevents this for loose refs only, so it is checked here for packed refs
+// too. The caller holds the lock.
+func (r *Repo) checkNameConflict(name storage.RefName) error {
+	iter, err := r.fs.IterReferences()
+	if err != nil {
+		return fmt.Errorf("list refs: %w", err)
+	}
+	n := string(name)
+	return iter.ForEach(func(ref *plumbing.Reference) error {
+		other := ref.Name().String()
+		if strings.HasPrefix(n, other+"/") || strings.HasPrefix(other, n+"/") {
+			return fmt.Errorf("%w: %s conflicts with existing ref %s", storage.ErrRefNameConflict, n, other)
+		}
+		return nil
+	})
+}
+
+// checkUnbornBranch reports storage.ErrRefNameConflict if branch does not
+// exist yet and creating it would conflict with an existing ref. The caller
+// holds the lock.
+func (r *Repo) checkUnbornBranch(branch storage.RefName) error {
+	_, err := r.fs.Reference(plumbing.ReferenceName(branch))
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return r.checkNameConflict(branch)
+	}
+	return err
+}
+
+// peel follows annotated tag objects from h to the commit they tag.
+func (r *Repo) peel(h plumbing.Hash) (plumbing.Hash, error) {
+	for range 16 {
+		obj, err := r.fs.EncodedObject(plumbing.AnyObject, h)
+		if err != nil {
+			if errors.Is(err, plumbing.ErrObjectNotFound) {
+				return plumbing.ZeroHash, fmt.Errorf("%w: object %s", storage.ErrNotFound, h)
+			}
+			return plumbing.ZeroHash, err
+		}
+		switch obj.Type() {
+		case plumbing.CommitObject:
+			return h, nil
+		case plumbing.TagObject:
+			tag, err := object.DecodeTag(r.fs, obj)
+			if err != nil {
+				return plumbing.ZeroHash, err
+			}
+			h = tag.Target
+		default:
+			return plumbing.ZeroHash, fmt.Errorf("object %s is a %s, not a commit", h, obj.Type())
+		}
+	}
+	return plumbing.ZeroHash, fmt.Errorf("tag chain at %s is too long", h)
 }
 
 func validateRefName(name storage.RefName) error {
