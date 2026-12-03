@@ -1,0 +1,11 @@
+# architecture decision records
+
+an architecture decision record (ADR) captures one significant decision, its context, the alternatives considered, and its consequences. the process is described in [ADR-0001](0001-record-architecture-decisions.md).
+
+| ADR | title | status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | record architecture decisions | accepted |
+| [0002](0002-go-modular-monolith.md) | Go modular monolith | accepted |
+| [0003](0003-storage-architecture.md) | storage architecture | accepted |
+| [0004](0004-relationship-to-source-code.md) | relationship to source code | accepted |
+| [0005](0005-work-tree-and-task-files.md) | work tree and task files | accepted |

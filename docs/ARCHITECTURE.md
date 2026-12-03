@@ -1,0 +1,121 @@
+# architecture
+
+status: draft. concepts are defined in [spec/CORE.md](../spec/CORE.md).
+
+## shape
+
+erga is a single Go binary built as a modular monolith ([ADR-0002](adr/0002-go-modular-monolith.md)). components have their own packages and interfaces, but they run in one process. there are no services, daemons, or databases to operate.
+
+```mermaid
+flowchart TB
+    subgraph agents[agents]
+        cc[Claude Code]
+        cx[Codex]
+        ag[Antigravity]
+        lo[local agent]
+    end
+    agents --> adapter[agent adapters<br/>capture · normalize · launch]
+    cli[cli] --> core
+    adapter --> core
+    subgraph core[erga core]
+        repo[repository]
+        task[task]
+        session[session]
+        capsule[capsule]
+        recovery[recovery]
+        privacy[privacy]
+    end
+    core --> storage[storage]
+    storage --> local[(local store)]
+    storage --> git[(Git backend)]
+    core --> transport[transport]
+    transport --> remote[(remote repository / registry)]
+```
+
+## packages
+
+| package | responsibility | may import |
+|---|---|---|
+| `cmd/erga` | process entry point: parses nothing itself, calls `cli.Run` | `internal/cli` |
+| `internal/cli` | commands, flags, help, human and JSON output, exit codes | every domain package |
+| `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `task`, `session` |
+| `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library only |
+| `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, the Git library |
+| `internal/code` | the associated code repository: discovery, code references, exclusion, and later snapshots (ADR-0004); uses the `git` executable | standard library only |
+| `internal/task` | the task model, `task.json` and `artifacts.json` validation, task file templates | standard library only |
+| `internal/session` | the normalized session model, reading and writing JSON Lines | standard library only |
+| `internal/agent` | the adapter interface, the adapter registry, and the work protocol text | `session`, `task` |
+| `internal/agent/<name>` | one adapter per agent tool | `agent`, `session` |
+| `internal/capsule` | capsule export, import, inspection, and `HANDOFF.md` generation | `repository`, `task`, `session`, `privacy` |
+| `internal/recovery` | restore, reset, revert, and reflog semantics | `repository`, `storage` |
+| `internal/privacy` | secret detection and redaction | standard library only |
+| `internal/transport` | remotes, fetch, and push | `repository`, `storage`, `privacy` |
+
+`internal/cli`, `internal/session`, `internal/privacy`, and `internal/code` are additions to the initial repository sketch. they keep command handling out of the domain packages and avoid import cycles between `agent`, `capsule`, and `transport`.
+
+packages are created when the first code that needs them is written, not before.
+
+## dependency rules
+
+- domain packages never import `internal/cli`, and never print to the terminal. they return values and errors.
+- `storage` knows nothing about tasks, agents, or sessions. no package outside `storage/gitstore` imports the Git library or uses Git object types.
+- only `internal/code` runs the `git` executable, and only against the code repository, never against the erga store.
+- the work tree path and per-work-tree state (`HEAD`, index) belong to a repository handle, never to global constants, so that more work trees can be added later.
+- adapters depend on `agent` and `session` only. the core never imports a specific adapter, except the registry that lists the built-in ones.
+- no package other than `transport` opens network connections.
+- functions that do input and output take a `context.Context` as their first argument.
+
+## data flows
+
+### commit
+
+1. `cli` parses flags and calls `repository.Commit`.
+2. `repository` takes the lock, validates `task.json` with `task`, and reads the index.
+3. `repository` collects provenance: the code reference from `code`, and sessions captured since the previous commit.
+4. `storage` writes the commit object and advances the branch ref.
+5. `repository` releases the lock. `cli` prints the result.
+
+### capture
+
+1. a user command or an agent hook runs `erga capture`.
+2. the adapter locates the vendor session and returns its raw bytes and a normalized `session.Session`.
+3. `repository` stores both under `.erga/sessions/`, keyed by session id. capturing the same vendor session again replaces it.
+4. if a hook asked for it, `repository` creates a `checkpoint` commit.
+
+### handoff and capsule export
+
+1. the agent stopping work updates `handoff.md` and runs `erga handoff`.
+2. `repository` records a `handoff` commit.
+3. `capsule` reads the commit's tree, generates `HANDOFF.md`, selects history and sessions, runs `privacy` over every file, and writes the archive with its manifest.
+
+## storage strategy
+
+[ADR-0003](adr/0003-storage-architecture.md) decides a dedicated Git object database at `.erga/store/`, implemented with go-git behind a `storage` interface, so that another backend can replace it without changes outside `internal/storage`. the first M1 issue is a prototype that confirms the library before any dependent code is merged.
+
+on-disk layout (ADR-0003, ADR-0005):
+
+```
+.erga/
+├── config.json     repository configuration
+├── lock            present while a command writes
+├── store/          objects, refs, and HEAD (backend-specific)
+├── index           the staging area
+├── work/           the work tree (task files and artifacts)
+└── sessions/       captured sessions, raw and normalized (never versioned)
+```
+
+## errors and output
+
+- errors are wrapped with context using `fmt.Errorf("…: %w", err)`. sentinel errors are defined for conditions the CLI maps to exit codes, such as `repository.ErrNotFound` and `repository.ErrLocked`.
+- the CLI is the only layer that decides wording and exit codes.
+
+## testing
+
+- unit tests live next to the code, in the same package, and use table-driven tests where cases vary only by data.
+- CLI behavior is tested end to end by running the built binary against temporary repositories (`tests/`). the tool for these tests is chosen in M1 with an ADR.
+- adapter conformance tests use sanitized fixtures (see [spec/AGENT.md](../spec/AGENT.md#conformance)).
+- tests must not depend on network access or on agents installed on the machine.
+
+## cross-platform support
+
+erga targets macOS, Linux, and Windows on amd64 and arm64. paths are handled with `path/filepath`, and paths stored in objects and capsules always use `/`.

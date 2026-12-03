@@ -1,0 +1,188 @@
+# core concepts
+
+status: draft. decisions referenced here are recorded in accepted ADRs.
+
+this document defines the concepts every other specification and every implementation uses. when another document uses one of these terms, it means exactly what is defined here. the key words "must", "must not", "should", and "may" are used as described in RFC 2119.
+
+## overview
+
+```
+repository
+├── store        objects and refs (history)
+├── work tree    the current task state, as files
+├── index        the staged snapshot of the work tree
+└── sessions     captured agent sessions (local, private)
+```
+
+a user or an agent edits the **work tree**, stages changes into the **index**, and records them as a **commit**. commits form a history on **branches**. agent activity is captured as **sessions**, which commits may reference. a **capsule** packages a task's state for another agent or machine.
+
+repository, task, branch, commit, work tree, and session are distinct concepts. no operation changes one of them as a hidden side effect of another (ADR-0005).
+
+## repository
+
+a repository is a directory managed by erga. it is created by `erga init`.
+
+- a repository consists of the erga directory, named `.erga`, and the work tree inside it (ADR-0005).
+- erga finds the repository by searching for `.erga` in the current directory and then in each parent directory, the way Git finds `.git`. the `ERGA_DIR` environment variable and the `-C <path>` flag override the search.
+- a repository may live inside a Git working tree, but it must not require one.
+- a repository holds one store, many tasks, and zero or more sessions. at first it has one work tree with one index; later versions may add work trees, each with its own `HEAD` and index.
+
+## store
+
+the store holds immutable objects addressed by content and mutable refs that name them.
+
+- objects are immutable. an object id is derived from the object's content.
+- refs are mutable names that point to commits: branches, tags, and `HEAD`.
+- the storage format is defined by ADR-0003. nothing outside the storage package may depend on the format.
+
+## work tree
+
+the work tree is the set of files that describes the work at the current point in history. humans and agents read and edit it directly.
+
+- the work tree lives at `.erga/work/` (ADR-0005).
+- the work tree shows one branch at a time, and therefore one task.
+- the work tree contains the task files defined in [task files](#task-files) and any artifacts the task tracks.
+- a task must be resumable from its work tree alone, without any session.
+- erga must not modify the work tree except as a direct result of a command such as `init`, `restore`, or `switch`.
+
+## index
+
+the index is the snapshot that the next commit will record. `erga add` copies work tree changes into it, and `erga commit` records it. the semantics match Git's index.
+
+## task
+
+a task is a unit of work with an objective and acceptance criteria, described by the task files in the work tree.
+
+- a task has a stable **task id**, assigned when the task is created and preserved across commits, branches, capsules, and repositories.
+- a task has a **status**: `open`, `in_progress`, `blocked`, `done`, or `abandoned`.
+- a repository holds many tasks. each branch carries exactly one task (ADR-0005).
+- `erga init` creates the first task. `erga task new` creates another task: a new task id on a new branch without parents.
+- `erga branch` creates an alternative line of the current task and keeps its task id. this is how erga represents "the same task with different agents".
+- a commit that changes the task id in `task.json` is rejected.
+- tasks have independent histories: a task's first commit has no parent.
+- creating or switching tasks never discards uncommitted work.
+- merging or cherry-picking between branches of different tasks is rejected by default.
+
+### task files
+
+as decided in ADR-0005, the work tree contains:
+
+| path | format | purpose | written by |
+|---|---|---|---|
+| `task.json` | JSON | task id, title, status, timestamps | erga, on request |
+| `task.md` | Markdown | objective, context, constraints, acceptance criteria | human or agent |
+| `plan.md` | Markdown | steps and their progress | agent |
+| `decisions.md` | Markdown | decisions with reasons and rejected alternatives | agent |
+| `handoff.md` | Markdown | the brief for whoever continues the task | the agent that stops working |
+| `artifacts/` | any | small artifacts tracked with the task | human or agent |
+| `artifacts.json` | JSON | references to artifacts that are not stored | human or agent |
+
+- erga validates `task.json` and `artifacts.json` against the schemas in `spec/schemas/`.
+- Markdown files are free-form; the headings recommended by the generated templates are conventions, not requirements. one convention is relied on: in `plan.md`, `- [ ]` marks an open step and `- [x]` a completed one.
+- missing optional files are not an error. only `task.json` and `task.md` are required.
+
+## commit
+
+a commit records a snapshot of the work tree together with metadata. a commit is immutable.
+
+a commit contains:
+
+- **tree:** the snapshot of the work tree.
+- **parents:** zero or more parent commits.
+- **message:** a human-readable description.
+- **author:** the human identity on whose behalf the work was done, and a timestamp.
+- **kind:** `manual` (created by an explicit command), `checkpoint` (created automatically, for example by an agent hook), or `handoff` (created by a handoff).
+- **agent provenance** (optional): the agent name, agent version, model, and session ids that produced the change.
+- **code reference** (optional): the state of the source code when the commit was made. see [code reference](#code-reference).
+
+the term **checkpoint** in user-facing text means a commit, typically one of kind `checkpoint`. erga does not have a separate checkpoint object.
+
+commit metadata is encoded as trailers at the end of the commit message, which are its only source of truth (ADR-0003). version 1 keys:
+
+| key | values | meaning |
+|---|---|---|
+| `Erga-Version` | one | metadata schema version, `1` |
+| `Erga-Kind` | one | `manual`, `checkpoint`, or `handoff` |
+| `Erga-Task` | one | task id |
+| `Erga-Agent` | zero or more | `<adapter>/<agent version>` of each distinct agent in the linked sessions |
+| `Erga-Model` | zero or more | each distinct model id in the linked sessions |
+| `Erga-Session` | zero or more | linked session ids |
+| `Erga-Handoff-To` | zero or one | target agent, on `handoff` commits |
+| `Erga-Code-Commit` | zero or one | base commit of the code reference |
+| `Erga-Code-Branch` | zero or one | code branch |
+| `Erga-Code-Dirty` | zero or one | `true` or `false` |
+| `Erga-Code-Snapshot` | zero or one | reserved for code snapshots (ADR-0004) |
+
+values are single-line. nested or large data belongs to session records, not to commit metadata. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records and is specified in M2.
+
+## branch, HEAD, tag
+
+- a **branch** is a movable ref to a commit. committing on a branch advances it.
+- **HEAD** names the current branch, or a commit when detached.
+- a **tag** is a fixed ref to a commit.
+- these behave as in Git. the default branch is `main`.
+
+## session
+
+a session is the record of one run of an agent, captured by an agent adapter (see [AGENT.md](AGENT.md)).
+
+- a session has an erga session id and, where available, the vendor's own session id.
+- a session is stored in two forms: the **raw** form exactly as the vendor wrote it, and the **normalized** form defined in AGENT.md.
+- sessions are not part of the work tree and are not versioned by commits. a commit references sessions by id.
+- a session is never required to continue a task. what a successor needs is written into the task files.
+- sessions are local and private by default. they must not be exported, pushed, or included in a capsule without an explicit user choice and redaction (see [THREAT_MODEL.md](../docs/THREAT_MODEL.md)).
+
+## artifact
+
+an artifact is a file the task produces or depends on, other than the task files.
+
+- an **embedded** artifact is a file under `artifacts/`. it is versioned like any other work tree file and travels with the task.
+- an **external reference** is an entry in `artifacts.json` with URI, media type, size, and SHA-256 digest. erga does not store its content, and a receiver may not be able to access it.
+- source code is not an artifact. it is referenced through the code reference.
+
+## code reference
+
+a code reference records the state of an associated source repository at commit time (ADR-0004).
+
+- **identity hints:** the sanitized remote URLs and the root commit ids of the code repository. they help find the same repository on another machine, but are not stable identifiers (forks, shallow clones, and changed remotes all break them).
+- **location:** the path of the code repository relative to the erga repository, resolved again on each machine.
+- **state:** the base commit (`HEAD`), the branch, and whether the working tree had uncommitted changes. from M3, a dirty state may also record a code snapshot.
+- when erga cannot match a code reference to exactly one local repository, it says so and does not guess. an explicit user mapping settles it.
+- a matching path alone does not establish identity. before code recovery or any other operation that can change or discard code, erga verifies that the repository matches the reference's identity hints, or is confirmed by an explicit user mapping, and refuses otherwise.
+- a code reference is **recoverable** when erga recorded enough to reconstruct the code: it is clean, or it has a snapshot. it is **available** when the needed objects exist on this machine. erga shows both wherever it shows a code reference.
+- erga does not store source code. without `--code`, it never changes the code repository's working tree, index, branches, or `HEAD`. from M3 it may add snapshot objects and refs under `refs/erga/`. snapshots are shared only by an explicit command.
+- erga accesses the code repository through the `git` executable. it checks that `git` is available when a command needs it, and without it, records no code reference and warns.
+
+## handoff
+
+a handoff is the act of passing a task from one agent to another.
+
+- the handoff brief is the contents of `handoff.md` at the handoff commit.
+- a handoff creates a commit of kind `handoff` that records the source agent and the intended target agent.
+- the brief must be understandable without erga installed. see [AGENT.md](AGENT.md#handoff).
+
+## capsule
+
+a capsule is a single file that packages a task's state for transfer. see [CAPSULE.md](CAPSULE.md).
+
+## remote
+
+a remote is another repository that this repository exchanges commits with, using `push`, `pull`, `fetch`, and `clone`. remote semantics are specified in milestone M5.
+
+## identifiers
+
+| identifier | form | example |
+|---|---|---|
+| object id | defined by the storage backend; displayed as lowercase hex | `3f1c9a2…` |
+| task id | `t_` followed by a 26-character ULID | `t_01JD6X3Q8Y9K2M4N5P6R7S8T9V` |
+| session id | `s_` followed by a 26-character ULID | `s_01JD6X4A1B2C3D4E5F6G7H8J9K` |
+
+ULIDs sort by creation time and are generated without coordination.
+
+## revisions
+
+commands that accept a revision support: a full or unique abbreviated object id, a branch or tag name, `HEAD`, and the suffixes `~n` and `^n`. this is a subset of Git's revision syntax with the same meaning.
+
+## concurrency
+
+several agents may run erga commands in the same repository at the same time. every command that writes to the store, the index, or refs must hold the repository lock (`.erga/lock`). a command that cannot acquire the lock fails with a clear message rather than waiting indefinitely.

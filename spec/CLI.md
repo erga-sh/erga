@@ -1,0 +1,170 @@
+# command line interface
+
+status: draft. terms are defined in [CORE.md](CORE.md).
+
+## principles
+
+- **Git where the semantics match.** if a Git command does the same thing in erga, it has the same name, the same common flags, and the same behavior. if the semantics differ, the difference is listed in [divergences from Git](#divergences-from-git).
+- **agents are first-class users.** every command that reports state supports `--json`, never prompts when standard input is not a terminal, and exits with a documented code.
+- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`).
+
+## invocation
+
+```
+erga [-C <path>] <command> [<args>]
+```
+
+| global option | meaning |
+|---|---|
+| `-C <path>` | run as if erga was started in `<path>` |
+| `-h`, `--help` | show help for erga or for a command |
+| `--version` | same as `erga version` |
+
+`-C` and `ERGA_DIR` arrive with repository discovery in M1.
+
+| environment variable | meaning |
+|---|---|
+| `ERGA_DIR` | path to the `.erga` directory; disables repository discovery |
+| `NO_COLOR` | when set, disables colored output |
+
+## output and exit codes
+
+- results go to standard output. diagnostics, warnings, and progress go to standard error.
+- `--json` writes a single JSON document to standard output. JSON output is a stable interface: fields may be added, but fields must not be removed or change meaning within a major version.
+- human-readable output is not a stable interface.
+
+| exit code | meaning |
+|---|---|
+| 0 | success |
+| 1 | the command failed (for example, the repository is locked or a revision does not exist) |
+| 2 | usage error (unknown command, invalid flag, missing argument) |
+| 3 | not inside an erga repository |
+
+for commands that compare, such as `diff --exit-code`, exit code 1 means "differences found", as in Git.
+
+## command overview
+
+parity: **same** means Git semantics; **adapted** means a Git command whose behavior is adjusted; **erga** means a command without a Git equivalent.
+
+| command | milestone | parity | summary |
+|---|---|---|---|
+| `version` | M0 | same | print the version |
+| `help` | M0 | same | show help |
+| `init` | M1 | adapted | create a repository and a new task |
+| `status` | M1 | adapted | show task, staged and unstaged changes, and code state |
+| `add` | M1 | same | stage work tree changes |
+| `commit` | M1 | adapted | record the index, with provenance and code reference |
+| `log` | M1 | same | list commits |
+| `show` | M1 | same | show a commit |
+| `diff` | M1 | same | compare work tree, index, and commits |
+| `config` | M1 | same | read and write repository configuration |
+| `agent` | M2 | erga | detect agents and install integrations |
+| `capture` | M2 | erga | capture agent sessions |
+| `session` | M2 | erga | list and inspect captured sessions |
+| `handoff` | M3 | erga | prepare a task for another agent |
+| `capsule` | M3 | erga | export, import, and inspect capsules |
+| `task` | M4 | erga | create tasks and list the tasks in a repository |
+| `branch` | M4 | same | list, create, and delete branches; a new branch keeps the current task |
+| `switch` | M4 | adapted | change branches |
+| `checkout` | M4 | same | compatibility alias, see below |
+| `restore` | M4 | adapted | restore work tree files |
+| `reset` | M4 | same | move the current branch |
+| `revert` | M4 | same | record a commit that undoes another |
+| `reflog` | M4 | same | show the history of ref updates |
+| `tag` | M4 | same | create and list tags |
+| `remote` | M5 | same | manage remotes |
+| `clone` | M5 | same | copy a repository |
+| `fetch` | M5 | same | download commits |
+| `pull` | M5 | same | fetch and integrate |
+| `push` | M5 | adapted | upload commits; sessions are never pushed implicitly |
+| `merge` | M6 | adapted | combine branches of the same task, with task-aware conflicts |
+| `cherry-pick` | M6 | same | apply a commit to the current branch |
+| `compare` | M6 | erga | compare alternative approaches to a task |
+
+this document specifies M0 and M1 commands fully. later commands are specified in their milestone, before implementation.
+
+## M0 commands
+
+### `erga version`
+
+prints `erga <version>`. with `--json`: `{"version": "<version>", "commit": "<vcs revision or empty>", "go": "<Go version>"}`.
+
+### `erga help [<command>]`
+
+prints the command overview, or the help for one command. `erga <command> --help` is equivalent.
+
+## M1 commands
+
+### `erga init [<path>]`
+
+creates a repository in `<path>` (default: the current directory) and a new task.
+
+- fails with exit code 1 if `<path>/.erga` already exists.
+- creates the store, an empty index, branch `main`, and a work tree with templates for `task.json` and `task.md`. the other task files are created on demand.
+- `--title <text>` sets the task title. without it, the title is the directory name.
+- if `<path>` is inside a Git working tree, erga adds `.erga/` to the exclude file that Git reports (`git rev-parse --git-path info/exclude`), so that task state is not committed with the code by accident. this also works in linked worktrees. it does not affect files Git already tracks, and `git add -f` overrides it. `--no-exclude` disables this. erga must not edit a tracked file such as `.gitignore` (ADR-0004).
+- does not create a commit.
+
+### `erga status`
+
+shows:
+
+- the current branch, or the detached commit.
+- the task id, title, and status.
+- staged changes, unstaged changes, and untracked files in the work tree.
+- the code reference that the next commit would record, if a Git repository is associated, and whether it is recoverable. for example: `code: fix/login-timeout at 9b8e7d6, uncommitted changes (not recoverable)`. if `git` is not installed, status says that code features are unavailable.
+- from M2: the number of sessions captured since the last commit.
+
+`--short` gives the porcelain format of `git status --short`. `--json` gives all of the above as one object.
+
+### `erga add <pathspec>...`
+
+stages work tree changes into the index. `-A`/`--all` stages every change, including deletions. pathspecs are relative to the current directory when it is inside the work tree, and relative to the work tree root otherwise.
+
+### `erga commit`
+
+records the index as a new commit on the current branch.
+
+- `-m <message>` sets the message. without `-m`, and with a terminal, erga opens `$VISUAL` or `$EDITOR`. without a terminal and without `-m`, the command fails with exit code 2.
+- `-a`/`--all` stages all changes to tracked files first.
+- `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
+- `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
+- `--agent <name>` records agent provenance when it cannot be detected.
+- `--session <id>` links a captured session. may be repeated. from M2, sessions captured since the previous commit are linked automatically.
+- the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
+- fails with exit code 1 if `task.json` is invalid, or if it changes the task id.
+
+### `erga log [<revision>]`
+
+lists commits reachable from `<revision>` (default `HEAD`), newest first. supports `-n <count>`, `--oneline`, and `--json`. each entry shows the id, kind, author, agent, date, and message.
+
+### `erga show [<revision>]`
+
+shows a commit's metadata and its diff against its first parent. `--json` includes all metadata, including provenance, code reference, and linked session ids.
+
+### `erga diff`
+
+| form | compares |
+|---|---|
+| `erga diff` | index and work tree |
+| `erga diff --staged` | `HEAD` and index |
+| `erga diff <rev>` | `<rev>` and work tree |
+| `erga diff <rev1> <rev2>` | two commits |
+
+the output is a unified diff. `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
+
+### `erga config`
+
+reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <key> <value>` writes, `erga config --list` lists. M1 keys: `user.name`, `user.email`, `code.path`. when `user.name` or `user.email` is unset, erga falls back to the Git configuration, then to the operating system user.
+
+## divergences from Git
+
+- **tasks are explicit.** `init` creates a task as well as a repository, and `task new` creates further tasks. `branch` never creates a task (ADR-0005).
+- **one work tree at first.** a repository has one work tree until a later milestone adds the equivalent of `git worktree`.
+- **provenance is automatic.** `commit` records agent provenance and a code reference without extra flags.
+- **sessions stay local.** `push`, `clone`, and capsule export never include sessions unless a flag explicitly asks for them, and redaction always runs first.
+- **restore does not touch code by default.** `restore` and `reset` act on erga state only. `--code` additionally restores the source repository, by default only when that repository has no uncommitted changes, and only through Git's own commands.
+- **work stays within a task.** `merge` and `cherry-pick` between branches of different tasks are rejected by default.
+- **no interactive modes.** erga does not implement `add -i`, `rebase -i`, or other interactive editors. agents cannot use them.
+- **`checkout` is an alias.** `checkout <branch>` behaves like `switch <branch>`, and `checkout -- <path>` like `restore <path>`. new documentation uses `switch` and `restore`.
+- **not implemented:** submodules, rebase, stash, sparse checkout, and hooks run by erga itself. each may be proposed later with a use case.

@@ -17,8 +17,11 @@ before implementing any change, read the relevant specifications and architectur
 - docs/VISION.md
 - docs/ARCHITECTURE.md
 - docs/ROADMAP.md
+- docs/THREAT_MODEL.md
 - spec/
 - docs/adr/
+
+an ADR with status `proposed` is not a decision. do not merge code that depends on one.
 
 do not silently resolve contradictory specifications. identify the conflict and request a decision.
 
@@ -39,7 +42,7 @@ do not silently resolve contradictory specifications. identify the conflict and 
 
 - keep the core usable without a cloud account or a specific agent vendor.
 - keep task state, agent sessions, and source code conceptually distinct.
-- do not choose a license or storage architecture without an explicit project decision.
+- the storage architecture is decided in ADR-0003. do not choose a license without an explicit project decision.
 - propose CLI, capsule, adapter, and recovery semantics in specifications before implementation.
 - do not promise that external side effects can be undone by restoring local state.
 - do not store credentials, secrets, or private session content in shared artifacts.
@@ -54,6 +57,12 @@ do not silently resolve contradictory specifications. identify the conflict and 
 4. for design work, compare alternatives and record tradeoffs. seek a decision before coding dependent behavior.
 5. for implementation work, make the smallest complete change, write and execute relevant tests. review the implementation against the specification. update affected documentation.
 6. summarize changes, decisions, validation, limitations and next steps.
+
+## commands
+
+- `make build` builds `bin/erga`.
+- `make test` runs the tests with the race detector.
+- `make check` runs formatting, vet, tests, and lint. run it before proposing a change.
 
 ## definition of done
 
