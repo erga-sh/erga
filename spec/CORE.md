@@ -151,7 +151,7 @@ an artifact is a file the task produces or depends on, other than the task files
 
 a code reference records the state of an associated source repository at commit time (ADR-0004).
 
-- **identity hints:** the sanitized remote URLs and the root commit ids of the code repository. code remote hints omit user information, URL queries, and fragments. the hints help find the same repository on another machine, but are not stable identifiers (forks, shallow clones, and changed remotes all break them).
+- **identity hints:** the sanitized remote URLs and the root commit ids of the code repository. code remote hints omit user information, URL queries, and fragments. root commit ids come from the checked-out commit, branches, remote-tracking branches, and tags. the hints help find the same repository on another machine, but are not stable identifiers (forks, shallow clones, and changed remotes all break them).
 - **location:** the path of the code repository relative to the erga repository, resolved again on each machine.
 - **state:** the base commit (`HEAD`), the branch, and whether the working tree had staged, unstaged, or untracked changes, excluding `.erga/`. the branch is absent when `HEAD` is detached and the base commit is absent before the first commit. for submodules, the code reference records changes to the checked-out commit and the staged gitlink. from M3, a dirty state may also record a code snapshot.
 - when erga cannot match a code reference to exactly one local repository, it says so and does not guess. an explicit user mapping settles it.

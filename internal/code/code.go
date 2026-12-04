@@ -92,12 +92,13 @@ func (r *Repository) Reference(ctx context.Context) (Reference, error) {
 	if err != nil {
 		return Reference{}, err
 	}
-	roots, err := r.roots(ctx)
+	commit := strings.TrimSpace(string(head))
+	roots, err := r.roots(ctx, commit)
 	if err != nil {
 		return Reference{}, err
 	}
 	return Reference{
-		Commit:  strings.TrimSpace(string(head)),
+		Commit:  commit,
 		Branch:  strings.TrimPrefix(strings.TrimSuffix(string(branch), "\n"), "refs/heads/"),
 		Dirty:   dirty,
 		Remotes: remotes,
@@ -173,11 +174,18 @@ func sanitizeRemote(raw string) string {
 	return raw
 }
 
-func (r *Repository) roots(ctx context.Context) ([]string, error) {
+func (r *Repository) roots(ctx context.Context, head string) ([]string, error) {
 	// Raw output shows actual commit parents, even when Git treats a shallow
 	// boundary or a graft as parentless during history traversal.
-	out, err := r.git.run(ctx, "log", "--all", "--max-parents=0", "--format=raw",
-		"--no-patch", "--no-notes", "--no-show-signature", "--no-color", "--no-decorate")
+	args := []string{"log", "--max-parents=0", "--format=raw", "--no-patch",
+		"--no-notes", "--no-show-signature", "--no-color", "--no-decorate",
+		"--branches", "--tags", "--remotes"}
+	// Limit the walk to code history. Stash and notes refs can introduce
+	// unrelated roots. Include a detached HEAD even if no ref names it.
+	if head != "" {
+		args = append(args, head)
+	}
+	out, err := r.git.run(ctx, append(args, "--")...)
 	if err != nil {
 		return nil, err
 	}

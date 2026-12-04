@@ -139,6 +139,28 @@ func TestReferenceRepositoryRoots(t *testing.T) {
 	}
 }
 
+func TestReferenceIgnoresAuxiliaryRoots(t *testing.T) {
+	root := initCode(t)
+	first := commitFile(t, root)
+	makeFile(t, filepath.Join(root, "untracked"), "work in progress")
+	git(t, root, "stash", "push", "--include-untracked")
+	git(t, root, "notes", "add", "-m", "note")
+	if ref := reference(t, root, ""); !slices.Equal(ref.Roots, []string{first}) {
+		t.Fatalf("roots = %v, want only %s", ref.Roots, first)
+	}
+}
+
+func TestReferenceIncludesDetachedRoot(t *testing.T) {
+	root := initCode(t)
+	first := commitFile(t, root)
+	detached := git(t, root, "commit-tree", "HEAD^{tree}", "-m", "unreferenced root")
+	git(t, root, "checkout", "--detach", detached)
+	ref := reference(t, root, "")
+	if len(ref.Roots) != 2 || !slices.Contains(ref.Roots, first) || !slices.Contains(ref.Roots, detached) {
+		t.Fatalf("roots = %v, want %s and %s", ref.Roots, first, detached)
+	}
+}
+
 func TestReferenceSanitizesRemotes(t *testing.T) {
 	root := initCode(t)
 	git(t, root, "remote", "add", "origin", "https://fixture-user:fixture-password@example.invalid/org/repo.git?token=fixture-query#fixture-fragment")
