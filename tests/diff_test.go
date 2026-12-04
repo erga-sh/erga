@@ -38,6 +38,8 @@ func TestDiffAgainstGit(t *testing.T) {
 		}
 	}
 	f.write(t, "deleted.md", "old line\n")
+	oldNotes := strings.Repeat("before\n", 50)
+	f.write(t, "notes.md", oldNotes)
 	f.write(t, "binary.dat", "\x00old")
 	f.add(t, "-A")
 	check([]string{"--staged", "--exit-code"}, []string{"--staged"}, "", 1)
@@ -63,6 +65,12 @@ func TestDiffAgainstGit(t *testing.T) {
 	second.wantCode(t, 0)
 	check([]string{"HEAD~1", "main"}, []string{"HEAD~1", "main"}, "status: in_progress → done\n", 0)
 	check([]string{"--exit-code"}, nil, "", 0)
+
+	// A balanced replacement exercises rounding on both sides of the stat bar.
+	f.write(t, "notes.md", strings.Repeat("after\n", 50))
+	check([]string{"--stat"}, []string{"--stat"}, "", 0)
+	f.write(t, "notes.md", oldNotes)
+
 	f.write(t, strings.Repeat("x", 70)+".md", strings.Repeat("large change\n", 150))
 	f.write(t, "small.md", strings.Repeat("small change\n", 75))
 	f.add(t, "-A")

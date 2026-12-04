@@ -107,15 +107,15 @@ func scaleStatGraph(added, removed, maximum, width int) (int, int) {
 		return 1 + int(int64(count)*int64(width-1)/int64(maximum))
 	}
 	total := scale(added + removed)
-	plus, minus := scale(added), scale(removed)
-	if plus+minus > total {
-		if plus > minus {
-			plus--
-		} else if minus > 1 {
-			minus--
-		}
+	if added > 0 && removed > 0 {
+		total = max(total, 2)
 	}
-	return plus, minus
+	if added < removed {
+		plus := scale(added)
+		return plus, total - plus
+	}
+	minus := scale(removed)
+	return total - minus, minus
 }
 
 func label(count int, singular string) string {
