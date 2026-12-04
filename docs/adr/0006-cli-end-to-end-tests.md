@@ -15,7 +15,7 @@ the maintainer accepted option B on 2026-12-04, with the refinements recorded in
 - **separate streams.** results go to standard output and diagnostics to standard error. `--json` output must be the only thing on standard output.
 - **non-interactive runs.** erga never prompts when standard input is not a terminal. agents run erga without a terminal, so that is the default case to test.
 - **concurrent processes.** several agents may run erga on one repository at the same time. the storage lock ([#5](https://github.com/erga-sh/erga/issues/5)) must be tested with real, simultaneous processes.
-- **Linux, macOS, and Windows.** CI runs every test on all three.
+- **Linux, macOS, and Windows.** full CI runs every test on all three (see the [CI policy](../CI.md)).
 
 further forces:
 

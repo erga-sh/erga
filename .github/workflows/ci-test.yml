@@ -1,0 +1,40 @@
+name: platform tests
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/go-with-cache
+      - name: check formatting
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go build ./...
+      - name: unit tests
+        shell: bash
+        run: go test -race $(go list ./... | grep -vx github.com/erga-sh/erga/tests)
+        env:
+          # interoperability tests with the git executable must not be skipped in CI
+          ERGA_REQUIRE_GIT: "1"
+      # end-to-end tests run the built binary. go test cannot tell when the
+      # binary's sources change, so they always run uncached (ADR-0006).
+      - name: end-to-end tests
+        run: go test -race -count=1 ./tests/
