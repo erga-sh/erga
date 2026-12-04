@@ -506,3 +506,47 @@ func TestLockedCancelledContext(t *testing.T) {
 		t.Error("lock file exists")
 	}
 }
+
+// TestOpenRelativePathAfterChdir opens a repository through a relative
+// path, then changes the working directory to another project. The handle
+// must keep writing to the repository it opened, under that repository's
+// lock, rather than to whatever the relative path names now.
+func TestOpenRelativePathAfterChdir(t *testing.T) {
+	a, wa := newRepo(t)
+	b, _ := newRepo(t)
+	dirA, dirB := filepath.Dir(a.StorePath()), filepath.Dir(b.StorePath())
+	writeFile(t, wa, "task.md", "x")
+
+	t.Chdir(filepath.Dir(dirA))
+	r, err := Open(ctx, ".erga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(dirB))
+	w, err := r.DefaultWorkTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// while A is locked, a write through the handle must fail, even though
+	// B is not locked
+	err = a.Locked(ctx, func(context.Context) error {
+		if err := w.StageAll(ctx); !errors.Is(err, storage.ErrLocked) {
+			t.Errorf("StageAll while the opened repository is locked: %v, want ErrLocked", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.StageAll(ctx); err != nil {
+		t.Fatalf("StageAll: %v", err)
+	}
+	if st := statusMap(t, wa)["task.md"]; st.Staged != storage.Added {
+		t.Errorf("task.md in the opened repository: %+v, want staged as added", st)
+	}
+	if _, err := os.Stat(filepath.Join(dirB, indexFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the other repository's index was written: %v", err)
+	}
+}

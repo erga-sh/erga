@@ -40,9 +40,11 @@ const DefaultBranch = "main"
 
 // Repo is an erga repository backed by a bare Git store.
 type Repo struct {
+	// dir is the absolute path of the erga directory. Every other path of
+	// the repository is built from it.
 	dir string
-	// lockPath is the absolute path of the repository lock. Two handles of
-	// one repository have the same lockPath.
+	// lockPath is the path of the repository lock. Two handles of one
+	// repository have the same lockPath.
 	lockPath string
 	fs       *filesystem.Storage
 	git      *git.Repository
@@ -83,10 +85,16 @@ func Init(ctx context.Context, dir string) (*Repo, error) {
 }
 
 // Open opens the repository in dir, the erga directory. It returns an error
-// wrapping storage.ErrNotFound if dir holds no repository.
+// wrapping storage.ErrNotFound if dir holds no repository. A relative dir is
+// resolved once, so that the handle keeps using the same repository if the
+// working directory changes.
 func Open(ctx context.Context, dir string) (*Repo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
 	}
 	storePath := filepath.Join(dir, storeDir)
 	if _, err := os.Stat(storePath); err != nil {
@@ -103,11 +111,7 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 		}
 		return nil, fmt.Errorf("open store: %w", err)
 	}
-	lockPath, err := filepath.Abs(filepath.Join(dir, lockFile))
-	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
-	}
-	return &Repo{dir: dir, lockPath: lockPath, fs: st, git: g}, nil
+	return &Repo{dir: dir, lockPath: filepath.Join(dir, lockFile), fs: st, git: g}, nil
 }
 
 func newStorage(path string) *filesystem.Storage {
