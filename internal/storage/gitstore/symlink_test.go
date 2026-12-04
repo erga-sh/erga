@@ -55,6 +55,7 @@ func TestStageRecordsLiteralSymlinkTarget(t *testing.T) {
 		{"dbl", sep + sep + "tmp" + sep + "foo"},
 		{"inside", filepath.Join(w.Path(), "task.md")},
 	}
+	links = linksThisOSCanStore(t, links)
 	for _, l := range links {
 		makeLink(t, w.Path(), l)
 	}
@@ -236,6 +237,26 @@ func TestStageRecordsLiteralSymlinkTarget(t *testing.T) {
 type symLink struct {
 	path   string
 	target string
+}
+
+// linksThisOSCanStore drops a target the host refuses to create.
+// Linux symlink(2) returns ENOENT when the target is empty, so that
+// case runs only where the OS allows it. Every other target is required.
+func linksThisOSCanStore(t *testing.T, links []symLink) []symLink {
+	t.Helper()
+	out := make([]symLink, 0, len(links))
+	for _, l := range links {
+		probe := filepath.Join(t.TempDir(), "probe")
+		if err := os.Symlink(l.target, probe); err != nil {
+			if l.target != "" {
+				t.Fatalf("cannot create symlink %s -> %q: %v", l.path, l.target, err)
+			}
+			t.Logf("skip empty symlink target: %v", err)
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func makeLink(t *testing.T, root string, l symLink) {
