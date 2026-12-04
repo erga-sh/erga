@@ -240,10 +240,11 @@ func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.Fil
 }
 
 // workFileMode returns the mode of a work tree file, given the mode the index
-// records for it. Git records a file as executable when any execute bit is
-// set. Windows has no executable bit, and Git for Windows checks out symbolic
-// links as plain files by default, so there the index decides between those
-// modes, as Git's core.fileMode and core.symlinks do.
+// records for it. On Unix the owner execute bit selects executable, the same
+// rule Stage and Status use through filemode.NewFromOSFileMode. Windows has
+// no executable bit, and Git for Windows checks out symbolic links as plain
+// files by default, so there the index decides between those modes, as Git's
+// core.fileMode and core.symlinks do.
 func workFileMode(fi fs.FileInfo, indexed storage.FileMode) storage.FileMode {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
@@ -253,10 +254,20 @@ func workFileMode(fi fs.FileInfo, indexed storage.FileMode) storage.FileMode {
 			return indexed
 		}
 		return storage.ModeRegular
-	case fi.Mode()&0o111 != 0:
-		return storage.ModeExecutable
+	default:
+		return gitModeFromOS(fi.Mode())
 	}
-	return storage.ModeRegular
+}
+
+// gitModeFromOS maps a regular file's permission bits to a Git file mode.
+// The owner execute bit selects 100755. Every other permission is 100644.
+// Stage and Status reach this through filemode.NewFromOSFileMode.
+func gitModeFromOS(m fs.FileMode) storage.FileMode {
+	gitMode, err := filemode.NewFromOSFileMode(m)
+	if err != nil || gitMode != filemode.Executable {
+		return storage.ModeRegular
+	}
+	return storage.ModeExecutable
 }
 
 // fromFileMode converts a Git file mode. The deprecated group-writable mode

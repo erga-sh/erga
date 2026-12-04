@@ -182,20 +182,39 @@ func TestDiffReportsModeAndKindChanges(t *testing.T) {
 	}
 }
 
-// TestDiffTreatsAnyExecuteBitAsExecutable checks that a work tree file is
-// executable when any execute bit is set, as Git records it. 0654 and 0645
-// have no owner execute bit. 0655 against an executable index entry is not a
-// mode change.
-func TestDiffTreatsAnyExecuteBitAsExecutable(t *testing.T) {
+// TestGitModeFromOSUsesOwnerBit checks the Unix rule without touching the
+// filesystem: the owner execute bit selects 100755, and 0654 and 0645 stay
+// 100644.
+func TestGitModeFromOSUsesOwnerBit(t *testing.T) {
+	for _, tc := range []struct {
+		mode os.FileMode
+		want storage.FileMode
+	}{
+		{0o644, storage.ModeRegular},
+		{0o654, storage.ModeRegular},
+		{0o645, storage.ModeRegular},
+		{0o655, storage.ModeRegular},
+		{0o744, storage.ModeExecutable},
+		{0o755, storage.ModeExecutable},
+		{0o700, storage.ModeExecutable},
+	} {
+		if got := gitModeFromOS(tc.mode); got != tc.want {
+			t.Errorf("gitModeFromOS(%04o) = %o, want %o", tc.mode, got, tc.want)
+		}
+	}
+}
+
+// TestWorkTreeModeUsesOwnerExecuteBit checks that status, staging, and diff
+// agree with Git: 0654 and 0645 are not a mode change, and 0744 is 100755.
+func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows takes the executable bit from the index")
+		t.Skip("Windows does not carry Unix execute bits; the index decides the mode")
 	}
 	_, w := newRepo(t)
 	writeFile(t, w, "group.sh", "echo group\n")
 	writeFile(t, w, "other.sh", "echo other\n")
-	writeFile(t, w, "kept.sh", "echo kept\n")
-	writeFile(t, w, "plain.sh", "echo plain\n")
-	commitAll(t, w, "base")
+	writeFile(t, w, "owner.sh", "echo owner\n")
+	base := commitAll(t, w, "base")
 
 	chmod := func(name string, mode os.FileMode) {
 		t.Helper()
@@ -205,36 +224,76 @@ func TestDiffTreatsAnyExecuteBitAsExecutable(t *testing.T) {
 	}
 	chmod("group.sh", 0o654)
 	chmod("other.sh", 0o645)
-	chmod("kept.sh", 0o655)
+	chmod("owner.sh", 0o744)
 
+	st := statusMap(t, w)
+	for _, name := range []string{"group.sh", "other.sh"} {
+		if s, ok := st[name]; ok {
+			t.Errorf("status reports %s after a non-owner execute bit: %+v", name, s)
+		}
+	}
+	if st["owner.sh"].Unstaged != storage.Modified {
+		t.Errorf("status of owner.sh = %+v, want unstaged modified", st["owner.sh"])
+	}
+
+	got := diffStates(t, w, indexState, workTreeState)
+	want := []storage.FileChange{{
+		Path: "owner.sh", Change: storage.Modified,
+		Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo owner\n")},
+		New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo owner\n")},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff(index, work tree) =\n%+v\nwant\n%+v", got, want)
+	}
+
+	gitPath(t)
+	r := w.repo
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, indexFile)}
+	gitDiff := func() string {
+		t.Helper()
+		return runGit(t, env, "--git-dir", r.StorePath(), "--work-tree", w.Path(), "diff", "--raw", "--no-abbrev", "--no-renames")
+	}
+	if got, want := raw(diffStates(t, w, indexState, workTreeState), true), hideWorkTreeIDs(gitDiff()); got != want {
+		t.Errorf("Diff differs from git diff --raw:\n%s\nwant\n%s", got, want)
+	}
+
+	if err := w.Stage(ctx, "group.sh", "other.sh", "owner.sh"); err != nil {
+		t.Fatal(err)
+	}
 	idx, err := w.git.Storer.Index()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range idx.Entries {
-		if e.Name == "kept.sh" {
-			e.Mode = filemode.Executable
+		switch e.Name {
+		case "group.sh", "other.sh":
+			if e.Mode != filemode.Regular {
+				t.Errorf("staged %s mode = %o, want 100644", e.Name, e.Mode)
+			}
+		case "owner.sh":
+			if e.Mode != filemode.Executable {
+				t.Errorf("staged owner.sh mode = %o, want 100755", e.Mode)
+			}
 		}
 	}
-	if err := w.git.Storer.SetIndex(idx); err != nil {
-		t.Fatal(err)
+	if got := diffStates(t, w, indexState, workTreeState); len(got) != 0 {
+		t.Errorf("Diff after staging = %+v, want none", got)
 	}
-
-	got := diffStates(t, w, indexState, workTreeState)
-	want := []storage.FileChange{
-		{
-			Path: "group.sh", Change: storage.Modified,
-			Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo group\n")},
-			New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo group\n")},
-		},
-		{
-			Path: "other.sh", Change: storage.Modified,
-			Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo other\n")},
-			New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo other\n")},
-		},
+	st = statusMap(t, w)
+	for _, name := range []string{"group.sh", "other.sh"} {
+		if s, ok := st[name]; ok {
+			t.Errorf("status reports %s after staging: %+v", name, s)
+		}
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Diff(index, work tree) =\n%+v\nwant\n%+v", got, want)
+	if got := st["owner.sh"]; got.Staged != storage.Modified || got.Unstaged != storage.Unmodified {
+		t.Errorf("status of owner.sh after staging = %+v, want staged modified, unstaged unmodified", got)
+	}
+	if want := gitDiff(); want != "" {
+		t.Errorf("git diff after staging =\n%s", want)
+	}
+	cached := runGit(t, env, "--git-dir", r.StorePath(), "--work-tree", w.Path(), "diff", "--cached", "--raw", "--no-abbrev", "--no-renames")
+	if got, want := raw(diffStates(t, w, commitState(base), indexState), false), cached; got != want {
+		t.Errorf("Diff(commit, index) differs from git diff --cached --raw:\n%s\nwant\n%s", got, want)
 	}
 }
 
