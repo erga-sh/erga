@@ -53,6 +53,23 @@ func TestULIDCarryAndOverflow(t *testing.T) {
 	}
 }
 
+func TestULIDSpecMonotonicSequence(t *testing.T) {
+	// Published same-millisecond sequence from https://github.com/ulid/spec.
+	now := time.UnixMilli(1508808576371)
+	var gen idGenerator
+	source := bytes.NewReader([]byte{0x53, 0x34, 0xad, 0xa7, 0x8e, 0xdc, 0x1d, 0x4a, 0x6f, 0x1e})
+	for _, want := range []string{
+		"t_01BX5ZZKBKACTAV9WEVGEMMVRY",
+		"t_01BX5ZZKBKACTAV9WEVGEMMVRZ",
+		"t_01BX5ZZKBKACTAV9WEVGEMMVS0",
+	} {
+		got, err := gen.next(now, source)
+		if got != want || err != nil {
+			t.Fatalf("got %q (%v), want %q", got, err, want)
+		}
+	}
+}
+
 func TestGeneratedIDs(t *testing.T) {
 	seen := make(map[string]bool, 100000)
 	var previous string
