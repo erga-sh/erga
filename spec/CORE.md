@@ -187,7 +187,7 @@ a remote is another repository that this repository exchanges commits with, usin
 | task id | `t_` followed by a 26-character ULID | `t_01JD6X3Q8Y9K2M4N5P6R7S8T9V` |
 | session id | `s_` followed by a 26-character ULID | `s_01JD6X4A1B2C3D4E5F6G7H8J9K` |
 
-ULIDs sort by creation time and are generated without coordination. erga writes uppercase task ULIDs and accepts either case. task IDs generated within one process are ordered even within the same millisecond.
+ULIDs sort by creation time and are generated without coordination. task ids use the lowercase prefix `t_` and accept uppercase, lowercase, or mixed-case Crockford base32 in the ULID. erga normalizes the ULID to uppercase when reading, writing, or comparing task ids. task ids generated within one process are ordered even within the same millisecond.
 
 ## revisions
 

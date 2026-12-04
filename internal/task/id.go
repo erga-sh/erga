@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,15 @@ var (
 
 func validID(id string) bool {
 	return idPattern.MatchString(id)
+}
+
+// CanonicalID uppercases the ULID of a valid task ID. It leaves other values
+// unchanged so older commit metadata can still be read.
+func CanonicalID(id string) string {
+	if !validID(id) {
+		return id
+	}
+	return "t_" + strings.ToUpper(id[len("t_"):])
 }
 
 // NewID generates a task ID with a 48-bit Unix millisecond timestamp and
