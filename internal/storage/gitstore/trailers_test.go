@@ -88,6 +88,33 @@ Erga-Code-Path: ../code workspace
 	}
 }
 
+func TestMetadataTaskIDCanonicalization(t *testing.T) {
+	const upperID = "t_01JD6X3Q8Y9K2M4N5P6R7S8T9V"
+	const mixedID = "t_01Jd6x3Q8y9K2M4n5p6r7s8t9v"
+	m := fullMetadata()
+	m.Task = mixedID
+	raw, err := encodeMessage("subject", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "Erga-Task: "+upperID+"\n") {
+		t.Errorf("expected uppercase task id in message:\n%s", raw)
+	}
+	if m.Task != mixedID {
+		t.Errorf("encoding changed caller's task id to %q", m.Task)
+	}
+
+	// Older commits can contain mixed-case task IDs.
+	legacy := buildMessage("subject", m)
+	_, decoded, err := decodeMessage(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Task != upperID {
+		t.Errorf("decoded task id = %q, want %q", decoded.Task, upperID)
+	}
+}
+
 func TestEncodeRejectsRemoteCredentials(t *testing.T) {
 	for _, remote := range []string{
 		"https://fixture-user:fixture-password@example.invalid/team/repo.git",

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/erga-sh/erga/internal/storage"
+	"github.com/erga-sh/erga/internal/task"
 )
 
 // Trailer keys of metadata version 1, in the order they are written.
@@ -41,6 +42,9 @@ func encodeMessage(msg string, m *storage.Metadata) (string, error) {
 		if err := m.Validate(); err != nil {
 			return "", err
 		}
+		canonical := *m
+		canonical.Task = task.CanonicalID(m.Task)
+		m = &canonical
 	}
 	raw := buildMessage(msg, m)
 	// the message must read back exactly as given, or the commit would be
@@ -165,7 +169,7 @@ func decodeMessage(raw string) (string, *storage.Metadata, error) {
 		case keyKind:
 			m.Kind = storage.Kind(value)
 		case keyTask:
-			m.Task = value
+			m.Task = task.CanonicalID(value)
 		case keyAgent:
 			m.Agents = append(m.Agents, value)
 		case keyModel:

@@ -27,6 +27,35 @@ func TestMarshalTask(t *testing.T) {
 	}
 }
 
+func TestTaskIDCanonicalization(t *testing.T) {
+	canonical := readValidFixture(t, "task.basic.json")
+	lowercase := readValidFixture(t, "task.lowercase-id.json")
+	const upperID = "t_01JD6X3Q8Y9K2M4N5P6R7S8T9V"
+	const lowerID = "t_01jd6x3q8y9k2m4n5p6r7s8t9v"
+	mixed := bytes.Replace(lowercase, []byte(lowerID), []byte("t_01Jd6x3Q8y9K2M4n5p6r7s8t9v"), 1)
+
+	for _, input := range [][]byte{canonical, lowercase, mixed} {
+		model, err := Parse(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if model.ID != upperID {
+			t.Errorf("parsed id = %q, want %q", model.ID, upperID)
+		}
+	}
+
+	model, err := Parse(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.ID = lowerID
+	got, err := model.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStableJSON(t, got, canonical)
+}
+
 func TestMarshalArtifacts(t *testing.T) {
 	for _, name := range []string{"artifacts.external.json", "artifacts.empty.json"} {
 		t.Run(name, func(t *testing.T) {

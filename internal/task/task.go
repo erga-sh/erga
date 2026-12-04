@@ -70,6 +70,7 @@ func Parse(data []byte) (Task, error) {
 	if err := task.Validate(); err != nil {
 		return Task{}, err
 	}
+	task.ID = CanonicalID(task.ID)
 	return task, nil
 }
 
@@ -103,6 +104,7 @@ func (t Task) Marshal() ([]byte, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
 	}
+	t.ID = CanonicalID(t.ID)
 	return marshalDocument(t)
 }
 
