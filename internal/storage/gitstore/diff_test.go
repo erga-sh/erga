@@ -205,7 +205,8 @@ func TestGitModeFromOSUsesOwnerBit(t *testing.T) {
 }
 
 // TestWorkTreeModeUsesOwnerExecuteBit checks that status, staging, and diff
-// agree with Git: 0654 and 0645 are not a mode change, and 0744 is 100755.
+// agree with Git. 0654 and 0645 are not a mode change. 0744 is 100755. An
+// index mode of 100755 with work-tree mode 0655 changes back to 100644.
 func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not carry Unix execute bits; the index decides the mode")
@@ -214,17 +215,20 @@ func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 	writeFile(t, w, "group.sh", "echo group\n")
 	writeFile(t, w, "other.sh", "echo other\n")
 	writeFile(t, w, "owner.sh", "echo owner\n")
-	base := commitAll(t, w, "base")
-
+	writeFile(t, w, "kept.sh", "echo kept\n")
 	chmod := func(name string, mode os.FileMode) {
 		t.Helper()
 		if err := os.Chmod(filepath.Join(w.Path(), name), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
+	chmod("kept.sh", 0o755)
+	base := commitAll(t, w, "base")
+
 	chmod("group.sh", 0o654)
 	chmod("other.sh", 0o645)
 	chmod("owner.sh", 0o744)
+	chmod("kept.sh", 0o655)
 
 	st := statusMap(t, w)
 	for _, name := range []string{"group.sh", "other.sh"} {
@@ -232,16 +236,25 @@ func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 			t.Errorf("status reports %s after a non-owner execute bit: %+v", name, s)
 		}
 	}
-	if st["owner.sh"].Unstaged != storage.Modified {
-		t.Errorf("status of owner.sh = %+v, want unstaged modified", st["owner.sh"])
+	for _, name := range []string{"owner.sh", "kept.sh"} {
+		if st[name].Unstaged != storage.Modified {
+			t.Errorf("status of %s = %+v, want unstaged modified", name, st[name])
+		}
 	}
 
 	got := diffStates(t, w, indexState, workTreeState)
-	want := []storage.FileChange{{
-		Path: "owner.sh", Change: storage.Modified,
-		Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo owner\n")},
-		New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo owner\n")},
-	}}
+	want := []storage.FileChange{
+		{
+			Path: "kept.sh", Change: storage.Modified,
+			Old: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo kept\n")},
+			New: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo kept\n")},
+		},
+		{
+			Path: "owner.sh", Change: storage.Modified,
+			Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo owner\n")},
+			New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo owner\n")},
+		},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff(index, work tree) =\n%+v\nwant\n%+v", got, want)
 	}
@@ -257,7 +270,7 @@ func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 		t.Errorf("Diff differs from git diff --raw:\n%s\nwant\n%s", got, want)
 	}
 
-	if err := w.Stage(ctx, "group.sh", "other.sh", "owner.sh"); err != nil {
+	if err := w.Stage(ctx, "group.sh", "other.sh", "owner.sh", "kept.sh"); err != nil {
 		t.Fatal(err)
 	}
 	idx, err := w.git.Storer.Index()
@@ -266,7 +279,7 @@ func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 	}
 	for _, e := range idx.Entries {
 		switch e.Name {
-		case "group.sh", "other.sh":
+		case "group.sh", "other.sh", "kept.sh":
 			if e.Mode != filemode.Regular {
 				t.Errorf("staged %s mode = %o, want 100644", e.Name, e.Mode)
 			}
@@ -285,8 +298,10 @@ func TestWorkTreeModeUsesOwnerExecuteBit(t *testing.T) {
 			t.Errorf("status reports %s after staging: %+v", name, s)
 		}
 	}
-	if got := st["owner.sh"]; got.Staged != storage.Modified || got.Unstaged != storage.Unmodified {
-		t.Errorf("status of owner.sh after staging = %+v, want staged modified, unstaged unmodified", got)
+	for _, name := range []string{"owner.sh", "kept.sh"} {
+		if got := st[name]; got.Staged != storage.Modified || got.Unstaged != storage.Unmodified {
+			t.Errorf("status of %s after staging = %+v, want staged modified, unstaged unmodified", name, got)
+		}
 	}
 	if want := gitDiff(); want != "" {
 		t.Errorf("git diff after staging =\n%s", want)
