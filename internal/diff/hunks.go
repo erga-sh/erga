@@ -55,8 +55,9 @@ func splitLines(s string) []string {
 	return out
 }
 
-// match marks the lines that differ between a and b, a minimal set as found
-// by go-diff's Myers diff.
+// match marks the lines that differ between a and b, as found by go-diff's
+// Myers diff. With a timeout set, go-diff also uses a speedup that can
+// return a slightly larger set than the minimal one, as go-git's diffs do.
 func match(a, b *side, textA, textB string) {
 	if len(a.lines)+len(b.lines) > maxLines {
 		markAll(a)
@@ -287,12 +288,13 @@ func hunks(before, after []byte) []hunk {
 
 // funcLine returns the line Git shows after a hunk's line numbers: the last
 // line of the old version before the hunk that starts with an ASCII letter,
-// "_", or "$", cut to 80 bytes and without trailing white space.
+// "_", or "$", cut to 80 bytes and without trailing spaces, tabs, and line
+// endings. Git's notion of white space does not include \v and \f.
 func funcLine(lines []string, before int) string {
 	for i := before - 1; i >= 0; i-- {
 		l := lines[i]
 		if c := l[0]; 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '$' {
-			return strings.TrimRight(l[:min(len(l), funcLineMax)], " \t\n\v\f\r")
+			return strings.TrimRight(l[:min(len(l), funcLineMax)], " \t\n\r")
 		}
 	}
 	return ""

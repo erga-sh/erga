@@ -113,9 +113,6 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 		"", ".", "..", "../secret", "../../etc/passwd", "a/../task.md",
 		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", abs, "nul\x00byte",
 	}
-	if runtime.GOOS == "windows" {
-		paths = append(paths, `C:\Windows\win.ini`, `C:task.md`, `\task.md`, `..\secret`, `a\..\..\secret`, `\\host\share\x`)
-	}
 	for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
 		for _, p := range paths {
 			b, err := w.ReadFile(ctx, s, p)
@@ -124,11 +121,27 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 			}
 		}
 	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	// on Windows these name places outside the work tree; in a commit or
+	// the index they are only unusual names, which do not exist here
+	for _, p := range []string{`C:\Windows\win.ini`, `C:task.md`, `\task.md`, `..\secret`, `a\..\..\secret`, `\\host\share\x`, `task.md:stream`, `NUL`} {
+		if b, err := w.ReadFile(ctx, workTreeState, p); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", p, b, err)
+		}
+		for _, s := range []storage.State{commitState(c), indexState} {
+			if b, err := w.ReadFile(ctx, s, p); err == nil {
+				t.Errorf("ReadFile(%s, %q) = %q, want an error", s.Kind, p, b)
+			}
+		}
+	}
 }
 
-func TestReadFileDoesNotFollowSymlinks(t *testing.T) {
-	_, w := newRepo(t)
-	// a directory next to the work tree that no read may reach
+// outsideDir creates a directory next to the work tree, with a file that
+// no read may reach.
+func outsideDir(t *testing.T, w *WorkTree) string {
+	t.Helper()
 	outside := filepath.Join(filepath.Dir(w.Path()), "outside")
 	if err := os.Mkdir(outside, 0o755); err != nil {
 		t.Fatal(err)
@@ -136,29 +149,52 @@ func TestReadFileDoesNotFollowSymlinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return outside
+}
+
+func TestReadFileRejectsSymlinksThatLeaveTheWorkTree(t *testing.T) {
+	_, w := newRepo(t)
+	outside := outsideDir(t, w)
 	writeFile(t, w, "docs/task.md", "task\n")
 	secret := filepath.Join("..", "outside", "secret")
 	symlink(t, w, secret, "link")
 	symlink(t, w, filepath.Join("..", "outside"), "out")
+	symlink(t, w, filepath.Join("..", "..", "outside", "secret"), "docs/deep")
+	symlink(t, w, filepath.Join(outside, "secret"), "absolute")
+	symlink(t, w, "link", "chain")
+	symlink(t, w, filepath.Join("docs", "task.md"), "inside")
 	symlink(t, w, "docs", "in")
-	c := commitAll(t, w, "base")
-
-	// a symbolic link reads as its target in every state, as Git records it
-	for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
-		if got := readFile(t, w, s, "link"); got != secret {
-			t.Errorf("ReadFile(%s, link) = %q, want the link target %q", s.Kind, got, secret)
-		}
+	symlink(t, w, "missing", "dangling")
+	if err := w.Stage(ctx, "link", "inside"); err != nil {
+		t.Fatal(err)
 	}
-	// a path through a symbolic link is rejected, wherever the link points
-	for _, p := range []string{"out/secret", "in/task.md"} {
+	c, err := w.Commit(ctx, storage.CommitRequest{Message: "links", Author: testAuthor, Metadata: metadata(storage.KindManual)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// links that lead outside cannot be read from the work tree, nor can
+	// paths through any link
+	for _, p := range []string{"link", "out", "docs/deep", "absolute", "chain", "out/secret", "in/task.md"} {
 		b, err := w.ReadFile(ctx, workTreeState, p)
 		if !errors.Is(err, storage.ErrInvalidPath) {
 			t.Errorf("ReadFile(work tree, %s) = %q, %v, want ErrInvalidPath", p, b, err)
 		}
-		for _, s := range []storage.State{commitState(c), indexState} {
-			if _, err := w.ReadFile(ctx, s, p); !errors.Is(err, storage.ErrNotFound) {
-				t.Errorf("ReadFile(%s, %s) = %v, want ErrNotFound", s.Kind, p, err)
-			}
+	}
+	// links that stay inside read as their target, as Git records them
+	for p, want := range map[string]string{"inside": filepath.Join("docs", "task.md"), "in": "docs", "dangling": "missing"} {
+		if got := readFile(t, w, workTreeState, p); got != want {
+			t.Errorf("ReadFile(work tree, %s) = %q, want %q", p, got, want)
+		}
+	}
+	// a commit or the index holds a link's target as text, and reading it
+	// touches no file
+	for _, s := range []storage.State{commitState(c), indexState} {
+		if got := readFile(t, w, s, "link"); got != secret {
+			t.Errorf("ReadFile(%s, link) = %q, want the link target %q", s.Kind, got, secret)
+		}
+		if _, err := w.ReadFile(ctx, s, "in/task.md"); !errors.Is(err, storage.ErrNotFound) {
+			t.Errorf("ReadFile(%s, in/task.md) = %v, want ErrNotFound", s.Kind, err)
 		}
 	}
 }

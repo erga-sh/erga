@@ -210,15 +210,20 @@ type WorkTree interface {
 	// ErrInvalidPath. A missing file or a directory fails with an error
 	// wrapping ErrNotFound.
 	//
-	// Symbolic links are never followed. The content of a symbolic link is
-	// its target, as Git records it, and a path that leads through a
-	// symbolic link to a directory is invalid. So no read can reach a file
-	// outside the work tree.
+	// Symbolic links are never followed, so no read can reach a file
+	// outside the work tree. The content of a symbolic link is its target,
+	// as Git records it. In the work tree, a path that leads through a
+	// symbolic link is invalid, and so is a symbolic link that leads
+	// outside the work tree: its target is absolute, climbs out with "..",
+	// or resolves through other links to a place outside. In a commit or
+	// the index, such a link is only text and can be read.
 	ReadFile(ctx context.Context, state State, path string) ([]byte, error)
 	// Diff lists the files that differ between two states, sorted by path.
 	// In the work tree, only the paths the index tracks are compared: a
 	// tracked path that is missing, is a directory, or leads through a
-	// symbolic link counts as deleted, and untracked files are left out.
+	// symbolic link counts as deleted, and untracked files are left out. A
+	// tracked symbolic link that leads outside the work tree cannot be read,
+	// so the comparison fails with an error wrapping ErrInvalidPath.
 	// Renames are reported as a deletion and an addition.
 	Diff(ctx context.Context, from, to State) ([]FileChange, error)
 }

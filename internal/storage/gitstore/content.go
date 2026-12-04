@@ -24,6 +24,14 @@ import (
 // index.Merged is 1, but entries decoded from an index have stage 0.
 const stageMerged index.Stage = 0
 
+// maxTreeDepth bounds the nesting of trees in a commit, as Git's
+// core.maxTreeDepth does by default.
+const maxTreeDepth = 2048
+
+// errLinkLeaves marks a symbolic link in the work tree that leads outside
+// it. Its errors also wrap storage.ErrInvalidPath.
+var errLinkLeaves = errors.New("is a symbolic link that leads outside the work tree")
+
 // ReadFile implements storage.WorkTree.
 func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
@@ -55,6 +63,9 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		}
 		return nil, fmt.Errorf("%w: %s in the index", storage.ErrNotFound, path)
 	case storage.WorkTreeState:
+		if err := checkWorkPath(path); err != nil {
+			return nil, err
+		}
 		root, err := os.OpenRoot(w.path)
 		if err != nil {
 			return nil, fmt.Errorf("open work tree: %w", err)
@@ -71,11 +82,22 @@ func (w *WorkTree) Diff(ctx context.Context, from, to storage.State) ([]storage.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	old, err := w.stateFiles(ctx, from)
+	// both sides see the same index, even if it changes meanwhile
+	var idx *index.Index
+	readIndex := func() (*index.Index, error) {
+		if idx == nil {
+			var err error
+			if idx, err = w.git.Storer.Index(); err != nil {
+				return nil, fmt.Errorf("read index: %w", err)
+			}
+		}
+		return idx, nil
+	}
+	old, err := w.stateFiles(ctx, from, readIndex)
 	if err != nil {
 		return nil, fmt.Errorf("diff: %w", err)
 	}
-	cur, err := w.stateFiles(ctx, to)
+	cur, err := w.stateFiles(ctx, to, readIndex)
 	if err != nil {
 		return nil, fmt.Errorf("diff: %w", err)
 	}
@@ -99,15 +121,16 @@ func (w *WorkTree) Diff(ctx context.Context, from, to storage.State) ([]storage.
 	return out, nil
 }
 
-// stateFiles returns the files of state s by path.
-func (w *WorkTree) stateFiles(ctx context.Context, s storage.State) (map[string]storage.FileEntry, error) {
+// stateFiles returns the files of state s by path, taking the index from
+// readIndex.
+func (w *WorkTree) stateFiles(ctx context.Context, s storage.State, readIndex func() (*index.Index, error)) (map[string]storage.FileEntry, error) {
 	switch s.Kind {
 	case storage.CommitState:
 		return w.repo.commitFiles(s.Commit)
 	case storage.IndexState, storage.WorkTreeState:
-		idx, err := w.git.Storer.Index()
+		idx, err := readIndex()
 		if err != nil {
-			return nil, fmt.Errorf("read index: %w", err)
+			return nil, err
 		}
 		out := make(map[string]storage.FileEntry, len(idx.Entries))
 		for _, e := range idx.Entries {
@@ -130,25 +153,52 @@ func (r *Repo) commitFiles(id storage.ID) (map[string]storage.FileEntry, error) 
 		return map[string]storage.FileEntry{}, err
 	}
 	out := map[string]storage.FileEntry{}
-	walker := object.NewTreeWalker(tree, true, nil)
-	defer walker.Close()
-	for {
-		path, e, err := walker.Next()
-		if errors.Is(err, io.EOF) {
-			return out, nil
+	if err := r.addTreeFiles(out, tree, "", 0); err != nil {
+		return nil, fmt.Errorf("read tree of commit %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// addTreeFiles adds the files of tree, found at dir, to out. Unlike go-git's
+// tree walker, it fails when a tree cannot be read, and it checks names with
+// erga's path rules, so that names Git accepts, such as names with a tab,
+// can be listed.
+func (r *Repo) addTreeFiles(out map[string]storage.FileEntry, tree *object.Tree, dir string, depth int) error {
+	if depth > maxTreeDepth {
+		return fmt.Errorf("trees nested deeper than %d at %s", maxTreeDepth, dir)
+	}
+	for _, e := range tree.Entries {
+		path := e.Name
+		if dir != "" {
+			path = dir + "/" + e.Name
 		}
-		if err != nil {
-			return nil, fmt.Errorf("read tree of commit %s: %w", id, err)
+		if strings.Contains(e.Name, "/") {
+			return fmt.Errorf("%w %q: tree entry name contains \"/\"", storage.ErrInvalidPath, path)
 		}
-		if e.Mode.IsFile() {
+		if err := checkPath(e.Name); err != nil {
+			return err
+		}
+		switch {
+		case e.Mode == filemode.Dir:
+			sub, err := object.GetTree(r.fs, e.Hash)
+			if err != nil {
+				return fmt.Errorf("read tree %s: %w", path, err)
+			}
+			if err := r.addTreeFiles(out, sub, path, depth+1); err != nil {
+				return err
+			}
+		case e.Mode.IsFile():
 			out[path] = storage.FileEntry{Mode: fromFileMode(e.Mode), ID: storage.ID(e.Hash.String())}
 		}
 	}
+	return nil
 }
 
 // workFiles returns the work tree files at the paths of tracked, which maps
 // the index's paths to their entries. A path that is missing, is a
-// directory, or leads through a symbolic link is left out, as Git does.
+// directory, leads through a symbolic link, or cannot exist on this system
+// is left out, as Git does. A symbolic link that leads outside the work tree
+// is an error: it cannot be read, so it cannot be compared either.
 func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.FileEntry) (map[string]storage.FileEntry, error) {
 	root, err := os.OpenRoot(w.path)
 	if err != nil {
@@ -163,7 +213,13 @@ func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.Fil
 		if err := checkPath(path); err != nil {
 			return nil, fmt.Errorf("index entry: %w", err)
 		}
+		if checkWorkPath(path) != nil {
+			continue
+		}
 		b, fi, err := readWorkFile(root, path)
+		if errors.Is(err, errLinkLeaves) {
+			return nil, err
+		}
 		if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrInvalidPath) {
 			continue
 		}
@@ -211,28 +267,30 @@ func fromFileMode(m filemode.FileMode) storage.FileMode {
 // components. Other forms are rejected rather than cleaned, so that a path
 // means the same in every state.
 func checkPath(p string) error {
-	invalid := func(why string) error {
-		return fmt.Errorf("%w %q: %s", storage.ErrInvalidPath, p, why)
-	}
 	if p == "" {
-		return invalid("empty path")
+		return fmt.Errorf("%w: empty path", storage.ErrInvalidPath)
 	}
 	if strings.ContainsRune(p, 0) {
-		return invalid("contains a NUL byte")
-	}
-	if filepath.Separator == '\\' && strings.ContainsAny(p, `\:`) {
-		// a backslash would be a separator, and a colon a drive or an
-		// alternate data stream
-		return invalid(`contains "\" or ":"`)
+		return fmt.Errorf("%w %q: contains a NUL byte", storage.ErrInvalidPath, p)
 	}
 	for c := range strings.SplitSeq(p, "/") {
 		if c == "" || c == "." || c == ".." {
-			return invalid("must be relative to the work tree, with no empty, \".\", or \"..\" components")
+			return fmt.Errorf("%w %q: must be relative to the work tree, with no empty, \".\", or \"..\" components", storage.ErrInvalidPath, p)
 		}
 	}
-	// rejects what is left, such as reserved names on Windows
+	return nil
+}
+
+// checkWorkPath reports storage.ErrInvalidPath unless p, which passed
+// checkPath, also names a place inside the work tree on this system. On
+// Windows, a backslash would be a separator, a colon a drive or an
+// alternate data stream, and some names are reserved for devices.
+func checkWorkPath(p string) error {
+	if filepath.Separator == '\\' && strings.ContainsAny(p, `\:`) {
+		return fmt.Errorf("%w %q: contains \"\\\" or \":\"", storage.ErrInvalidPath, p)
+	}
 	if !filepath.IsLocal(filepath.FromSlash(p)) {
-		return invalid("not inside the work tree")
+		return fmt.Errorf("%w %q: not inside the work tree", storage.ErrInvalidPath, p)
 	}
 	return nil
 }
@@ -317,10 +375,29 @@ func (r *Repo) readBlob(h plumbing.Hash) ([]byte, error) {
 	return b, nil
 }
 
+// linkLeaves reports whether the symbolic link name in root, whose target
+// is target, leads outside root: its target is absolute, climbs out with
+// "..", or resolves, possibly through other links, to a place outside. A
+// link that cannot be resolved for another reason than a missing target,
+// such as a loop, counts as leaving too.
+func linkLeaves(root *os.Root, name, target string) bool {
+	if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" ||
+		strings.HasPrefix(target, "/") || strings.HasPrefix(target, string(filepath.Separator)) {
+		return true
+	}
+	if !filepath.IsLocal(filepath.Join(filepath.Dir(name), target)) {
+		return true
+	}
+	// root follows links but refuses to leave the work tree
+	_, err := root.Stat(name)
+	return err != nil && !errors.Is(err, fs.ErrNotExist)
+}
+
 // readWorkFile returns the content of the file at path in the work tree
 // root, as Git would record it, and its file information. A symbolic link
-// is not followed: its content is its target. path must have passed
-// checkPath. Reads go through root, which cannot leave the work tree even
+// is not followed: its content is its target, and one that leads outside
+// the work tree is rejected with an error wrapping errLinkLeaves. path must
+// have passed checkPath and checkWorkPath. Reads go through root, which cannot leave the work tree even
 // if the files change meanwhile.
 func readWorkFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
 	notFound := fmt.Errorf("%w: %s in the work tree", storage.ErrNotFound, path)
@@ -352,6 +429,9 @@ func readWorkFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
 		target, err := root.Readlink(name)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read %s: %w", path, err)
+		}
+		if linkLeaves(root, name, target) {
+			return nil, nil, fmt.Errorf("%w %q: %w", storage.ErrInvalidPath, path, errLinkLeaves)
 		}
 		return []byte(target), fi, nil
 	case fi.Mode().IsRegular():

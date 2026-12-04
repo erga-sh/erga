@@ -1,6 +1,7 @@
 package gitstore
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,10 @@ import (
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	gogitstorage "github.com/go-git/go-git/v5/storage"
 
 	"github.com/erga-sh/erga/internal/storage"
 )
@@ -190,6 +195,123 @@ func TestDiffTreatsPathsThroughSymlinksAsDeleted(t *testing.T) {
 	got := summary(diffStates(t, w, indexState, workTreeState))
 	if want := []string{"deleted docs/task.md"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff = %v, want %v", got, want)
+	}
+}
+
+func TestDiffRejectsTrackedSymlinksThatLeaveTheWorkTree(t *testing.T) {
+	_, w := newRepo(t)
+	outsideDir(t, w)
+	writeFile(t, w, "task.md", "task\n")
+	symlink(t, w, filepath.Join("..", "outside", "secret"), "link")
+	c := commitAll(t, w, "base")
+
+	// the work tree cannot be compared without reading the link
+	for _, from := range []storage.State{commitState(c), indexState} {
+		if _, err := w.Diff(ctx, from, workTreeState); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("Diff(%s, work tree) = %v, want ErrInvalidPath", from.Kind, err)
+		}
+	}
+	// the commit and the index hold the link as text
+	if got := diffStates(t, w, commitState(c), indexState); len(got) != 0 {
+		t.Errorf("Diff(commit, index) = %+v", got)
+	}
+}
+
+// countingStorer counts index reads.
+type countingStorer struct {
+	gogitstorage.Storer
+	reads int
+}
+
+func (s *countingStorer) Index() (*index.Index, error) {
+	s.reads++
+	return s.Storer.Index()
+}
+
+// TestDiffReadsTheIndexOnce checks that both sides of a comparison see the
+// same index: a file staged between two reads would otherwise show up as
+// an unstaged addition.
+func TestDiffReadsTheIndexOnce(t *testing.T) {
+	_, w := newRepo(t)
+	writeFile(t, w, "task.md", "task\n")
+	commitAll(t, w, "base")
+	counter := &countingStorer{Storer: w.git.Storer}
+	w.git.Storer = counter
+	diffStates(t, w, indexState, workTreeState)
+	if counter.reads != 1 {
+		t.Errorf("Diff(index, work tree) read the index %d times, want 1", counter.reads)
+	}
+}
+
+func TestDiffFailsOnMissingTrees(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, "task.md", "task\n")
+	writeFile(t, w, "docs/plan.md", "plan\n")
+	c := commitAll(t, w, "base")
+	tree, err := r.commitTree(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := tree.FindEntry("docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := entry.Hash.String()
+	if err := os.Remove(filepath.Join(r.StorePath(), "objects", h[:2], h[2:])); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := w.Diff(ctx, commitState(c), indexState); err == nil {
+		t.Errorf("Diff with a missing tree = %+v, want an error", got)
+	}
+}
+
+// TestDiffReadsNamesGitAccepts checks that names that Git accepts in a tree
+// but go-git's tree walker rejects, such as names with a tab, can be listed
+// and read from a commit.
+func TestDiffReadsNamesGitAccepts(t *testing.T) {
+	r, w := newRepo(t)
+	store := func(o interface {
+		Encode(plumbing.EncodedObject) error
+	}) plumbing.Hash {
+		obj := r.fs.NewEncodedObject()
+		if err := o.Encode(obj); err != nil {
+			t.Fatal(err)
+		}
+		h, err := r.fs.SetEncodedObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	blob := r.fs.NewEncodedObject()
+	blob.SetType(plumbing.BlobObject)
+	wr, err := blob.Writer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wr.Write([]byte("tabbed\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := wr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blobHash, err := r.fs.SetEncodedObject(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := store(&object.Tree{Entries: []object.TreeEntry{{Name: "a\tb.md", Mode: filemode.Regular, Hash: blobHash}}})
+	root := store(&object.Tree{Entries: []object.TreeEntry{{Name: "docs", Mode: filemode.Dir, Hash: sub}}})
+	sig := object.Signature{Name: "git", Email: "git@example.com", When: testAuthor.When}
+	commit := store(&object.Commit{Author: sig, Committer: sig, Message: "tab", TreeHash: root})
+	s := storage.State{Kind: storage.CommitState, Commit: storage.ID(commit.String())}
+
+	got := summary(diffStates(t, w, storage.State{Kind: storage.CommitState}, s))
+	if want := []string{"added docs/a\tb.md"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff = %q, want %q", got, want)
+	}
+	if got := readFile(t, w, s, "docs/a\tb.md"); got != "tabbed\n" {
+		t.Errorf("ReadFile = %q", got)
 	}
 }
 

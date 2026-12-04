@@ -511,6 +511,17 @@ index 3f3dcbf..24ec285 100644
 `,
 	},
 	{
+		// Git trims only spaces, tabs, and line endings from a function line
+		name:    "function line ends in form feed",
+		path:    "f",
+		change:  storage.Modified,
+		oldMode: storage.ModeRegular,
+		old:     "Section\f\v \n\tbody 1\n\tbody 2\n\tbody 3\n\tbody 4\n\tbody 5\n\tbody 6\n\tbody 7\n",
+		newMode: storage.ModeRegular,
+		new:     "Section\f\v \n\tbody 1\n\tbody 2\n\tbody 3\n\tbody 4\n\tbody 5\n\tbody 6\n\tBODY 7\n",
+		want:    "diff --git a/f b/f\nindex 8f846c3..5ee4221 100644\n--- a/f\n+++ b/f\n@@ -5,4 +5,4 @@ Section\f\v\n \tbody 4\n \tbody 5\n \tbody 6\n-\tbody 7\n+\tBODY 7\n",
+	},
+	{
 		name:    "insertion slides down",
 		path:    "f",
 		change:  storage.Modified,
