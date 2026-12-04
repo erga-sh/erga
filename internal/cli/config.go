@@ -25,6 +25,12 @@ func runConfig(in invocation, args []string) error {
 	case *asJSON && n == 2:
 		return usageError("config --json requires a read or --list")
 	}
+	key := flags.Arg(0)
+	if !*list {
+		if err := repository.ValidateConfigKey(key); err != nil {
+			return err
+		}
+	}
 
 	dir, override, err := in.repositoryPaths()
 	if err != nil {
@@ -51,7 +57,6 @@ func runConfig(in invocation, args []string) error {
 		return nil
 	}
 
-	key := flags.Arg(0)
 	if n == 2 {
 		return repo.SetConfig(ctx, key, flags.Arg(1))
 	}

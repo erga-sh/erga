@@ -70,17 +70,35 @@ func TestConfig(t *testing.T) {
 	r.wantCode(t, 3)
 	r.wantStdout(t)
 	r.wantStderr(t, "no erga repository found")
-	for _, args := range [][]string{{"unknown"}, {"unknown", "value"}} {
-		r := ergaWith(t, opts, append([]string{"config"}, args...)...)
-		r.wantCode(t, 2)
-		r.wantStdout(t)
-		r.wantStderr(t, "unknown configuration key", "usage: erga config")
-	}
 	writeFixture(t, filepath.Join(root, ".erga", "config.json"), `{"unknown":"value"}`)
 	r = ergaWith(t, opts, "config", "user.name")
 	r.wantCode(t, 1)
 	r.wantStdout(t)
 	r.wantStderr(t, "unknown configuration key")
+}
+
+func TestConfigUnknownKey(t *testing.T) {
+	t.Parallel()
+	repo := options{dir: t.TempDir()}
+	initForConfig(t, repo)
+
+	for _, tc := range []struct {
+		name string
+		opts options
+	}{
+		{name: "inside repository", opts: repo},
+		{name: "outside repository", opts: options{dir: t.TempDir()}},
+		{name: "empty override", opts: options{dir: repo.dir, env: []string{"ERGA_DIR="}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, args := range [][]string{{"unknown"}, {"unknown", "value"}} {
+				r := ergaWith(t, tc.opts, append([]string{"config"}, args...)...)
+				r.wantCode(t, 2)
+				r.wantStdout(t)
+				r.wantStderr(t, "unknown configuration key", "usage: erga config")
+			}
+		})
+	}
 }
 
 func TestConfigIdentityFallback(t *testing.T) {
