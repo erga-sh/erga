@@ -20,12 +20,16 @@ erga [-C <path>] <command> [<args>]
 | `-h`, `--help` | show help for erga or for a command |
 | `--version` | same as `erga version` |
 
-`-C` and `ERGA_DIR` arrive with repository discovery in M1.
-
 | environment variable | meaning |
 |---|---|
 | `ERGA_DIR` | path to the `.erga` directory; disables repository discovery |
-| `NO_COLOR` | when set, disables colored output |
+| `NO_COLOR` | when set, including to an empty value, disables colored output |
+
+each `-C` is applied in order before the command. a relative path is resolved from the directory set by the previous `-C`, or from the starting directory for the first one. an empty path leaves the directory unchanged. a missing or unusable directory is exit code 1.
+
+for commands that need a repository, `ERGA_DIR` selects the erga directory and disables discovery. a relative `ERGA_DIR` is resolved from the directory after `-C`. an empty override does not select a repository. when `ERGA_DIR` is unset, discovery searches for `.erga` in the directory after `-C` and then in its parents. `help` and `version` do not require a repository.
+
+command options may follow positional arguments, as in `erga log main -n 5`. `--` ends option parsing for the command. for repeated options that take a single value, the last value wins. options that collect values document that behavior.
 
 ## output and exit codes
 
@@ -36,9 +40,9 @@ erga [-C <path>] <command> [<args>]
 | exit code | meaning |
 |---|---|
 | 0 | success |
-| 1 | the command failed (for example, the repository is locked or a revision does not exist) |
+| 1 | the command failed (for example, the repository is locked or a commit, ref, or file is missing) |
 | 2 | usage error (unknown command, invalid flag, missing argument) |
-| 3 | no erga repository was found. a missing commit, ref, or file inside a repository is exit code 1 |
+| 3 | no erga repository was found |
 
 for commands that compare, such as `diff --exit-code`, exit code 1 means "differences found", as in Git.
 

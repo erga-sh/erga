@@ -1,10 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
-	"flag"
 	"fmt"
-	"io"
 	"runtime"
 	"runtime/debug"
 )
@@ -31,28 +28,20 @@ func currentVersion() versionInfo {
 	return info
 }
 
-func runVersion(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "print version information as JSON")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+func runVersion(in invocation, args []string) error {
+	flags := newCommandFlags("version")
+	asJSON := flags.Bool("json", false, "print version information as JSON")
+	if err := parseCommandFlags(flags, args); err != nil {
+		return err
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: erga version [--json]")
-		return ExitUsage
+	if flags.NArg() != 0 {
+		return usageError("version takes no positional arguments")
 	}
 
 	info := currentVersion()
 	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(info); err != nil {
-			fmt.Fprintf(stderr, "erga: %v\n", err)
-			return ExitFailure
-		}
-		return ExitOK
+		return writeJSON(in.stdout, info)
 	}
-	fmt.Fprintf(stdout, "erga %s\n", info.Version)
-	return ExitOK
+	_, err := fmt.Fprintf(in.stdout, "erga %s\n", info.Version)
+	return err
 }

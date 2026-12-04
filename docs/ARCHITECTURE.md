@@ -113,7 +113,7 @@ on-disk layout (ADR-0003, ADR-0005):
 
 ## errors and output
 
-- errors are wrapped with context using `fmt.Errorf("…: %w", err)`. sentinel errors are defined for conditions the CLI maps to exit codes, such as `repository.ErrNotFound` and `repository.ErrLocked`.
+- errors are wrapped with context using `fmt.Errorf("…: %w", err)`. sentinel errors are defined for conditions the CLI maps to exit codes, such as `storage.ErrRepositoryNotFound` and `storage.ErrLocked`.
 - the CLI is the only layer that decides wording and exit codes.
 
 ## testing

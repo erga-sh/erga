@@ -16,7 +16,9 @@ import (
 // Errors that callers are expected to handle. Implementations wrap them with
 // context, so compare with errors.Is.
 var (
-	// ErrNotFound reports a missing repository, ref, or object.
+	// ErrRepositoryNotFound reports that no erga repository was found.
+	ErrRepositoryNotFound = errors.New("no erga repository found")
+	// ErrNotFound reports a missing ref, object, or file.
 	ErrNotFound = errors.New("not found")
 	// ErrRefChanged reports that a ref did not have the expected value, so a
 	// compare-and-swap update was not applied.

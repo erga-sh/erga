@@ -85,9 +85,9 @@ func Init(ctx context.Context, dir string) (*Repo, error) {
 }
 
 // Open opens the repository in dir, the erga directory. It returns an error
-// wrapping storage.ErrNotFound if dir holds no repository. A relative dir is
-// resolved once, so that the handle keeps using the same repository if the
-// working directory changes.
+// wrapping storage.ErrRepositoryNotFound if dir holds no repository. A relative
+// dir is resolved once, so that the handle keeps using the same repository if
+// the working directory changes.
 func Open(ctx context.Context, dir string) (*Repo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 	storePath := filepath.Join(dir, storeDir)
 	if _, err := os.Stat(storePath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%w: no erga repository in %s", storage.ErrNotFound, dir)
+			return nil, fmt.Errorf("%w in %s", storage.ErrRepositoryNotFound, dir)
 		}
 		return nil, fmt.Errorf("open: %w", err)
 	}
@@ -107,7 +107,7 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 	g, err := git.Open(st, nil)
 	if err != nil {
 		if errors.Is(err, git.ErrRepositoryNotExists) {
-			return nil, fmt.Errorf("%w: no erga repository in %s", storage.ErrNotFound, dir)
+			return nil, fmt.Errorf("%w in %s", storage.ErrRepositoryNotFound, dir)
 		}
 		return nil, fmt.Errorf("open store: %w", err)
 	}

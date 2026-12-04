@@ -3,23 +3,22 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"github.com/spf13/pflag"
 )
 
-// Exit codes, as defined in spec/CLI.md.
-const (
-	ExitOK      = 0
-	ExitFailure = 1
-	ExitUsage   = 2
-)
+const overviewUsage = "erga [-C <path>] [-h | --help] [--version] <command> [<args>]"
 
 type command struct {
 	name    string
 	summary string
 	usage   string
-	run     func(args []string, stdout, stderr io.Writer) int
+	run     func(in invocation, args []string) error
 }
 
 // commands lists the implemented commands, in the order help shows them.
@@ -45,35 +44,35 @@ func init() {
 
 // Run executes erga with args, which exclude the program name, and returns
 // the process exit code.
-func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		writeOverview(stdout)
-		return ExitOK
+func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	in, args, err := parseInvocation(args)
+	if err != nil {
+		return reportError(stderr, overviewUsage, err)
+	}
+	in.stdin, in.stdout = stdin, stdout
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		return reportError(stderr, overviewUsage, writeOverview(stdout))
 	}
 
 	name, rest := args[0], args[1:]
-	switch name {
-	case "-h", "--help":
-		writeOverview(stdout)
-		return ExitOK
-	case "--version":
-		return runVersion(nil, stdout, stderr)
+	if name == "--version" {
+		name = "version"
 	}
-
 	cmd, ok := lookup(name)
 	if !ok {
 		if strings.HasPrefix(name, "-") {
-			fmt.Fprintf(stderr, "erga: unknown option %q\nsee 'erga help'.\n", name)
+			err = usageError(fmt.Sprintf("unknown option %q", name))
 		} else {
-			fmt.Fprintf(stderr, "erga: %q is not an erga command\nsee 'erga help'.\n", name)
+			err = usageError(fmt.Sprintf("%q is not an erga command", name))
 		}
-		return ExitUsage
+		return reportError(stderr, overviewUsage, err)
 	}
-	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "--help") {
-		writeCommandHelp(stdout, cmd)
-		return ExitOK
+
+	err = cmd.run(in, rest)
+	if errors.Is(err, pflag.ErrHelp) {
+		err = writeCommandHelp(stdout, cmd)
 	}
-	return cmd.run(rest, stdout, stderr)
+	return reportError(stderr, cmd.usage, err)
 }
 
 func lookup(name string) (command, bool) {
@@ -85,38 +84,42 @@ func lookup(name string) (command, bool) {
 	return command{}, false
 }
 
-func runHelp(args []string, stdout, stderr io.Writer) int {
-	switch len(args) {
+func runHelp(in invocation, args []string) error {
+	flags := newCommandFlags("help")
+	if err := parseCommandFlags(flags, args); err != nil {
+		return err
+	}
+	switch flags.NArg() {
 	case 0:
-		writeOverview(stdout)
-		return ExitOK
+		return writeOverview(in.stdout)
 	case 1:
-		cmd, ok := lookup(args[0])
+		name := flags.Arg(0)
+		cmd, ok := lookup(name)
 		if !ok {
-			fmt.Fprintf(stderr, "erga: no help for %q: not an erga command\n", args[0])
-			return ExitUsage
+			return usageError(fmt.Sprintf("no help for %q: not an erga command", name))
 		}
-		writeCommandHelp(stdout, cmd)
-		return ExitOK
+		return writeCommandHelp(in.stdout, cmd)
 	default:
-		fmt.Fprintln(stderr, "usage: erga help [<command>]")
-		return ExitUsage
+		return usageError("help accepts at most one command")
 	}
 }
 
-func writeOverview(w io.Writer) {
-	fmt.Fprintln(w, "usage: erga [-h | --help] [--version] <command> [<args>]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "erga versions work done with AI agents.")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "commands:")
+func writeOverview(w io.Writer) error {
+	var text strings.Builder
+	fmt.Fprintf(&text, "usage: %s\n\n", overviewUsage)
+	fmt.Fprintln(&text, "erga versions work done with AI agents.")
+	fmt.Fprintln(&text)
+	fmt.Fprintln(&text, "commands:")
 	for _, c := range commands {
-		fmt.Fprintf(w, "  %-10s %s\n", c.name, c.summary)
+		fmt.Fprintf(&text, "  %-10s %s\n", c.name, c.summary)
 	}
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "see 'erga help <command>' for help on a command.")
+	fmt.Fprintln(&text)
+	fmt.Fprintln(&text, "see 'erga help <command>' for help on a command.")
+	_, err := io.WriteString(w, text.String())
+	return err
 }
 
-func writeCommandHelp(w io.Writer, c command) {
-	fmt.Fprintf(w, "usage: %s\n\n%s\n", c.usage, c.summary)
+func writeCommandHelp(w io.Writer, c command) error {
+	_, err := fmt.Fprintf(w, "usage: %s\n\n%s\n", c.usage, c.summary)
+	return err
 }
