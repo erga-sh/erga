@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strconv"
@@ -19,6 +20,7 @@ type Stat struct {
 	insertions, deletions   int
 	beforeBytes, afterBytes int
 	binary                  bool
+	binaryChanged           bool
 }
 
 // FileStat counts the changes shown in the unified diff for a path.
@@ -26,6 +28,7 @@ func FileStat(path string, before, after []byte) Stat {
 	s := Stat{path: quote(path), beforeBytes: len(before), afterBytes: len(after)}
 	s.binary = IsBinary(before) || IsBinary(after)
 	if s.binary {
+		s.binaryChanged = !bytes.Equal(before, after)
 		return s
 	}
 	for _, h := range hunks(before, after) {
@@ -71,7 +74,11 @@ func WriteStat(w io.Writer, stats []Stat) error {
 		}
 		fmt.Fprintf(&out, " %-*s |", nameWidth, name)
 		if s.binary {
-			fmt.Fprintf(&out, " %*s %d -> %d bytes\n", numWidth, "Bin", s.beforeBytes, s.afterBytes)
+			fmt.Fprintf(&out, " %*s", numWidth, "Bin")
+			if s.binaryChanged {
+				fmt.Fprintf(&out, " %d -> %d bytes", s.beforeBytes, s.afterBytes)
+			}
+			out.WriteByte('\n')
 			continue
 		}
 		count := s.insertions + s.deletions
