@@ -267,8 +267,8 @@ func TestDiffFailsOnMissingTrees(t *testing.T) {
 }
 
 // TestDiffReadsNamesGitAccepts checks that names that Git accepts in a tree
-// but go-git's tree walker rejects, such as names with a tab, can be listed
-// and read from a commit.
+// but go-git rejects, such as file and directory names with a tab, can be
+// listed and read from a commit.
 func TestDiffReadsNamesGitAccepts(t *testing.T) {
 	r, w := newRepo(t)
 	store := func(o interface {
@@ -301,16 +301,16 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := store(&object.Tree{Entries: []object.TreeEntry{{Name: "a\tb.md", Mode: filemode.Regular, Hash: blobHash}}})
-	root := store(&object.Tree{Entries: []object.TreeEntry{{Name: "docs", Mode: filemode.Dir, Hash: sub}}})
+	root := store(&object.Tree{Entries: []object.TreeEntry{{Name: "my\tdocs", Mode: filemode.Dir, Hash: sub}}})
 	sig := object.Signature{Name: "git", Email: "git@example.com", When: testAuthor.When}
 	commit := store(&object.Commit{Author: sig, Committer: sig, Message: "tab", TreeHash: root})
 	s := storage.State{Kind: storage.CommitState, Commit: storage.ID(commit.String())}
 
 	got := summary(diffStates(t, w, storage.State{Kind: storage.CommitState}, s))
-	if want := []string{"added docs/a\tb.md"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"added my\tdocs/a\tb.md"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff = %q, want %q", got, want)
 	}
-	if got := readFile(t, w, s, "docs/a\tb.md"); got != "tabbed\n" {
+	if got := readFile(t, w, s, "my\tdocs/a\tb.md"); got != "tabbed\n" {
 		t.Errorf("ReadFile = %q", got)
 	}
 }

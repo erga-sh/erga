@@ -51,7 +51,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		if err != nil {
 			return nil, err
 		}
-		e, err := findInTree(tree, path)
+		e, err := w.repo.findInTree(tree, path)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +327,9 @@ func (r *Repo) commitTree(id storage.ID) (*object.Tree, error) {
 }
 
 // findInTree returns the file entry at path in tree, which may be nil.
-func findInTree(tree *object.Tree, path string) (object.TreeEntry, error) {
+// Subtrees are loaded from their entries' ids rather than looked up by name
+// through go-git, which rejects names Git accepts, such as names with a tab.
+func (r *Repo) findInTree(tree *object.Tree, path string) (object.TreeEntry, error) {
 	notFound := fmt.Errorf("%w: %s in the commit", storage.ErrNotFound, path)
 	parts := strings.Split(path, "/")
 	for i, name := range parts {
@@ -353,7 +355,7 @@ func findInTree(tree *object.Tree, path string) (object.TreeEntry, error) {
 		if entry.Mode != filemode.Dir {
 			return object.TreeEntry{}, notFound
 		}
-		sub, err := tree.Tree(name)
+		sub, err := object.GetTree(r.fs, entry.Hash)
 		if err != nil {
 			return object.TreeEntry{}, fmt.Errorf("read tree %s: %w", strings.Join(parts[:i+1], "/"), err)
 		}
