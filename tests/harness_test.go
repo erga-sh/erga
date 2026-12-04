@@ -200,9 +200,12 @@ func start(t testing.TB, opts options, args ...string) *process {
 	if dir == "" {
 		dir = t.TempDir()
 	}
+	// build first: the timeout bounds erga, not the one-time build, which
+	// parallel tests may also wait for.
+	path := binary(t)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	p := &process{args: args, ctx: ctx, cancel: cancel}
-	p.cmd = exec.CommandContext(ctx, binary(t), args...)
+	p.cmd = exec.CommandContext(ctx, path, args...)
 	p.cmd.Dir = dir
 	p.cmd.Env = environ(t.TempDir(), opts.env)
 	switch {
