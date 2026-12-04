@@ -120,3 +120,19 @@ func readValidFixture(t *testing.T, name string) []byte {
 	}
 	return data
 }
+
+func TestMarshalArtifactsRejectsUserinfo(t *testing.T) {
+	doc, err := ParseArtifacts(readValidFixture(t, "artifacts.external.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withUserinfo := doc.Artifacts[0]
+	withUserinfo.URI = "https://example-user:placeholder@example.invalid/report.pdf"
+	doc.Artifacts = append(doc.Artifacts, withUserinfo)
+
+	data, err := doc.Marshal()
+	const want = "artifacts[1].uri: must not contain userinfo (username or password)"
+	if data != nil || err == nil || err.Error() != want {
+		t.Fatalf("marshal got %d bytes and error %v, want no bytes and %q", len(data), err, want)
+	}
+}
