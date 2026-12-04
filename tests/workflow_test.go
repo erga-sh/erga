@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// codeState is the code reference object of status --json and show --json.
+// codeState is the code reference object of status --json, log --json, and show --json.
 type codeState struct {
 	Branch      *string  `json:"branch"`
 	Commit      *string  `json:"commit"`
@@ -95,7 +95,7 @@ func TestM1Workflow(t *testing.T) {
 	})
 	wantStatusField(t, got, "git_available", true)
 	wantStatusField(t, got, "code", map[string]any{
-		"branch": "main", "commit": base, "path": ".", "remotes": []any{}, "roots": []any{base},
+		"branch": "main", "commit": base, "snapshot": nil, "path": ".", "remotes": []any{}, "roots": []any{base},
 		"dirty": false, "recoverable": true, "available": true,
 	})
 
@@ -118,8 +118,7 @@ func TestM1Workflow(t *testing.T) {
 		"unstaged: modified plan.md", "unstaged: modified task.json")
 	var dirty struct{ Code codeState }
 	run("status", "--json").wantJSON(t, &dirty)
-	// available for a dirty reference is not asserted: status and show
-	// disagree about it, and the spec needs a decision (see the #18 PR).
+	// a dirty reference is not recoverable, but its base commit is available.
 	wantCode(t, "status --json", dirty.Code, head, base, true, false)
 	r = run("commit", "-a", "-m", "record progress")
 	second := strings.TrimSpace(f.runGit(t, "rev-parse", "HEAD"))
@@ -210,10 +209,12 @@ func readWork(t *testing.T, f commitFixture, path string) string {
 }
 
 // wantCode checks a code reference to the project on branch main.
+// the referenced commit exists locally, so the reference is always available.
 func wantCode(t *testing.T, what string, c codeState, commit, root string, dirty, recoverable bool) {
 	t.Helper()
 	if c.Branch == nil || *c.Branch != "main" || c.Commit == nil || *c.Commit != commit || c.Path != "." ||
-		c.Remotes == nil || len(c.Remotes) != 0 || !reflect.DeepEqual(c.Roots, []string{root}) || c.Dirty != dirty || c.Recoverable != recoverable {
-		t.Errorf("%s code = %+v, want commit %s on main, root %s, dirty %t, recoverable %t", what, c, commit, root, dirty, recoverable)
+		c.Remotes == nil || len(c.Remotes) != 0 || !reflect.DeepEqual(c.Roots, []string{root}) || c.Dirty != dirty ||
+		c.Recoverable != recoverable || !c.Available {
+		t.Errorf("%s code = %+v, want commit %s on main, root %s, dirty %t, recoverable %t, available", what, c, commit, root, dirty, recoverable)
 	}
 }
