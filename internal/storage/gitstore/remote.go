@@ -37,7 +37,7 @@ func (r *Repo) Fetch(ctx context.Context, url string, refspecs ...string) error 
 	if err != nil {
 		return err
 	}
-	return r.withLock(func() error {
+	return r.withLock(ctx, func() error {
 		err := anonymousRemote(r, url).FetchContext(ctx, &git.FetchOptions{RemoteName: anonymous, RefSpecs: specs})
 		if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 			return fmt.Errorf("fetch from %s: %w", url, err)

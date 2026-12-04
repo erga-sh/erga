@@ -185,4 +185,4 @@ commands that accept a revision support: a full or unique abbreviated object id,
 
 ## concurrency
 
-several agents may run erga commands in the same repository at the same time. every command that writes to the store, the index, or refs must hold the repository lock (`.erga/lock`). a command that cannot acquire the lock fails with a clear message rather than waiting indefinitely.
+several agents may run erga commands in the same repository at the same time. every command that writes to the store, the index, or refs must hold the repository lock (`.erga/lock`). it holds the lock across its whole sequence of reads, checks, and writes, for example from validating the task to updating the branch in `erga commit`, so that no other command can change what it checked before it writes. a command that cannot acquire the lock fails with a clear message rather than waiting indefinitely.
