@@ -71,7 +71,7 @@ func WriteStat(w io.Writer, stats []Stat) error {
 		}
 		fmt.Fprintf(&out, " %-*s |", nameWidth, name)
 		if s.binary {
-			fmt.Fprintf(&out, " Bin %d -> %d bytes\n", s.beforeBytes, s.afterBytes)
+			fmt.Fprintf(&out, " %*s %d -> %d bytes\n", numWidth, "Bin", s.beforeBytes, s.afterBytes)
 			continue
 		}
 		count := s.insertions + s.deletions

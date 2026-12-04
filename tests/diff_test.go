@@ -71,8 +71,9 @@ func TestDiffAgainstGit(t *testing.T) {
 	check([]string{"--stat"}, []string{"--stat"}, "", 0)
 	f.write(t, "notes.md", oldNotes)
 
-	f.write(t, strings.Repeat("x", 70)+".md", strings.Repeat("large change\n", 150))
+	f.write(t, strings.Repeat("x", 70)+".md", strings.Repeat("large change\n", 1000))
 	f.write(t, "small.md", strings.Repeat("small change\n", 75))
+	f.write(t, "binary.dat", "\x00more")
 	f.add(t, "-A")
 	check([]string{"--staged", "--stat"}, []string{"--staged", "--stat"}, "", 0)
 }
