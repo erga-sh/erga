@@ -144,9 +144,44 @@ records the index as a new commit on the current branch.
 
 lists commits reachable from `<revision>` (default `HEAD`), newest first. supports `-n <count>`, `--oneline`, and `--json`. each entry shows the id, kind, author, agent, date, and message.
 
+- commits are selected in committer date order from the starting commit and the parents reached so far, as in Git's default walk. each commit appears at most once.
+- `-n` limits the number of entries. zero lists none. `--oneline` shows the abbreviated id and subject of each commit. when combined with `--json`, JSON takes precedence.
+- on an unborn branch, `log` with no revision succeeds with no entries. an explicitly supplied missing revision exits with code 1.
+- `--json` writes an array, empty when there are no entries. each entry has the following fields:
+
+| field | value |
+|---|---|
+| `id` | full commit id |
+| `kind` | `"manual"`, `"checkpoint"`, `"handoff"`, or `null` for a commit without erga metadata |
+| `author` | object with string fields `name` and `email` |
+| `date` | author timestamp in RFC 3339 |
+| `agents` | array of recorded `Erga-Agent` values in trailer order |
+| `message` | commit message with the erga metadata block removed |
+
 ### `erga show [<revision>]`
 
 shows a commit's metadata and its diff against its first parent. `--json` includes all metadata, including provenance, code reference, and linked session ids.
+
+- defaults to `HEAD`. a missing revision, including an unborn `HEAD`, exits with code 1. a root commit is compared with an empty tree.
+- the patch follows Git's unified diff format. renames appear as a deletion and an addition. hunk placement around repeated lines may differ. binary changes are reported without dumping the file contents.
+- `--json` writes one object with the fields of a log entry and the following additional fields:
+
+| field | value |
+|---|---|
+| `tree` | full tree id |
+| `parents` | array of commit ids in parent order |
+| `committer` | object with string fields `name`, `email`, and RFC 3339 `date` |
+| `metadata_version` | integer from `Erga-Version`, or `null` |
+| `task_id` | task id or `null` |
+| `models` | array of recorded model ids in trailer order |
+| `session_ids` | array of linked session ids in trailer order |
+| `handoff_to` | recorded handoff target or `null` |
+| `code` | code reference object, or `null` if absent |
+| `diff` | unified diff text, empty when the trees match; invalid UTF-8 bytes are replaced in JSON strings |
+
+all array fields use `[]` when empty. agent values are recorded attribution. a manually supplied name is unverified and implies no version, model, or linked session.
+
+the `code` object has nullable string fields `commit`, `branch`, `snapshot`, and `path`, string arrays `remotes` and `roots`, and boolean fields `dirty`, `recoverable`, and `available`. a reference is recoverable if it is clean or has a snapshot. in M1, a clean reference is available if Git can find its recorded commit and tree contents in the configured `code.path` or recorded location. a clean reference to an unborn code branch is available if that local repository is still on the same unborn branch. M1 can check availability for clean references without snapshots. the snapshot field is reserved for later milestones.
 
 ### `erga diff`
 

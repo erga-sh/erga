@@ -19,17 +19,18 @@ type Repository struct {
 
 // Reference describes the state and identity hints of a code repository.
 type Reference struct {
-	Commit string // empty before the first commit
-	Branch string // empty when HEAD is detached
-	Dirty  bool
+	Commit   string // empty before the first commit
+	Branch   string // empty when HEAD is detached
+	Dirty    bool
+	Snapshot string // reserved for code snapshots (ADR-0004)
 
 	Remotes []string
 	Roots   []string
 	Path    string // code working tree root relative to the erga repository
 }
 
-// Recoverable reports whether M1 recorded enough to reconstruct the code.
-func (r Reference) Recoverable() bool { return !r.Dirty }
+// Recoverable reports whether erga recorded enough to reconstruct the code.
+func (r Reference) Recoverable() bool { return !r.Dirty || r.Snapshot != "" }
 
 // Discover looks for Git starting from ergaRoot (the directory containing
 // .erga), or from codePath when set. A relative codePath starts at ergaRoot.

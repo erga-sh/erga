@@ -152,6 +152,9 @@ type CommitRequest struct {
 type Store interface {
 	// Commit reads a commit.
 	Commit(ctx context.Context, id ID) (Commit, error)
+	// History reads up to limit commits reachable from start in committer
+	// date order. A negative limit reads all reachable commits.
+	History(ctx context.Context, start ID, limit int) ([]Commit, error)
 	// Resolve returns the commit a ref points to. If the ref points to an
 	// object that does not peel to a commit, it returns an error wrapping ErrNotCommit.
 	Resolve(ctx context.Context, name RefName) (ID, error)
