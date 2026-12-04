@@ -46,15 +46,15 @@ depends on: ADR-0003, ADR-0004, ADR-0005 accepted. the first issue is the storag
 acceptance criteria:
 
 - [x] the storage prototype passes, including interoperability with the `git` executable ([#3](https://github.com/erga-sh/erga/issues/3), [#4](https://github.com/erga-sh/erga/pull/4)).
-- [ ] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests.
-- [ ] commits record the complete code reference, including identity hints and location, when the repository is inside a Git working tree, and `status`, `log`, and `show` say whether it is recoverable and available.
-- [ ] every fixture in `spec/schemas/examples/` gets the same verdict from the JSON Schema and from the Go validator.
-- [ ] when `git` is not installed, commands still work without code features and say so.
-- [ ] an end-to-end test runs the whole local workflow with the real binary: `init`, edit task files, `status`, `add`, `commit`, `log`, `show`, `diff`.
-- [ ] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation.
-- [ ] `--json` output is available for `status`, `log`, `show`, and `version`.
-- [ ] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message.
-- [ ] works on macOS, Linux, and Windows in CI.
+- [ ] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests. each command has end-to-end tests in `tests/`; open until two spec conflicts (code availability in `status` versus `show` and `log`, and the `log` code field) are decided ([#18](https://github.com/erga-sh/erga/issues/18)).
+- [ ] commits record the complete code reference, including identity hints and location, when the repository is inside a Git working tree, and `status`, `log`, and `show` say whether it is recoverable and available. open until the code availability conflicts in [#18](https://github.com/erga-sh/erga/issues/18) are decided.
+- [x] every fixture in `spec/schemas/examples/` gets the same verdict from the JSON Schema and from the Go validator (`TestSchemaFixtures` in `internal/task/schema_test.go`).
+- [x] when `git` is not installed, commands still work without code features and say so (`TestInitWithoutGit` in `tests/init_test.go`, `TestStatusWithoutGit` in `tests/status_test.go`, `TestCommitCodeReference` in `tests/commit_test.go`, `TestDiffPatchReconstructsTarget` in `tests/diff_test.go`).
+- [ ] an end-to-end test runs the whole local workflow with the real binary: `init`, edit task files, `status`, `add`, `commit`, `log`, `show`, `diff`. `TestM1Workflow` in `tests/workflow_test.go` passes locally; open until CI has run it on macOS, Linux, and Windows ([#18](https://github.com/erga-sh/erga/issues/18)).
+- [x] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation. issue #18 tracked itself in `.erga/` and a second agent continued it from `.erga/work/` alone; the report is in the pull request that closes [#18](https://github.com/erga-sh/erga/issues/18).
+- [x] `--json` output is available for `status`, `log`, `show`, and `version` (`TestStatusFresh` in `tests/status_test.go`, `TestHistoryLogAndShow` in `tests/history_test.go`, `TestVersionJSON` in `tests/cli_test.go`, `TestM1Workflow` in `tests/workflow_test.go`).
+- [x] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message (`TestCommitLockContention` in `tests/commit_test.go`).
+- [ ] works on macOS, Linux, and Windows in CI. open until the full CI tier has run `TestM1Workflow` on all three platforms ([#18](https://github.com/erga-sh/erga/issues/18)).
 
 demo: initialize a repository inside an existing project, edit `task.md` and `plan.md` across several commits, and inspect the history with `log`, `show`, and `diff`.
 
