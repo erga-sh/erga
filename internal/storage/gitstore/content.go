@@ -60,7 +60,12 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		}
 		for _, e := range idx.Entries {
 			if e.Name == path && e.Stage == stageMerged {
-				return w.repo.readBlob(e.Hash)
+				data, err := w.repo.readBlob(e.Hash)
+				if errors.Is(err, storage.ErrNotFound) {
+					// The path is staged, but its blob is unavailable.
+					return nil, fmt.Errorf("read %s in the index: missing blob %s", path, e.Hash)
+				}
+				return data, err
 			}
 		}
 		return nil, fmt.Errorf("%w: %s in the index", storage.ErrNotFound, path)

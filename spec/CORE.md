@@ -110,7 +110,7 @@ commit metadata is encoded as trailers at the end of the commit message, which a
 | `Erga-Version` | one | metadata schema version, `1` |
 | `Erga-Kind` | one | `manual`, `checkpoint`, or `handoff` |
 | `Erga-Task` | one | task id |
-| `Erga-Agent` | zero or more | `<adapter>/<agent version>` of each distinct agent in the linked sessions |
+| `Erga-Agent` | zero or more | user-supplied agent names or `<adapter>/<agent version>` from linked sessions |
 | `Erga-Model` | zero or more | each distinct model id in the linked sessions |
 | `Erga-Session` | zero or more | linked session ids |
 | `Erga-Handoff-To` | zero or one | target agent, on `handoff` commits |
@@ -122,7 +122,7 @@ commit metadata is encoded as trailers at the end of the commit message, which a
 | `Erga-Code-Root` | zero or more | root commit ids |
 | `Erga-Code-Path` | zero or one | path to the code working tree relative to the erga repository root, using `/` as the separator |
 
-values are single-line. nested or large data belongs to session records, not to commit metadata. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records and is specified in M2.
+values are single-line. nested or large data belongs to session records, not to commit metadata. a manually supplied `Erga-Agent` is unverified attribution and needs no linked session. erga records the name as given, without inventing a version, model, or session id. names must be nonempty and contain no line breaks, control characters, or leading or trailing whitespace. omit `Erga-Agent` when there is no attribution. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records and is specified in M2.
 
 ## branch, HEAD, tag
 

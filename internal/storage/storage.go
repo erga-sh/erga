@@ -209,6 +209,8 @@ type WorkTree interface {
 	Stage(ctx context.Context, paths ...string) error
 	// StageAll stages every change in the work tree, including deletions.
 	StageAll(ctx context.Context) error
+	// StageTracked stages modifications and deletions of files in the index.
+	StageTracked(ctx context.Context) error
 	// Status lists paths that differ between HEAD, index, and work tree,
 	// sorted by path.
 	Status(ctx context.Context) ([]FileStatus, error)

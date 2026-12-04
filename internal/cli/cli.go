@@ -28,6 +28,18 @@ var commands []command
 func init() {
 	commands = []command{
 		{
+			name:    "add",
+			summary: "stage work tree changes",
+			usage:   "erga add (-A | --all | <pathspec>...)",
+			run:     runAdd,
+		},
+		{
+			name:    "commit",
+			summary: "record the index as a new commit (session links via --session arrive in M2)",
+			usage:   "erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>]",
+			run:     runCommit,
+		},
+		{
 			name:    "help",
 			summary: "show help for erga or for a command",
 			usage:   "erga help [<command>]",
@@ -49,7 +61,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, overviewUsage, err)
 	}
-	in.stdin, in.stdout = stdin, stdout
+	in.stdin, in.stdout, in.stderr = stdin, stdout, stderr
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		return reportError(stderr, overviewUsage, writeOverview(stdout))
 	}

@@ -17,6 +17,7 @@ type invocation struct {
 	noColor    bool
 	stdin      *os.File
 	stdout     io.Writer
+	stderr     io.Writer
 }
 
 // parseInvocation consumes global -C options before the command. The directory
