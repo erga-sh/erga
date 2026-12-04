@@ -21,7 +21,8 @@
         "uri": {
           "type": "string",
           "format": "uri",
-          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:([A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*$"
+          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:([A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*$",
+          "not": { "pattern": "^[^:]+://[^/?#]*@" }
         },
         "media_type": { "type": "string", "minLength": 1 },
         "size": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },

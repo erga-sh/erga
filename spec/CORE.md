@@ -147,6 +147,7 @@ an artifact is a file the task produces or depends on, other than the task files
 
 - an **embedded** artifact is a file under `artifacts/`. it is versioned like any other work tree file and travels with the task.
 - an **external reference** is an entry in `artifacts.json` with URI, media type, size, and SHA-256 digest. erga does not store its content, and a receiver may not be able to access it.
+- an external artifact URI must have no userinfo. a username alone, a username with a password, or an empty userinfo component is invalid.
 - source code is not an artifact. it is referenced through the code reference.
 
 ## code reference

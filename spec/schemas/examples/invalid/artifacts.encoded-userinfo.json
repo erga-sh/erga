@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "artifacts": [
+    {
+      "name": "example report",
+      "uri": "custom+scheme://%65xample-user:%40@[2001:db8::1]/report.pdf",
+      "media_type": "application/pdf",
+      "size": 0,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

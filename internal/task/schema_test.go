@@ -92,4 +92,9 @@ var invalidFixtureFields = map[string]string{
 	"artifacts.fractional-size.json": "artifacts[0].size",
 	"artifacts.overflow-size.json":   "artifacts[0].size",
 	"artifacts.null-size.json":       "artifacts[0].size",
+
+	"artifacts.userinfo.json":         "artifacts[0].uri",
+	"artifacts.username-only.json":    "artifacts[0].uri",
+	"artifacts.empty-userinfo.json":   "artifacts[0].uri",
+	"artifacts.encoded-userinfo.json": "artifacts[0].uri",
 }

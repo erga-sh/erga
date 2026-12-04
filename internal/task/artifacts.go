@@ -2,6 +2,7 @@ package task
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -71,8 +72,8 @@ func (a Artifacts) Validate() error {
 		if ref.Name == "" || !utf8.ValidString(ref.Name) {
 			return fmt.Errorf("artifacts[%d].name: must be non-empty UTF-8", i)
 		}
-		if !validURI(ref.URI) {
-			return fmt.Errorf("artifacts[%d].uri: must be an absolute URI", i)
+		if err := validateURI(ref.URI); err != nil {
+			return fmt.Errorf("artifacts[%d].uri: %w", i, err)
 		}
 		if ref.MediaType == "" || !utf8.ValidString(ref.MediaType) {
 			return fmt.Errorf("artifacts[%d].media_type: must be non-empty UTF-8", i)
@@ -95,17 +96,20 @@ func (a Artifacts) Marshal() ([]byte, error) {
 	return marshalDocument(a)
 }
 
-func validURI(value string) bool {
+func validateURI(value string) error {
 	if !uriPattern.MatchString(value) {
-		return false
+		return errors.New("must be an absolute URI")
 	}
 	u, err := url.Parse(value)
 	if err != nil || !u.IsAbs() {
-		return false
+		return errors.New("must be an absolute URI")
+	}
+	if u.User != nil {
+		return errors.New("must not contain userinfo (username or password)")
 	}
 	host := u.Hostname()
-	if strings.Contains(host, ":") {
-		return strings.HasPrefix(u.Host, "[") && net.ParseIP(host) != nil
+	if strings.Contains(host, ":") && (!strings.HasPrefix(u.Host, "[") || net.ParseIP(host) == nil) {
+		return errors.New("must be an absolute URI")
 	}
-	return true
+	return nil
 }
