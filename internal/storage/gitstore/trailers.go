@@ -23,6 +23,9 @@ const (
 	keyCodeBranch   = "Erga-Code-Branch"
 	keyCodeDirty    = "Erga-Code-Dirty"
 	keyCodeSnapshot = "Erga-Code-Snapshot"
+	keyCodeRemote   = "Erga-Code-Remote"
+	keyCodeRoot     = "Erga-Code-Root"
+	keyCodePath     = "Erga-Code-Path"
 )
 
 const ergaKeyPrefix = "Erga-"
@@ -60,7 +63,7 @@ func sameMetadata(a, b *storage.Metadata) bool {
 		return a == b
 	}
 	norm := func(m storage.Metadata) storage.Metadata {
-		for _, l := range []*[]string{&m.Agents, &m.Models, &m.Sessions} {
+		for _, l := range []*[]string{&m.Agents, &m.Models, &m.Sessions, &m.CodeRemotes, &m.CodeRoots} {
 			if len(*l) == 0 {
 				*l = nil
 			}
@@ -103,6 +106,13 @@ func buildMessage(msg string, m *storage.Metadata) string {
 		add(keyCodeDirty, strconv.FormatBool(*m.CodeDirty))
 	}
 	add(keyCodeSnapshot, m.CodeSnapshot)
+	for _, v := range m.CodeRemotes {
+		add(keyCodeRemote, v)
+	}
+	for _, v := range m.CodeRoots {
+		add(keyCodeRoot, v)
+	}
+	add(keyCodePath, m.CodePath)
 	return b.String()
 }
 
@@ -139,7 +149,7 @@ func decodeMessage(raw string) (string, *storage.Metadata, error) {
 		case !strings.HasPrefix(key, ergaKeyPrefix):
 			return "", nil, fmt.Errorf("%w: trailer %q mixed with erga metadata", storage.ErrInvalidMetadata, key)
 		}
-		repeatable := key == keyAgent || key == keyModel || key == keySession
+		repeatable := key == keyAgent || key == keyModel || key == keySession || key == keyCodeRemote || key == keyCodeRoot
 		if seen[key] && !repeatable {
 			return "", nil, fmt.Errorf("%w: %s appears more than once", storage.ErrInvalidMetadata, key)
 		}
@@ -176,6 +186,12 @@ func decodeMessage(raw string) (string, *storage.Metadata, error) {
 			m.CodeDirty = &d
 		case keyCodeSnapshot:
 			m.CodeSnapshot = value
+		case keyCodeRemote:
+			m.CodeRemotes = append(m.CodeRemotes, value)
+		case keyCodeRoot:
+			m.CodeRoots = append(m.CodeRoots, value)
+		case keyCodePath:
+			m.CodePath = value
 		default:
 			return "", nil, fmt.Errorf("%w: unknown key %s", storage.ErrInvalidMetadata, key)
 		}

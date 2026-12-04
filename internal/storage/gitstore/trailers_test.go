@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/erga-sh/erga/internal/code"
 	"github.com/erga-sh/erga/internal/storage"
 )
 
@@ -23,6 +24,9 @@ func fullMetadata() *storage.Metadata {
 		CodeBranch:   "fix/login-timeout",
 		CodeDirty:    &dirty,
 		CodeSnapshot: "0123456789abcdef0123456789abcdef01234567",
+		CodeRemotes:  []string{"https://example.invalid/team/repo.git", "example.invalid:team/repo.git"},
+		CodeRoots:    []string{"1234567890abcdef1234567890abcdef12345678", "2234567890abcdef2234567890abcdef22345678"},
+		CodePath:     "../code workspace",
 	}
 }
 
@@ -73,9 +77,62 @@ Erga-Code-Commit: 9b8e7d6c5b4a39281706f5e4d3c2b1a098765432
 Erga-Code-Branch: fix/login-timeout
 Erga-Code-Dirty: true
 Erga-Code-Snapshot: 0123456789abcdef0123456789abcdef01234567
+Erga-Code-Remote: https://example.invalid/team/repo.git
+Erga-Code-Remote: example.invalid:team/repo.git
+Erga-Code-Root: 1234567890abcdef1234567890abcdef12345678
+Erga-Code-Root: 2234567890abcdef2234567890abcdef22345678
+Erga-Code-Path: ../code workspace
 `
 	if raw != want {
 		t.Errorf("encoded message:\n%s\nwant:\n%s", raw, want)
+	}
+}
+
+func TestEncodeRejectsRemoteCredentials(t *testing.T) {
+	for _, remote := range []string{
+		"https://fixture-user:fixture-password@example.invalid/team/repo.git",
+		"https://example.invalid/team/repo.git?token=fixture-password",
+		"fixture-user@example.invalid:team/repo.git",
+	} {
+		m := metadata(storage.KindManual)
+		m.CodeRemotes = []string{remote}
+		raw, err := encodeMessage("subject", m)
+		if !errors.Is(err, storage.ErrInvalidMetadata) || raw != "" {
+			t.Fatal("credential-bearing remote was not rejected before encoding")
+		}
+		if strings.Contains(err.Error(), "fixture-") {
+			t.Fatal("validation error contains a remote credential")
+		}
+	}
+}
+
+func TestCodeReferenceTrailersOmitCredentials(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, nil, "-C", root, "init", "-b", "main")
+	runGit(t, nil, "-C", root, "remote", "add", "origin",
+		"https://fixture-user:fixture-password@example.invalid/team/repo.git")
+	repo, err := code.Discover(t.Context(), root, "")
+	if err != nil || repo == nil {
+		t.Fatalf("discover = %v, %v", repo, err)
+	}
+	ref, err := repo.Reference(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := metadata(storage.KindManual)
+	m.CodeCommit, m.CodeBranch, m.CodeDirty = ref.Commit, ref.Branch, &ref.Dirty
+	m.CodeRemotes, m.CodeRoots, m.CodePath = ref.Remotes, ref.Roots, ref.Path
+	raw, err := encodeMessage("subject", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, "fixture-") ||
+		!strings.Contains(raw, "Erga-Code-Remote: https://example.invalid/team/repo.git\n") {
+		t.Fatal("expected only the sanitized URL in the code remote trailer")
+	}
+	_, got, err := decodeMessage(raw)
+	if err != nil || !reflect.DeepEqual(got, m) {
+		t.Fatalf("decoded metadata = %+v, %v, want %+v", got, err, m)
 	}
 }
 
@@ -125,6 +182,7 @@ func TestDecodeRejectsInvalidMetadata(t *testing.T) {
 		"missing version":      "x\n\nErga-Kind: manual\nErga-Task: t\n",
 		"mixed with other key": "x\n\nErga-Version: 1\nErga-Kind: manual\nErga-Task: t\nSigned-off-by: a <a@b.c>\n",
 		"repeated single key":  "x\n\nErga-Version: 1\nErga-Kind: manual\nErga-Task: t\nErga-Task: u\n",
+		"repeated code path":   "x\n\nErga-Version: 1\nErga-Kind: manual\nErga-Task: t\nErga-Code-Path: .\nErga-Code-Path: ..\n",
 		"bad dirty flag":       "x\n\nErga-Version: 1\nErga-Kind: manual\nErga-Task: t\nErga-Code-Dirty: yes\n",
 		"missing task":         "x\n\nErga-Version: 1\nErga-Kind: manual\n",
 	}
