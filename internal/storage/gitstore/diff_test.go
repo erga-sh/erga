@@ -326,18 +326,25 @@ func rawCommit(t *testing.T, r *Repo, files map[string]string) storage.State {
 }
 
 // TestDiffReadsNamesGitAccepts checks that stored paths can be listed and
-// read on every system, including names with tabs, colons, and Windows
-// device names.
+// read on every system, including literal backslash names, Windows drive-like
+// and UNC-like names, colons, tabs, and Windows device names.
 func TestDiffReadsNamesGitAccepts(t *testing.T) {
 	r, w := newRepo(t)
 	files := map[string]string{
-		"a:b.md":           "colon at the root\n",
-		"my\tdocs/a\tb.md": "tabbed\n",
-		"notes:2026.md":    "colon\n",
-		"dir/a:b.md":       "colon in a nested filename\n",
-		"aux.go":           "device name with an extension\n",
-		"con.txt":          "device name with an extension\n",
-		"dir/nul":          "reserved on Windows\n",
+		`..\secret`:           "dotdot backslash filename\n",
+		`C:\x`:                "drive-like filename\n",
+		`\\host\share`:        "unc-like filename\n",
+		`\notes`:              "leading backslash filename\n",
+		"a:b.md":              "colon at the root\n",
+		`a\b`:                 "backslash filename\n",
+		"aux.go":              "device name with an extension\n",
+		"c:/task.md":          "colon directory\n",
+		"con.txt":             "device name with an extension\n",
+		"dir/a:b.md":          "colon in a nested filename\n",
+		`dir/child\..\secret`: "nested backslash filename\n",
+		"dir/nul":             "reserved on Windows\n",
+		"my\tdocs/a\tb.md":    "tabbed\n",
+		"notes:2026.md":       "colon\n",
 	}
 	commit := rawCommit(t, r, files)
 	idx := &index.Index{Version: 2}
@@ -352,7 +359,22 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"added a:b.md", "added aux.go", "added con.txt", "added dir/a:b.md", "added dir/nul", "added my\tdocs/a\tb.md", "added notes:2026.md"}
+	want := []string{
+		`added ..\secret`,
+		`added C:\x`,
+		`added \\host\share`,
+		`added \notes`,
+		"added a:b.md",
+		`added a\b`,
+		"added aux.go",
+		"added c:/task.md",
+		"added con.txt",
+		"added dir/a:b.md",
+		`added dir/child\..\secret`,
+		"added dir/nul",
+		"added my\tdocs/a\tb.md",
+		"added notes:2026.md",
+	}
 	for _, state := range []storage.State{commit, indexState} {
 		t.Run(state.Kind.String(), func(t *testing.T) {
 			changes := diffStates(t, w, storage.State{Kind: storage.CommitState}, state)
@@ -368,22 +390,121 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 	}
 }
 
-func TestDiffWithStagedRootColonName(t *testing.T) {
+func TestUnixStageCommitAndDiffWithBackslashAndColonNames(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows disallows colons in work tree filenames")
+		t.Skip("Windows disallows backslashes and colons in work tree filenames")
 	}
 	_, w := newRepo(t)
-	writeFile(t, w, "a:b.md", "colon\n")
+	literalFiles := map[string]string{
+		`C:\x`:       "drive-like\n",
+		`\notes`:     "leading backslash\n",
+		`a\b`:        "backslash\n",
+		"a:b.md":     "colon\n",
+		"c:/task.md": "colon dir\n",
+	}
+	for name, content := range literalFiles {
+		writeFile(t, w, name, content)
+	}
 	writeFile(t, w, "task.md", "task\n")
-	commitAll(t, w, "base")
+
+	// Staging literal backslash and colon names individually works on Unix.
+	if err := w.Stage(ctx, `a\b`, "a:b.md", `C:\x`, `\notes`, "c:/task.md"); err != nil {
+		t.Fatalf("Stage literal names: %v", err)
+	}
+	for name, want := range literalFiles {
+		if got := readFile(t, w, indexState, name); got != want {
+			t.Errorf("ReadFile(index, %q) = %q, want %q", name, got, want)
+		}
+	}
+
+	c := commitAll(t, w, "base")
 	writeFile(t, w, "task.md", "task, edited\n")
+	writeFile(t, w, `..\secret`, "untracked dotdot backslash\n")
 
 	got := summary(diffStates(t, w, indexState, workTreeState))
 	if want := []string{"modified task.md"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff = %q, want %q", got, want)
 	}
-	if got := readFile(t, w, workTreeState, "a:b.md"); got != "colon\n" {
-		t.Errorf("ReadFile(work tree, a:b.md) = %q", got)
+	if got := readFile(t, w, workTreeState, `..\secret`); got != "untracked dotdot backslash\n" {
+		t.Errorf("ReadFile(work tree, ..\\secret) = %q", got)
+	}
+	for name, want := range literalFiles {
+		for _, state := range []storage.State{commitState(c), indexState, workTreeState} {
+			if got := readFile(t, w, state, name); got != want {
+				t.Errorf("ReadFile(%s, %q) = %q, want %q", state.Kind, name, got, want)
+			}
+		}
+	}
+}
+
+func TestWindowsWorkTreeRejectsUnmaterializableNames(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific work tree path restrictions")
+	}
+	r, w := newRepo(t)
+	unmaterializable := map[string]string{
+		`C:\x`:                "drive-like\n",
+		`\notes`:              "leading backslash\n",
+		`..\secret`:           "dotdot backslash\n",
+		`a\b`:                 "backslash\n",
+		`dir/child\..\secret`: "nested backslash\n",
+		`\\host\share\x`:      "unc-like\n",
+		"c:/task.md":          "colon dir\n",
+		"C:task.md":           "drive-relative colon\n",
+		"a:b.md":              "colon\n",
+		"task.md:stream":      "alternate data stream\n",
+		"NUL":                 "reserved root\n",
+		"AUX":                 "reserved root\n",
+		"docs/CON":            "reserved nested\n",
+		"dir/nul":             "reserved nested lower\n",
+	}
+	all := map[string]string{"task.md": "task\n"}
+	for k, v := range unmaterializable {
+		all[k] = v
+	}
+	commit := rawCommit(t, r, all)
+	idx := &index.Index{Version: 2}
+	for path, content := range all {
+		idx.Entries = append(idx.Entries, &index.Entry{
+			Name: path,
+			Hash: plumbing.ComputeHash(plumbing.BlobObject, []byte(content)),
+			Mode: filemode.Regular,
+		})
+	}
+	if err := w.git.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, w, "task.md", "task, edited\n")
+
+	for name, want := range unmaterializable {
+		for _, state := range []storage.State{commit, indexState} {
+			if got := readFile(t, w, state, name); got != want {
+				t.Errorf("ReadFile(%s, %q) = %q, want %q", state.Kind, name, got, want)
+			}
+		}
+		if _, err := checkLocalPath(name); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("checkLocalPath(%q) = %v, want ErrInvalidPath", name, err)
+		}
+		if b, err := w.ReadFile(ctx, workTreeState, name); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", name, b, err)
+		}
+	}
+	if got := diffStates(t, w, commit, indexState); len(got) != 0 {
+		t.Errorf("Diff(commit, index) = %+v, want empty", got)
+	}
+	// Diff against the work tree skips unmaterializable names as absent there
+	// and still reports unrelated work tree edits.
+	got := summary(diffStates(t, w, indexState, workTreeState))
+	var want []string
+	for name := range unmaterializable {
+		want = append(want, "deleted "+name)
+	}
+	want = append(want, "modified task.md")
+	sort.Slice(want, func(i, j int) bool {
+		return strings.SplitN(want[i], " ", 2)[1] < strings.SplitN(want[j], " ", 2)[1]
+	})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff(index, work tree) = %q, want %q", got, want)
 	}
 }
 
@@ -391,16 +512,23 @@ func TestDiffWithStagedRootColonName(t *testing.T) {
 // ReadFile rejects are also invalid in a comparison.
 func TestDiffRejectsNamesThatAreNeverValid(t *testing.T) {
 	r, w := newRepo(t)
-	for _, name := range []string{"..", `..\secret`, `C:\x`, `\\host\share`, `dir/child\..\secret`} {
+	// "." and ".." components can appear in raw tree objects; empty segments
+	// and NUL bytes cannot be encoded in a tree but can appear in an index.
+	treeInvalid := []string{".", "..", "../secret", "dir/../x", "dir/./x"}
+	for _, name := range treeInvalid {
 		commit := rawCommit(t, r, map[string]string{name: "x\n"})
+		if got, err := w.Diff(ctx, storage.State{Kind: storage.CommitState}, commit); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("Diff with commit path %q = %+v, %v, want ErrInvalidPath", name, got, err)
+		}
+	}
+	indexInvalid := append(append([]string{}, treeInvalid...), "./task.md", "a//b", "/task.md", "task.md/", "//host/share", "nul\x00byte")
+	for _, name := range indexInvalid {
 		idx := &index.Index{Version: 2, Entries: []*index.Entry{{Name: name, Mode: filemode.Regular}}}
 		if err := w.git.Storer.SetIndex(idx); err != nil {
 			t.Fatal(err)
 		}
-		for _, state := range []storage.State{commit, indexState} {
-			if got, err := w.Diff(ctx, storage.State{Kind: storage.CommitState}, state); !errors.Is(err, storage.ErrInvalidPath) {
-				t.Errorf("Diff with %s path %q = %+v, %v, want ErrInvalidPath", state.Kind, name, got, err)
-			}
+		if got, err := w.Diff(ctx, storage.State{Kind: storage.CommitState}, indexState); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("Diff with index path %q = %+v, %v, want ErrInvalidPath", name, got, err)
 		}
 	}
 }

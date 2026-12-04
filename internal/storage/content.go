@@ -2,9 +2,10 @@ package storage
 
 import "errors"
 
-// ErrInvalidPath reports a file path that does not name a location inside
-// the work tree: an absolute path, a path with "..", ".", or empty
-// components, or a path that leads through a symbolic link.
+// ErrInvalidPath reports an invalid repository or work-tree path: an empty
+// path, a NUL byte, a leading "/", empty, ".", or ".." components, a name
+// the local work tree cannot represent, or a symbolic link traversal or
+// escape.
 var ErrInvalidPath = errors.New("invalid path")
 
 // StateKind selects where a State's files come from.

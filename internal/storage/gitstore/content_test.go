@@ -109,27 +109,52 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 	}
 	abs := filepath.Join(r.dir, "secret")
 
-	// Git's path rules apply in every state, on every system
-	paths := []string{
+	// Repository path rules apply in every state, on every system.
+	repoInvalid := []string{
 		"", ".", "..", "../secret", "../../etc/passwd", "a/../task.md",
-		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", abs, "nul\x00byte",
-		`C:\Windows\win.ini`, `c:/task.md`, `\task.md`, `..\secret`,
-		`a\..\..\secret`, `\\host\share\x`, `//host/share/x`,
+		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", "//host/share/x",
+		"nul\x00byte",
+	}
+	if runtime.GOOS != "windows" {
+		repoInvalid = append(repoInvalid, abs)
 	}
 	for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
-		for _, p := range paths {
+		for _, p := range repoInvalid {
 			b, err := w.ReadFile(ctx, s, p)
 			if !errors.Is(err, storage.ErrInvalidPath) {
 				t.Errorf("ReadFile(%s, %q) = %q, %v, want ErrInvalidPath", s.Kind, p, b, err)
 			}
 		}
 	}
-	// Device names without extensions are reserved on every Windows version.
-	// Their use in stored paths is covered by TestDiffReadsNamesGitAccepts.
+
+	// Host restrictions apply only to work tree access. On Windows, drives,
+	// UNC paths, backslashes, colons, and reserved device names are rejected
+	// in the work tree while remaining valid literal names in stored states.
+	hostRestricted := []string{
+		`C:\Windows\win.ini`, `C:\x`, `C:task.md`, `c:/task.md`,
+		`\notes`, `\task.md`, `..\secret`, `a\b`, `a\..\..\secret`,
+		`\\host\share\x`, `a:b.md`, `task.md:stream`, `docs\task.md`,
+		`NUL`, `AUX`, `docs/CON`,
+	}
 	if runtime.GOOS == "windows" {
-		for _, p := range []string{`C:task.md`, `a:b.md`, `task.md:stream`, `docs\task.md`, `NUL`, `AUX`, `docs/CON`} {
+		for _, p := range append([]string{abs}, hostRestricted...) {
 			if b, err := w.ReadFile(ctx, workTreeState, p); !errors.Is(err, storage.ErrInvalidPath) {
 				t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", p, b, err)
+			}
+		}
+		for _, s := range []storage.State{commitState(c), indexState} {
+			for _, p := range append([]string{abs}, hostRestricted...) {
+				if b, err := w.ReadFile(ctx, s, p); !errors.Is(err, storage.ErrNotFound) {
+					t.Errorf("ReadFile(%s, %q) = %q, %v, want ErrNotFound", s.Kind, p, b, err)
+				}
+			}
+		}
+	} else {
+		for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
+			for _, p := range hostRestricted {
+				if b, err := w.ReadFile(ctx, s, p); !errors.Is(err, storage.ErrNotFound) {
+					t.Errorf("ReadFile(%s, %q) = %q, %v, want ErrNotFound", s.Kind, p, b, err)
+				}
 			}
 		}
 	}

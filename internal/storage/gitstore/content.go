@@ -65,7 +65,8 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		}
 		return nil, fmt.Errorf("%w: %s in the index", storage.ErrNotFound, path)
 	case storage.WorkTreeState:
-		if err := checkLocalPath(path); err != nil {
+		local, err := checkLocalPath(path)
+		if err != nil {
 			return nil, err
 		}
 		root, err := os.OpenRoot(w.path)
@@ -73,7 +74,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 			return nil, fmt.Errorf("open work tree: %w", err)
 		}
 		defer func() { _ = root.Close() }()
-		b, _, err := readWorkFile(root, path)
+		b, _, err := readWorkFile(root, path, local)
 		return b, err
 	}
 	return nil, fmt.Errorf("unknown state kind %d", s.Kind)
@@ -215,11 +216,12 @@ func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.Fil
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if checkLocalPath(path) != nil {
+		local, err := checkLocalPath(path)
+		if err != nil {
 			// cannot exist in the work tree on this system
 			continue
 		}
-		b, fi, err := readWorkFile(root, path)
+		b, fi, err := readWorkFile(root, path, local)
 		if errors.Is(err, errLinkLeaves) {
 			return nil, err
 		}
@@ -265,26 +267,23 @@ func fromFileMode(m filemode.FileMode) storage.FileMode {
 	return storage.FileMode(m)
 }
 
-// checkPath checks a full path from the work tree root in any state.
-// It rejects absolute paths, including Windows roots and drive roots,
-// on every host. It checks both separator forms for empty, ".", and ".."
-// components without changing the path used for lookup.
+// checkPath checks a repository path from the work tree root in any state.
+// Git paths use "/" as the only separator; "\" is an ordinary character in
+// a filename and is never rewritten to "/". It rejects empty paths, NUL bytes,
+// a leading "/", and empty, ".", or ".." components.
 func checkPath(p string) error {
 	invalid := func(why string) error {
 		return fmt.Errorf("%w %q: %s", storage.ErrInvalidPath, p, why)
 	}
-	slashPath := strings.ReplaceAll(p, `\`, "/")
 	switch {
 	case p == "":
 		return fmt.Errorf("%w: empty path", storage.ErrInvalidPath)
 	case strings.ContainsRune(p, 0):
 		return invalid("contains a NUL byte")
-	case slashPath[0] == '/':
+	case p[0] == '/':
 		return invalid("must be relative to the work tree")
-	case len(slashPath) >= 3 && slashPath[1:3] == ":/" && ('a' <= p[0] && p[0] <= 'z' || 'A' <= p[0] && p[0] <= 'Z'):
-		return invalid("starts at a drive root")
 	}
-	for c := range strings.SplitSeq(slashPath, "/") {
+	for c := range strings.SplitSeq(p, "/") {
 		if c == "" || c == "." || c == ".." {
 			return invalid(`has an empty, ".", or ".." component`)
 		}
@@ -292,22 +291,20 @@ func checkPath(p string) error {
 	return nil
 }
 
-// checkLocalPath reports storage.ErrInvalidPath unless p, which passed
-// checkPath, also names a place inside the work tree on this system. On
-// Windows, a backslash would be a separator, a colon a drive or an
-// alternate data stream, and some names are reserved for devices.
+// checkLocalPath validates p, which passed checkPath, for the local work tree
+// and returns its host-localized path. On Windows, filepath.Localize rejects
+// backslashes, colons (drives and alternate data streams), and reserved device
+// names, and converts "/" to "\".
 //
-// It applies to work tree access only. A commit made on another system can
-// hold such names, and reading them from a commit or the index touches no
-// file, so they can still be listed, compared, and read there.
-func checkLocalPath(p string) error {
-	if filepath.Separator == '\\' && strings.ContainsAny(p, `\:`) {
-		return fmt.Errorf("%w %q: contains \"\\\" or \":\"", storage.ErrInvalidPath, p)
+// It applies to work tree access only. A commit or index created on another
+// system can hold such literal Git names, and reading or comparing them
+// touches no file, so they remain readable and comparable there.
+func checkLocalPath(p string) (string, error) {
+	local, err := filepath.Localize(p)
+	if err != nil {
+		return "", fmt.Errorf("%w %q: not valid in the local work tree", storage.ErrInvalidPath, p)
 	}
-	if !filepath.IsLocal(filepath.FromSlash(p)) {
-		return fmt.Errorf("%w %q: not inside the work tree", storage.ErrInvalidPath, p)
-	}
-	return nil
+	return local, nil
 }
 
 // commitTree returns the tree of commit id, or nil for an empty id, which
@@ -411,18 +408,23 @@ func linkLeaves(root *os.Root, name, target string) bool {
 	return err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)
 }
 
-// readWorkFile returns the content of the file at path in the work tree
-// root, as Git would record it, and its file information. A symbolic link
-// is not followed: its content is its target, and one that leads outside
-// the work tree is rejected with an error wrapping errLinkLeaves. path must
-// have passed checkPath and checkLocalPath. Reads go through root, which
-// cannot leave the work tree even if the files change meanwhile.
-func readWorkFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
+// readWorkFile returns the content of the file at path (already localized to
+// local) in the work tree root, as Git would record it, and its file
+// information. A symbolic link is not followed: its content is its target, and
+// one that leads outside the work tree is rejected with an error wrapping
+// errLinkLeaves. path must have passed checkPath and checkLocalPath. Reads go
+// through root, which cannot leave the work tree even if the files change
+// meanwhile.
+func readWorkFile(root *os.Root, path, local string) ([]byte, fs.FileInfo, error) {
 	notFound := fmt.Errorf("%w: %s in the work tree", storage.ErrNotFound, path)
 	parts := strings.Split(path, "/")
 	for i := 1; i < len(parts); i++ {
 		dir := strings.Join(parts[:i], "/")
-		fi, err := root.Lstat(filepath.FromSlash(dir))
+		localDir, err := filepath.Localize(dir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w %q: not valid in the local work tree", storage.ErrInvalidPath, path)
+		}
+		fi, err := root.Lstat(localDir)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil, nil, notFound
@@ -434,8 +436,7 @@ func readWorkFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
 			return nil, nil, notFound
 		}
 	}
-	name := filepath.FromSlash(path)
-	fi, err := root.Lstat(name)
+	fi, err := root.Lstat(local)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, notFound
 	}
@@ -444,16 +445,16 @@ func readWorkFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
 	}
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		target, err := root.Readlink(name)
+		target, err := root.Readlink(local)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		if linkLeaves(root, name, target) {
+		if linkLeaves(root, local, target) {
 			return nil, nil, fmt.Errorf("%w %q: %w", storage.ErrInvalidPath, path, errLinkLeaves)
 		}
 		return []byte(target), fi, nil
 	case fi.Mode().IsRegular():
-		b, err := root.ReadFile(name)
+		b, err := root.ReadFile(local)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, notFound
 		}

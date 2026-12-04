@@ -204,14 +204,17 @@ type WorkTree interface {
 	// Commit records the index as a new commit on HEAD and advances the
 	// checked-out branch, or HEAD itself when detached.
 	Commit(ctx context.Context, req CommitRequest) (Commit, error)
-	// ReadFile returns the content of the file at path in state. path is
-	// relative to the work tree root and uses "/" as separator; a path
-	// that could leave the work tree fails with an error wrapping
-	// ErrInvalidPath. A missing file or a directory fails with an error
-	// wrapping ErrNotFound.
-	// The host's filename restrictions apply only to work tree access.
-	// A stored path such as "notes:2026.md" can be read from a commit or
-	// the index on Windows.
+	// ReadFile returns the content of the file at path in state. Repository
+	// paths use "/" as the only separator ("\" is an ordinary character in a
+	// filename and is never rewritten to "/"); an empty path, a NUL byte, a
+	// leading "/", or an empty, ".", or ".." component fails with an error
+	// wrapping ErrInvalidPath in every state. A missing file or a directory
+	// fails with an error wrapping ErrNotFound.
+	//
+	// Host filesystem restrictions (such as Windows drives, UNC paths, "\",
+	// ":", and reserved device names) apply only to work tree access. Literal
+	// Git names such as "C:\x", "\notes", "..\secret", or "a:b.md" remain
+	// readable from a commit or the index on every system, including Windows.
 	//
 	// Symbolic links are never followed, so no read can reach a file
 	// outside the work tree. The content of a symbolic link is its target,
@@ -223,10 +226,11 @@ type WorkTree interface {
 	ReadFile(ctx context.Context, state State, path string) ([]byte, error)
 	// Diff lists the files that differ between two states, sorted by path.
 	// In the work tree, only the paths the index tracks are compared: a
-	// tracked path that is missing, is a directory, or leads through a
-	// symbolic link counts as deleted, and untracked files are left out. A
-	// tracked symbolic link that leads outside the work tree cannot be read,
-	// so the comparison fails with an error wrapping ErrInvalidPath.
-	// Renames are reported as a deletion and an addition.
+	// tracked path that is missing, cannot exist in the local work tree, is
+	// a directory, or leads through a symbolic link counts as deleted, and
+	// untracked files are left out. A tracked symbolic link that leads outside
+	// the work tree cannot be read, so the comparison fails with an error
+	// wrapping ErrInvalidPath. Renames are reported as a deletion and an
+	// addition.
 	Diff(ctx context.Context, from, to State) ([]FileChange, error)
 }
