@@ -119,7 +119,7 @@ on-disk layout (ADR-0003, ADR-0005):
 ## testing
 
 - unit tests live next to the code, in the same package, and use table-driven tests where cases vary only by data.
-- CLI behavior is tested end to end by running the built binary against temporary repositories (`tests/`). the tool for these tests is chosen in M1 with an ADR.
+- CLI behavior is tested end to end by running the built binary against temporary repositories (`tests/`). the approach is recorded in [ADR-0006](adr/0006-cli-end-to-end-tests.md), and [tests/README.md](../tests/README.md) explains how to add a test.
 - adapter conformance tests use sanitized fixtures (see [spec/AGENT.md](../spec/AGENT.md#conformance)).
 - tests must not depend on network access or on agents installed on the machine.
 
