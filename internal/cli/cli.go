@@ -45,7 +45,7 @@ func init() {
 // Run executes erga with args, which exclude the program name, and returns
 // the process exit code.
 func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
-	in, args, err := parseInvocation(args)
+	in, args, err := parseInvocation(args, os.Getwd)
 	if err != nil {
 		return reportError(stderr, overviewUsage, err)
 	}

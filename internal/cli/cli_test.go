@@ -110,6 +110,23 @@ func TestRunChangeDir(t *testing.T) {
 	}
 }
 
+func TestParseInvocationWithoutWorkingDirectory(t *testing.T) {
+	target := t.TempDir()
+	t.Setenv("ERGA_DIR", "relative")
+	getwd := func() (string, error) { return "", os.ErrNotExist }
+	for _, args := range [][]string{
+		{"version"}, {"help"}, {"--help"}, {"-C", target, "version"},
+	} {
+		if _, _, err := parseInvocation(args, getwd); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	_, _, err := parseInvocation([]string{"-C", "relative", "version"}, getwd)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("relative -C: got %v, want missing working directory error", err)
+	}
+}
+
 func TestParseInvocation(t *testing.T) {
 	dir := t.TempDir()
 	next := filepath.Join(dir, "next")
@@ -137,13 +154,17 @@ func TestParseInvocation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			in, rest, err := parseInvocation([]string{"-C", dir, "-C", "next", "version"})
+			in, rest, err := parseInvocation([]string{"-C", dir, "-C", "next", "version"}, os.Getwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			startDir, ergaDir, err := in.repositoryPaths()
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Compare paths using SameFile because the temporary directory can
 			// be reached through a symlink on macOS.
-			got, err := os.Stat(in.dir)
+			got, err := os.Stat(startDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,14 +173,14 @@ func TestParseInvocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !os.SameFile(got, want) || strings.Join(rest, " ") != "version" {
-				t.Fatalf("directory = %q, remaining args = %q", in.dir, rest)
+				t.Fatalf("directory = %q, remaining args = %q", startDir, rest)
 			}
 			wantErgaDir := tt.env
 			if tt.name == "relative override" {
-				wantErgaDir = filepath.Join(in.dir, tt.env)
+				wantErgaDir = filepath.Join(startDir, tt.env)
 			}
-			if in.ergaDir != wantErgaDir || in.ergaDirSet != tt.set {
-				t.Errorf("ERGA_DIR = %q, %t; want %q, %t", in.ergaDir, in.ergaDirSet, wantErgaDir, tt.set)
+			if ergaDir != wantErgaDir || in.ergaDirSet != tt.set {
+				t.Errorf("ERGA_DIR = %q, %t; want %q, %t", ergaDir, in.ergaDirSet, wantErgaDir, tt.set)
 			}
 			if !in.noColor {
 				t.Error("NO_COLOR is set but color is enabled")
