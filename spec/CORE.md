@@ -78,6 +78,10 @@ as decided in ADR-0005, the work tree contains:
 | `artifacts.json` | JSON | references to artifacts that are not stored | human or agent |
 
 - erga validates `task.json` and `artifacts.json` against the schemas in `spec/schemas/`.
+- version 1 rejects unknown fields, including fields inside artifact entries. field names are case-sensitive. all fields listed as required by the schemas must be present and non-null.
+- task timestamps use RFC 3339 with a known UTC offset (`Z`, `z`, or `+00:00`) and seconds from `00` through `59`. generated timestamps use `Z`.
+- external artifact references use absolute URIs and 64 hexadecimal digits for the SHA-256 digest. size is a byte count from 0 through 2⁶³ − 1. an empty list of references is valid.
+- erga writes these JSON files with two-space indentation, a stable field order, and a final newline.
 - Markdown files are free-form; the headings recommended by the generated templates are conventions, not requirements. one convention is relied on: in `plan.md`, `- [ ]` marks an open step and `- [x]` a completed one.
 - missing optional files are not an error. only `task.json` and `task.md` are required.
 
@@ -177,7 +181,7 @@ a remote is another repository that this repository exchanges commits with, usin
 | task id | `t_` followed by a 26-character ULID | `t_01JD6X3Q8Y9K2M4N5P6R7S8T9V` |
 | session id | `s_` followed by a 26-character ULID | `s_01JD6X4A1B2C3D4E5F6G7H8J9K` |
 
-ULIDs sort by creation time and are generated without coordination.
+ULIDs sort by creation time and are generated without coordination. erga writes uppercase task ULIDs and accepts either case. task IDs generated within one process are ordered even within the same millisecond.
 
 ## revisions
 

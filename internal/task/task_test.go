@@ -1,0 +1,111 @@
+package task
+
+import (
+	"bytes"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMarshalTask(t *testing.T) {
+	want := readValidFixture(t, "task.basic.json")
+	model, err := Parse(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := model.Marshal()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("marshal got %s (%v), want %s", got, err, want)
+	}
+	model.Status = "typo"
+	if _, err := model.Marshal(); err == nil || !strings.HasPrefix(err.Error(), "status:") {
+		t.Fatalf("marshal accepted invalid status: %v", err)
+	}
+}
+
+func TestMarshalArtifacts(t *testing.T) {
+	for _, name := range []string{"artifacts.external.json", "artifacts.empty.json"} {
+		t.Run(name, func(t *testing.T) {
+			want := readValidFixture(t, name)
+			model, err := ParseArtifacts(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := model.Marshal()
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("marshal got %s (%v), want %s", got, err, want)
+			}
+		})
+	}
+	refs := Artifacts{Version: Version}
+	if _, err := refs.Marshal(); err == nil || !strings.HasPrefix(err.Error(), "artifacts:") {
+		t.Fatalf("marshal accepted a missing list: %v", err)
+	}
+}
+
+func TestArtifactSizeIsExact(t *testing.T) {
+	model, err := ParseArtifacts(readValidFixture(t, "artifacts.exact-size.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := model.Artifacts[0].Size; got != math.MaxInt64 {
+		t.Fatalf("size = %d, want %d", got, int64(math.MaxInt64))
+	}
+}
+
+func TestTemplate(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 123000000, time.FixedZone("local", 3600))
+	model, err := newTask("solve the issue", now, &idGenerator{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.Version != Version || model.Status != Open || model.Title != "solve the issue" ||
+		model.CreatedAt != "2026-12-04T11:00:00.123Z" || model.UpdatedAt != model.CreatedAt {
+		t.Fatalf("unexpected task defaults: %+v", model)
+	}
+	data, err := model.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Parse(data)
+	if err != nil || reloaded != model {
+		t.Fatalf("template round trip: %+v, %v", reloaded, err)
+	}
+	for _, heading := range []string{"## objective", "## acceptance criteria", "## constraints"} {
+		if !strings.HasPrefix(MarkdownTemplate, heading+"\n") && !strings.Contains(MarkdownTemplate, "\n"+heading+"\n") {
+			t.Errorf("missing heading %q", heading)
+		}
+	}
+}
+
+func TestNewTask(t *testing.T) {
+	model, err := New("solve the issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(""); err == nil || !strings.HasPrefix(err.Error(), "title:") {
+		t.Fatalf("new task accepted an empty title: %v", err)
+	}
+}
+
+func TestParseRejectsExtraJSON(t *testing.T) {
+	data := append(readValidFixture(t, "task.basic.json"), []byte("{}")...)
+	if _, err := Parse(data); err == nil {
+		t.Fatal("accepted multiple JSON values")
+	}
+}
+
+func readValidFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "spec", "schemas", "examples", "valid", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
