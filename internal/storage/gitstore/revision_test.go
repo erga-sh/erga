@@ -268,6 +268,49 @@ func TestResolveRevisionDetachedHEAD(t *testing.T) {
 	}
 }
 
+func TestResolveRevisionHEADObject(t *testing.T) {
+	h := newGitHistory(t)
+	treeID := gitCmd(t, "", "--git-dir", h.store, "rev-parse", "main^{tree}")
+	blobID := gitCmd(t, "", "--git-dir", h.store, "rev-parse", "main:task.md")
+	for _, tc := range []struct {
+		name     string
+		target   string
+		symbolic bool
+		want     [2]storage.ID
+	}{
+		{name: "detached tag", target: string(h.v1), want: [2]storage.ID{h.C, h.A}},
+		{name: "detached tree", target: treeID},
+		{name: "detached blob", target: blobID},
+		{name: "symbolic tree", target: treeID, symbolic: true},
+		{name: "symbolic blob", target: blobID, symbolic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Write the refs directly to allow targets that Git may reject.
+			head := tc.target
+			if tc.symbolic {
+				if err := os.WriteFile(filepath.Join(h.store, "refs", "heads", "main"), []byte(tc.target+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				head = "ref: refs/heads/main"
+			}
+			if err := os.WriteFile(filepath.Join(h.store, "HEAD"), []byte(head+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for i, rev := range []string{"HEAD", "HEAD~1"} {
+				got, err := storage.ResolveRevision(ctx, h.repo, h.tree, rev)
+				want := tc.want[i]
+				if want == "" {
+					if got != "" || !errors.Is(err, storage.ErrUnknownRevision) {
+						t.Errorf("ResolveRevision(%q) = %s, %v, want an unknown revision", rev, got, err)
+					}
+				} else if err != nil || got != want {
+					t.Errorf("ResolveRevision(%q) = %s, %v, want %s", rev, got, err, want)
+				}
+			}
+		})
+	}
+}
+
 func requireAmbiguous(t *testing.T, err error, rev string, want []storage.ID) {
 	t.Helper()
 	var amb *storage.AmbiguousRevisionError

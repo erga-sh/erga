@@ -132,13 +132,16 @@ func resolveName(ctx context.Context, store Store, tree WorkTree, name, rev stri
 	}
 	if name == "HEAD" {
 		head, err := tree.Head(ctx)
-		if err != nil {
-			return "", err
-		}
-		if head.Commit == "" {
+		switch {
+		case errors.Is(err, ErrNotCommit):
 			return "", unknownRevision(rev)
+		case err != nil:
+			return "", err
+		case head.Commit == "":
+			return "", unknownRevision(rev)
+		default:
+			return commitForObject(ctx, store, string(head.Commit), rev)
 		}
-		return head.Commit, nil
 	}
 	// a full id is the object, even when a ref has the same name
 	if isHex(name) && len(name) == hexIDLen {
