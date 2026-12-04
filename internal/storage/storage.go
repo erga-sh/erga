@@ -180,6 +180,9 @@ type Store interface {
 	// waits until its function returns too. After that, and in any other repository, a
 	// write given the context fails with an error wrapping ErrLockNotHeld
 	// and writes nothing.
+	//
+	// a nested Locked function that waits for the outer Locked call to
+	// return will deadlock because the outer call waits for it to finish.
 	Locked(ctx context.Context, fn func(ctx context.Context) error) error
 	// ObjectsWithPrefix returns each object whose id begins with prefix once.
 	// prefix is hexadecimal, either case, and must not be empty. The result
