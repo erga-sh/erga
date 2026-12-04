@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "artifacts": [
+    {
+      "name": "load test results",
+      "media_type": "application/vnd.apache.parquet",
+      "size": 1048576,
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  ]
+}
