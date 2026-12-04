@@ -16,7 +16,7 @@ capture, version, share, and resume work across AI agents, models, and execution
 
 ## status
 
-erga is in its design stage (milestone M0). nothing is usable yet beyond `erga version`.
+M0 (foundation) is complete, including the storage prototype. M1 (core version control) is in progress: the commands are being built, and nothing is usable yet beyond `erga version`. see the [roadmap](docs/ROADMAP.md).
 
 ## documentation
 
