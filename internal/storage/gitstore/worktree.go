@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -53,7 +54,10 @@ func (r *Repo) WorkTree(path, indexPath string) (*WorkTree, error) {
 		return nil, fmt.Errorf("%w: work tree directory %s", storage.ErrNotFound, path)
 	}
 	st := &indexStorage{Storage: r.fs, path: indexPath}
-	g, err := git.Open(st, osfs.New(abs))
+	// literalLinkFS: go-git stages and compares a symlink by reading it
+	// through this filesystem. billy's chroot Readlink rewrites an absolute
+	// target, so the index would not match Git.
+	g, err := git.Open(st, literalLinkFS{Filesystem: osfs.New(abs), root: abs})
 	if err != nil {
 		return nil, fmt.Errorf("open work tree: %w", err)
 	}
@@ -62,6 +66,29 @@ func (r *Repo) WorkTree(path, indexPath string) (*WorkTree, error) {
 		return nil, fmt.Errorf("open work tree: %w", err)
 	}
 	return &WorkTree{repo: r, path: abs, git: g, files: files}, nil
+}
+
+// literalLinkFS is the work tree filesystem handed to go-git.
+//
+// billy's chroot filesystem rewrites an absolute symlink target so the text
+// it returns stays inside the work tree. "/tmp/target" becomes
+// "/../../tmp/target", and the rewrite also cleans ".." and a trailing
+// separator. Git records the bytes readlink returns and does not rewrite
+// them. Stage and status both take the target from this filesystem, so
+// Readlink returns that literal text. Every other operation stays on the
+// chroot filesystem.
+type literalLinkFS struct {
+	billy.Filesystem
+	root string
+}
+
+func (fs literalLinkFS) Readlink(name string) (string, error) {
+	root, err := os.OpenRoot(fs.root)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	return root.Readlink(filepath.FromSlash(name))
 }
 
 // Path implements storage.WorkTree.
