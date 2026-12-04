@@ -20,6 +20,8 @@ var (
 	ErrRepositoryNotFound = errors.New("no erga repository found")
 	// ErrNotFound reports a missing ref, object, or file.
 	ErrNotFound = errors.New("not found")
+	// ErrNotCommit reports an object that does not peel to a commit.
+	ErrNotCommit = errors.New("not a commit")
 	// ErrRefChanged reports that a ref did not have the expected value, so a
 	// compare-and-swap update was not applied.
 	ErrRefChanged = errors.New("ref changed concurrently")
@@ -150,7 +152,8 @@ type CommitRequest struct {
 type Store interface {
 	// Commit reads a commit.
 	Commit(ctx context.Context, id ID) (Commit, error)
-	// Resolve returns the commit a ref points to.
+	// Resolve returns the commit a ref points to. If the ref points to an
+	// object that does not peel to a commit, it returns an error wrapping ErrNotCommit.
 	Resolve(ctx context.Context, name RefName) (ID, error)
 	// Refs lists refs whose names start with prefix, sorted by name.
 	Refs(ctx context.Context, prefix string) ([]Ref, error)
@@ -178,7 +181,7 @@ type Store interface {
 	// write given the context fails with an error wrapping ErrLockNotHeld
 	// and writes nothing.
 	Locked(ctx context.Context, fn func(ctx context.Context) error) error
-	// ObjectsWithPrefix returns the objects whose ids begin with prefix.
+	// ObjectsWithPrefix returns each object whose id begins with prefix once.
 	// prefix is hexadecimal, either case, and must not be empty. The result
 	// is sorted by id. An annotated tag's Commit is the commit it peels to,
 	// when it peels to one.

@@ -145,6 +145,9 @@ func resolveName(ctx context.Context, store Store, tree WorkTree, name, rev stri
 		return commitForObject(ctx, store, strings.ToLower(name), rev)
 	}
 	id, found, err := resolveRefName(ctx, store, name)
+	if errors.Is(err, ErrNotCommit) {
+		return "", unknownRevision(rev)
+	}
 	if err != nil {
 		return "", err
 	}

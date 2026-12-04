@@ -105,6 +105,9 @@ func TestResolveRevision(t *testing.T) {
 		{rev: "main~2^3", unknown: true}, // the merge has two parents
 		{rev: h.unique[:3], unknown: true},
 		{rev: h.blob, unknown: true},
+		{rev: "tree-tag", unknown: true},
+		{rev: "refs/tags/blob-tag", unknown: true},
+		{rev: "blob-tag^0", unknown: true},
 		{rev: "../main", unknown: true},
 		{rev: h.ambiguous}, // filled in below: ambiguous, not unknown
 	}
@@ -215,6 +218,34 @@ func TestResolveRevisionPacked(t *testing.T) {
 	requireAmbiguous(t, err, h.ambiguous, h.ambiguousID)
 }
 
+func TestResolveRevisionDuplicatePackedObject(t *testing.T) {
+	store, _, _ := newBareRepo(t)
+	blob := gitBlob(t, store, "packed task\n")
+	treeID := gitTree(t, store, blob, "task.md")
+	commit := gitCommitTree(t, store, treeID, "packed commit")
+	pack := filepath.Join(store, "objects", "pack", "pack")
+	gitCmd(t, commit+"\n", "--git-dir", store, "pack-objects", pack)
+	gitCmd(t, commit+"\n"+blob+"\n", "--git-dir", store, "pack-objects", pack)
+	if err := os.Remove(filepath.Join(store, "objects", commit[:2], commit[2:])); err != nil {
+		t.Fatal(err)
+	}
+
+	repo, err := Open(ctx, filepath.Dir(store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := repo.DefaultWorkTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{commit, commit[:12]} {
+		got, err := storage.ResolveRevision(ctx, repo, tree, rev)
+		if err != nil || got != storage.ID(commit) {
+			t.Errorf("ResolveRevision(%q) = %s, %v, want %s", rev, got, err, commit)
+		}
+	}
+}
+
 func TestResolveRevisionDetachedHEAD(t *testing.T) {
 	h := newGitHistory(t)
 	gitCmd(t, "", "--git-dir", h.store, "update-ref", "--no-deref", "HEAD", string(h.C))
@@ -312,6 +343,9 @@ func newGitHistory(t *testing.T) *gitHistory {
 	h.v1 = storage.ID(gitCmd(t, "", "--git-dir", store, "rev-parse", "v1"))
 	gitCmd(t, "", "--git-dir", store, "tag", "-a", "topic", string(h.B), "-m", "topic tag")
 	ref("refs/heads/topic", string(h.C))
+	ref("refs/tags/tree-tag", treeID)
+	ref("refs/heads/tree-tag", string(h.A))
+	gitCmd(t, "", "--git-dir", store, "tag", "-a", "blob-tag", blob, "-m", "blob tag")
 
 	// a branch whose name is an abbreviated id of D, pointing elsewhere
 	h.refAndID = string(h.D)[:6]

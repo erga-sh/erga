@@ -32,9 +32,14 @@ func (r *Repo) ObjectsWithPrefix(ctx context.Context, prefix string) ([]storage.
 		return nil, fmt.Errorf("objects with prefix %s: %w", prefix, err)
 	}
 	var out []storage.Object
+	// HashesWithPrefix can return the same hash from several packs.
+	seen := make(map[plumbing.Hash]struct{}, len(hashes))
 	for _, hash := range hashes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if _, ok := seen[hash]; ok {
+			continue
 		}
 		id := storage.ID(hash.String())
 		if !strings.HasPrefix(string(id), prefix) {
@@ -44,6 +49,7 @@ func (r *Repo) ObjectsWithPrefix(ctx context.Context, prefix string) ([]storage.
 		if err != nil {
 			return nil, err
 		}
+		seen[hash] = struct{}{}
 		out = append(out, found)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

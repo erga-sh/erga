@@ -427,7 +427,7 @@ func (r *Repo) peel(h plumbing.Hash) (plumbing.Hash, error) {
 			}
 			h = tag.Target
 		default:
-			return plumbing.ZeroHash, fmt.Errorf("object %s is a %s, not a commit", h, obj.Type())
+			return plumbing.ZeroHash, fmt.Errorf("object %s is a %s: %w", h, obj.Type(), storage.ErrNotCommit)
 		}
 	}
 	return plumbing.ZeroHash, fmt.Errorf("tag chain at %s is too long", h)
