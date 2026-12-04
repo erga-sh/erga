@@ -188,7 +188,22 @@ ULIDs sort by creation time and are generated without coordination. erga writes 
 
 ## revisions
 
-commands that accept a revision support: a full or unique abbreviated object id, a branch or tag name, `HEAD`, and the suffixes `~n` and `^n`. this is a subset of Git's revision syntax with the same meaning.
+commands that accept a revision resolve it to a commit id. the supported forms are a full object id, a unique abbreviated object id of at least 4 hexadecimal characters, a branch or tag name, `HEAD`, and the suffixes `~n` and `^n`. suffixes may be combined and are applied from left to right, for example `main~2^2`. this is a subset of Git's revision syntax with the same meaning. hexadecimal digits may be either case.
+
+an abbreviated id is matched against every object. when several objects match, resolution fails and the error lists those objects' full ids. a full object id names that object. an annotated tag, named or addressed by its object id, peels to the commit it tags. a tree or a blob does not resolve to a commit.
+
+`~n` is the nth first-parent ancestor, and `~` means `~1`. walking past the root commit is an error, distinct from an unknown revision. `^n` selects parent n, counting from 1, and `^` means `^1`. `^0` and `~0` are the commit itself. a parent that `^n` asks for and that the commit does not have is an unknown revision.
+
+`HEAD` is the work tree's `HEAD`. when that branch has no commits yet, `HEAD` is an unknown revision.
+
+a name that is already a full ref, such as `refs/heads/main`, is that ref. a short name is resolved by the first ref that exists, in this order, which is Git's short-name order from gitrevisions:
+
+1. `refs/<name>`
+2. `refs/tags/<name>`
+3. `refs/heads/<name>`
+4. `refs/remotes/<name>`
+
+when a short name is both a ref and an abbreviated object id, the ref is used. a name that is both a branch and a tag resolves to the tag, because `refs/tags/<name>` is tried before `refs/heads/<name>`. a full object id is the object even if a ref has the same name.
 
 ## concurrency
 

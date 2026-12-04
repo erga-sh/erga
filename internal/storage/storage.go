@@ -178,6 +178,11 @@ type Store interface {
 	// write given the context fails with an error wrapping ErrLockNotHeld
 	// and writes nothing.
 	Locked(ctx context.Context, fn func(ctx context.Context) error) error
+	// ObjectsWithPrefix returns the objects whose ids begin with prefix.
+	// prefix is hexadecimal, either case, and must not be empty. The result
+	// is sorted by id. An annotated tag's Commit is the commit it peels to,
+	// when it peels to one.
+	ObjectsWithPrefix(ctx context.Context, prefix string) ([]Object, error)
 }
 
 // WorkTree is the editable state of one checked-out branch: files, HEAD,
