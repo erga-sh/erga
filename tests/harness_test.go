@@ -6,6 +6,7 @@ package tests
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,8 +24,17 @@ import (
 // because it waits for input, fails the test instead of blocking it.
 const timeout = time.Minute
 
-// ergaPath is the binary built by TestMain.
-var ergaPath string
+// ergaPkg is the package of the erga binary under test.
+const ergaPkg = "github.com/erga-sh/erga/cmd/erga"
+
+var (
+	// binDir is the temporary directory for the binary, created by TestMain.
+	binDir string
+
+	buildOnce sync.Once
+	ergaPath  string
+	buildErr  error
+)
 
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
@@ -40,19 +51,94 @@ func runTests(m *testing.M) int {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}()
+	binDir = dir
+	return m.Run()
+}
 
+// binary returns the erga binary, building it once on first use.
+//
+// go test caches a result by the test binary and by the files the test
+// opens while it runs. this package does not import the CLI, and the build
+// runs in a separate process, so the build happens inside m.Run, where
+// opened files are recorded, and opens the build inputs itself. a change to
+// the CLI then invalidates cached results.
+func binary(t testing.TB) string {
+	t.Helper()
+	buildOnce.Do(func() { ergaPath, buildErr = build(binDir) })
+	if buildErr != nil {
+		t.Fatalf("building erga: %v", buildErr)
+	}
+	return ergaPath
+}
+
+func build(dir string) (string, error) {
 	name := "erga"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	ergaPath = filepath.Join(dir, name)
+	path := filepath.Join(dir, name)
 	// go test puts its own go command first in PATH.
-	build := exec.Command("go", "build", "-o", ergaPath, "github.com/erga-sh/erga/cmd/erga")
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "building erga: %v\n%s", err, out)
-		return 1
+	if out, err := exec.Command("go", "build", "-o", path, ergaPkg).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%w\n%s", err, out)
 	}
-	return m.Run()
+	inputs, err := buildInputs()
+	if err != nil {
+		return "", err
+	}
+	for _, in := range inputs {
+		// opening is enough: go test records the path and hashes its
+		// metadata, or a directory's listing. a missing file is recorded too.
+		if f, err := os.Open(in); err == nil {
+			_ = f.Close()
+		}
+	}
+	return path, nil
+}
+
+// buildInputs lists what the erga binary is built from in erga's own module:
+// the directory of each package, embedded files, go.mod, and go.sum.
+// go.mod and go.sum pin the standard library's and dependencies' versions.
+func buildInputs() ([]string, error) {
+	out, err := exec.Command("go", "list", "-deps", "-json=Dir,EmbedFiles,Module", ergaPkg).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("go list: %w\n%s", err, exitErr.Stderr)
+		}
+		return nil, fmt.Errorf("go list: %w", err)
+	}
+	type module struct {
+		Main  bool
+		Dir   string
+		GoMod string
+	}
+	var inputs []string
+	var mod *module
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg struct {
+			Dir        string
+			EmbedFiles []string
+			Module     *module
+		}
+		if err := dec.Decode(&pkg); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("go list: %w", err)
+		}
+		if pkg.Module == nil || !pkg.Module.Main {
+			continue
+		}
+		mod = pkg.Module
+		inputs = append(inputs, pkg.Dir)
+		for _, f := range pkg.EmbedFiles {
+			inputs = append(inputs, filepath.Join(pkg.Dir, f))
+		}
+	}
+	if mod == nil {
+		return nil, fmt.Errorf("go list: no package of the main module in %s", ergaPkg)
+	}
+	return append(inputs, mod.GoMod, filepath.Join(mod.Dir, "go.sum")), nil
 }
 
 // options configure one erga process. the zero value runs erga in a new
@@ -107,7 +193,7 @@ func start(t testing.TB, opts options, args ...string) *process {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	p := &process{args: args, ctx: ctx, cancel: cancel}
-	p.cmd = exec.CommandContext(ctx, ergaPath, args...)
+	p.cmd = exec.CommandContext(ctx, binary(t), args...)
 	p.cmd.Dir = dir
 	p.cmd.Env = environ(t.TempDir(), opts.env)
 	p.cmd.Stdin = opts.stdin

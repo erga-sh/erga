@@ -38,7 +38,7 @@ further forces:
 
 ### B: plain Go tests that build the binary once and run it with `os/exec`
 
-a `TestMain` in `tests/` builds `cmd/erga` once per test run. each test runs it with `os/exec` in a temporary directory through a small harness of helpers.
+the harness in `tests/` builds `cmd/erga` once per test run. each test runs it with `os/exec` in a temporary directory through a small harness of helpers.
 
 - \+ exact exit codes from `exec.ExitError.ExitCode()`.
 - \+ standard output and standard error are captured into separate buffers and asserted separately.
@@ -47,8 +47,9 @@ a `TestMain` in `tests/` builds `cmd/erga` once per test run. each test runs it 
 - \+ cross-platform with the standard library only (`path/filepath`, `.exe` suffix). no dependency.
 - \+ the tests are ordinary Go: typed, table-driven where useful, debuggable, and written in the same style as the unit tests that agents and humans already read.
 - − more verbose than a script. creating files and asserting output is Go code. small helpers keep this short.
-- − erga maintains the harness, about 200 lines.
+- − erga maintains the harness, about 300 lines.
 - − building the binary adds a few seconds to each test run of the package.
+- − `go test` does not know that the tests depend on the CLI's sources. the harness must tell it by opening them, or cached results would hide changes.
 
 ### C: golden files
 
@@ -80,7 +81,8 @@ recommendation: **option B, plain Go tests that build the binary once and run it
 the harness follows these rules:
 
 - end-to-end tests live in `tests/`, in package `tests`, in `_test.go` files only. `go test ./...` and `make test` run them. they need no network and no agents.
-- `TestMain` builds `github.com/erga-sh/erga/cmd/erga` once per run into a temporary directory, with the `go` command that runs the tests.
+- the harness builds `github.com/erga-sh/erga/cmd/erga` once per run into a temporary directory, with the `go` command that runs the tests.
+- `go test` caches results by the test binary and the files a test opens. the test package does not import the CLI, so the harness builds on first use inside the test run and opens the build inputs: the directories of the module's packages that the binary is built from, their embedded files, `go.mod`, and `go.sum`. a change to the CLI then invalidates cached results.
 - each process runs:
   - in a new temporary directory, unless the test gives one.
   - with standard input connected to the null device, unless the test gives a reader. standard input is never a terminal.

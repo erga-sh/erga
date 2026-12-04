@@ -2,6 +2,7 @@ package tests
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -103,4 +104,30 @@ func hasEntry(env []string, entry string) bool {
 		}
 	}
 	return false
+}
+
+// TestBuildInputs checks that the files go test is told about include the
+// CLI's sources, so that a change to the CLI invalidates cached results.
+func TestBuildInputs(t *testing.T) {
+	t.Parallel()
+	inputs, err := buildInputs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		filepath.Join("cmd", "erga"),
+		filepath.Join("internal", "cli"),
+		"go.mod",
+		"go.sum",
+	} {
+		found := false
+		for _, in := range inputs {
+			if strings.HasSuffix(in, string(filepath.Separator)+want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("build inputs %q do not include %s", inputs, want)
+		}
+	}
 }
