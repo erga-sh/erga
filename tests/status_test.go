@@ -193,7 +193,7 @@ func TestStatusCodeReference(t *testing.T) {
 		}
 		wantStatusField(t, got, "git_available", true)
 		wantStatusField(t, got, "code", map[string]any{
-			"branch": "source", "commit": commit, "path": ".", "remotes": []any{}, "roots": roots,
+			"branch": "source", "commit": commit, "snapshot": nil, "path": ".", "remotes": []any{}, "roots": roots,
 			"dirty": dirty, "recoverable": recoverable, "available": available,
 		})
 	}

@@ -18,7 +18,7 @@ type statusResult struct {
 	Task         *statusTask    `json:"task"`
 	Changes      []statusChange `json:"changes"`
 	GitAvailable bool           `json:"git_available"`
-	Code         *statusCode    `json:"code"`
+	Code         *codeObject    `json:"code"`
 }
 
 type statusTask struct {
@@ -32,17 +32,6 @@ type statusChange struct {
 	OldPath  string `json:"old_path,omitempty"`
 	Staged   string `json:"staged"`
 	Unstaged string `json:"unstaged"`
-}
-
-type statusCode struct {
-	Branch      *string  `json:"branch"`
-	Commit      *string  `json:"commit"`
-	Path        string   `json:"path"`
-	Remotes     []string `json:"remotes"`
-	Roots       []string `json:"roots"`
-	Dirty       bool     `json:"dirty"`
-	Recoverable bool     `json:"recoverable"`
-	Available   bool     `json:"available"`
 }
 
 func runStatus(in invocation, args []string) error {
@@ -92,12 +81,8 @@ func runStatus(in invocation, args []string) error {
 		Changes:      make([]statusChange, 0, len(changes)),
 		GitAvailable: gitAvailable,
 	}
-	if ref != nil {
-		result.Code = &statusCode{
-			Branch: statusString(ref.Branch), Commit: statusString(ref.Commit), Path: ref.Path,
-			Remotes: append([]string{}, ref.Remotes...), Roots: append([]string{}, ref.Roots...),
-			Dirty: ref.Dirty, Recoverable: !ref.Dirty, Available: ref.Commit != "",
-		}
+	if result.Code, err = describeCode(ctx, repo, ref); err != nil {
+		return err
 	}
 	currentTask, err := readSnapshotTask(ctx, work, storage.State{Kind: storage.WorkTreeState})
 	if err != nil {

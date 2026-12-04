@@ -24,6 +24,7 @@ type historyEntry struct {
 	Date    time.Time     `json:"date"`
 	Agents  []string      `json:"agents"`
 	Message string        `json:"message"`
+	Code    *codeObject   `json:"code"`
 }
 
 func summarizeCommit(c storage.Commit) historyEntry {
@@ -77,7 +78,11 @@ func runLog(in invocation, args []string) error {
 	case *asJSON:
 		entries := make([]historyEntry, 0, len(commits))
 		for _, c := range commits {
-			entries = append(entries, summarizeCommit(c))
+			entry, err := describeLogEntry(ctx, repo, c)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, entry)
 		}
 		return writeJSON(in.stdout, entries)
 	case *oneline:

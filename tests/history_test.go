@@ -205,7 +205,8 @@ func TestHistoryCodeAvailability(t *testing.T) {
 	check("HEAD", false, true, true)
 	writeCommitFixtureFile(t, filepath.Join(f.opts.dir, "dirty.txt"), []byte("dirty\n"))
 	f.commit(t, "dirty source", "--allow-empty").wantCode(t, 0)
-	check("HEAD", true, false, false)
+	// the uncommitted change is not recoverable, but the base commit is available.
+	check("HEAD", true, false, true)
 	blob := strings.TrimSpace(source("rev-parse", "HEAD:source.txt"))
 	blobPath := filepath.Join(f.opts.dir, ".git", "objects", blob[:2], blob[2:])
 	savedBlob := filepath.Join(t.TempDir(), "saved-blob")
