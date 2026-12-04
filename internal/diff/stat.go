@@ -1,7 +1,6 @@
 package diff
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"strconv"
@@ -20,15 +19,16 @@ type Stat struct {
 	insertions, deletions   int
 	beforeBytes, afterBytes int
 	binary                  bool
-	binaryChanged           bool
+	showBinarySizes         bool
 }
 
 // FileStat counts the changes shown in the unified diff for a path.
-func FileStat(path string, before, after []byte) Stat {
+// Git omits binary sizes when both sides refer to the same stored blob.
+func FileStat(path string, before, after []byte, sameStoredBlob bool) Stat {
 	s := Stat{path: quote(path), beforeBytes: len(before), afterBytes: len(after)}
 	s.binary = IsBinary(before) || IsBinary(after)
 	if s.binary {
-		s.binaryChanged = !bytes.Equal(before, after)
+		s.showBinarySizes = !sameStoredBlob
 		return s
 	}
 	for _, h := range hunks(before, after) {
@@ -75,7 +75,7 @@ func WriteStat(w io.Writer, stats []Stat) error {
 		fmt.Fprintf(&out, " %-*s |", nameWidth, name)
 		if s.binary {
 			fmt.Fprintf(&out, " %*s", numWidth, "Bin")
-			if s.binaryChanged {
+			if s.showBinarySizes {
 				fmt.Fprintf(&out, " %d -> %d bytes", s.beforeBytes, s.afterBytes)
 			}
 			out.WriteByte('\n')

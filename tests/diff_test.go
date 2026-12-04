@@ -3,6 +3,7 @@ package tests
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,9 +17,9 @@ func TestDiffAgainstGit(t *testing.T) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
 		"COLUMNS=80", "LC_ALL=C",
 	}}
-	gitWithIndex := func(args ...string) string {
+	gitDiff := func(args ...string) string {
 		t.Helper()
-		args = append([]string{"--git-dir=" + f.store, "--work-tree=" + f.work}, args...)
+		args = append([]string{"--git-dir=" + f.store, "--work-tree=" + f.work, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--abbrev=7"}, args...)
 		p, err := launch(t, f.git, gitOpts, args)
 		if err != nil {
 			t.Fatal(err)
@@ -33,8 +34,7 @@ func TestDiffAgainstGit(t *testing.T) {
 		r := ergaWith(t, f.opts, append([]string{"diff"}, args...)...)
 		r.wantCode(t, code)
 		r.wantStderr(t)
-		gitArgs = append([]string{"diff", "--no-color", "--no-ext-diff", "--no-renames", "--abbrev=7"}, gitArgs...)
-		if want := status + gitWithIndex(gitArgs...); r.stdout != want {
+		if want := status + gitDiff(gitArgs...); r.stdout != want {
 			r.errorf(t, "diff output mismatch, want:\n%s", want)
 		}
 	}
@@ -67,11 +67,17 @@ func TestDiffAgainstGit(t *testing.T) {
 	check([]string{"HEAD~1", "main"}, []string{"HEAD~1", "main"}, "status: in_progress → done\n", 0)
 	check([]string{"--exit-code"}, nil, "", 0)
 
-	// Change the index mode directly so the case also runs on Windows.
-	blob := strings.TrimSpace(f.runGit(t, "rev-parse", "HEAD:binary.dat"))
-	gitWithIndex("update-index", "--cacheinfo", "100755,"+blob+",binary.dat")
-	check([]string{"--staged", "--stat"}, []string{"--staged", "--stat"}, "", 0)
-	gitWithIndex("update-index", "--cacheinfo", "100644,"+blob+",binary.dat")
+	if runtime.GOOS != "windows" {
+		f.runGit(t, "config", "core.filemode", "true")
+		if err := os.Chmod(filepath.Join(f.work, "binary.dat"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		check([]string{"--stat"}, []string{"--stat"}, "", 0)
+		f.add(t, "binary.dat")
+		check([]string{"--staged", "--stat"}, []string{"--staged", "--stat"}, "", 0)
+		f.commit(t, "change binary mode").wantCode(t, 0)
+		check([]string{"--stat", "HEAD~1", "HEAD"}, []string{"--stat", "HEAD~1", "HEAD"}, "", 0)
+	}
 
 	// A balanced replacement exercises rounding on both sides of the stat bar.
 	f.write(t, "notes.md", strings.Repeat("after\n", 50))

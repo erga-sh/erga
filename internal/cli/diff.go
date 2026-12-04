@@ -116,6 +116,7 @@ func writeDiff(ctx context.Context, out io.Writer, work storage.WorkTree, from, 
 	}
 
 	var stats []diff.Stat
+	bothStored := from.Kind != storage.WorkTreeState && to.Kind != storage.WorkTreeState
 	for i, change := range changes {
 		if format == nameFormat {
 			if err := diff.WriteName(out, change.Path); err != nil {
@@ -133,7 +134,8 @@ func writeDiff(ctx context.Context, out io.Writer, work storage.WorkTree, from, 
 			}
 		}
 		if format == statFormat {
-			stats = append(stats, diff.FileStat(change.Path, before, after))
+			sameStoredBlob := bothStored && change.Old.ID != "" && change.Old.ID == change.New.ID
+			stats = append(stats, diff.FileStat(change.Path, before, after, sameStoredBlob))
 		} else if err := diff.Write(out, change, before, after); err != nil {
 			return err
 		}
