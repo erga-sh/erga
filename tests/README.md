@@ -34,7 +34,8 @@ for more control, use `ergaWith(t, options{...}, args...)`:
 
 - `dir`: the working directory, for example a `t.TempDir()` that several commands share. create files in it with `os.WriteFile` and `filepath.Join`.
 - `env`: extra `KEY=value` entries, such as `NO_COLOR=1`. erga never sees `ERGA_*` or `GIT_*` variables from your shell, and `HOME` points to a temporary directory.
-- `stdin`: a reader for standard input.
+- `stdin`: data for standard input, followed by end of file.
+- `stdinFile`: an `*os.File` connected directly to standard input, for input that streams or never ends, such as the read end of `os.Pipe`. do not pass another kind of reader: `os/exec` copies it in a goroutine that waiting for the process also waits for, so a blocking read stalls the test.
 
 to run processes at the same time, start them all, then wait for each one:
 

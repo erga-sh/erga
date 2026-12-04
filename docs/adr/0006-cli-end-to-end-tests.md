@@ -85,7 +85,7 @@ the harness follows these rules:
 - `go test` caches results by the test binary and the files a test opens. the test package does not import the CLI, so the harness builds on first use inside the test run and opens the build inputs: the directories of the module's packages that the binary is built from, their embedded files, `go.mod`, and `go.sum`. a change to the CLI then invalidates cached results.
 - each process runs:
   - in a new temporary directory, unless the test gives one.
-  - with standard input connected to the null device, unless the test gives a reader. standard input is never a terminal.
+  - with standard input connected to the null device, unless the test gives finite data or an `*os.File`, such as a pipe. standard input is never a terminal. the harness does not accept other readers, because `os/exec` waits for the goroutine that copies them, and a blocking read would stall the test after erga exits.
   - with the test process's environment, without `ERGA_*` and `GIT_*` variables, and with `HOME`, `USERPROFILE`, and `XDG_CONFIG_HOME` pointing to a new temporary directory. extra variables from the test override inherited ones.
   - with a timeout, so that a hanging command fails the test instead of blocking the run.
 - a result holds the exit code, standard output, and standard error separately. tests assert all three.

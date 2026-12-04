@@ -58,9 +58,19 @@ func TestDoesNotReadStandardInput(t *testing.T) {
 		_ = stdin.Close()
 		_ = w.Close()
 	})
-	r := ergaWith(t, options{stdin: stdin}, "version")
+	r := ergaWith(t, options{stdinFile: stdin}, "version")
 	r.wantCode(t, 0)
 	r.wantStdout(t, "erga dev\n")
+}
+
+// TestStandardInputData runs erga with data on standard input that it does
+// not read. the process must still exit and the harness must not stall.
+func TestStandardInputData(t *testing.T) {
+	t.Parallel()
+	r := ergaWith(t, options{stdin: strings.Repeat("unread input\n", 1<<14)}, "version")
+	r.wantCode(t, 0)
+	r.wantStdout(t, "erga dev\n")
+	r.wantNoStderr(t)
 }
 
 func TestConcurrentProcesses(t *testing.T) {

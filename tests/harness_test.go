@@ -148,8 +148,17 @@ type options struct {
 	dir string
 	// env holds extra KEY=value entries. they override inherited ones.
 	env []string
-	// stdin is the standard input. default: the null device, never a terminal.
-	stdin io.Reader
+	// stdin is data for standard input, followed by end of file.
+	stdin string
+	// stdinFile is connected directly to standard input, for input that
+	// streams or never ends, such as the read end of os.Pipe. set at most
+	// one of stdin and stdinFile. without either, standard input is the null
+	// device, never a terminal.
+	//
+	// stdin input is deliberately not an arbitrary io.Reader: os/exec copies
+	// such a reader in a goroutine that Cmd.Wait waits for, and a read that
+	// blocks would stall the test after erga exits.
+	stdinFile *os.File
 }
 
 // result is the outcome of one erga process.
@@ -196,7 +205,15 @@ func start(t testing.TB, opts options, args ...string) *process {
 	p.cmd = exec.CommandContext(ctx, binary(t), args...)
 	p.cmd.Dir = dir
 	p.cmd.Env = environ(t.TempDir(), opts.env)
-	p.cmd.Stdin = opts.stdin
+	switch {
+	case opts.stdin != "" && opts.stdinFile != nil:
+		cancel()
+		t.Fatalf("erga %s: options set both stdin and stdinFile", strings.Join(args, " "))
+	case opts.stdinFile != nil:
+		p.cmd.Stdin = opts.stdinFile
+	case opts.stdin != "":
+		p.cmd.Stdin = strings.NewReader(opts.stdin)
+	}
 	p.cmd.Stdout = &p.stdout
 	p.cmd.Stderr = &p.stderr
 	p.cmd.WaitDelay = 5 * time.Second
