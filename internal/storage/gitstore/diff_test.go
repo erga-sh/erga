@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -266,11 +267,10 @@ func TestDiffFailsOnMissingTrees(t *testing.T) {
 	}
 }
 
-// TestDiffReadsNamesGitAccepts checks that names that Git accepts in a tree
-// but go-git rejects, such as file and directory names with a tab, can be
-// listed and read from a commit.
-func TestDiffReadsNamesGitAccepts(t *testing.T) {
-	r, w := newRepo(t)
+// rawCommit writes a commit with the given files, by path, directly to
+// the store, so that it can hold names that a work tree here cannot.
+func rawCommit(t *testing.T, r *Repo, files map[string]string) storage.State {
+	t.Helper()
 	store := func(o interface {
 		Encode(plumbing.EncodedObject) error
 	}) plumbing.Hash {
@@ -284,34 +284,126 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 		}
 		return h
 	}
-	blob := r.fs.NewEncodedObject()
-	blob.SetType(plumbing.BlobObject)
-	wr, err := blob.Writer()
-	if err != nil {
-		t.Fatal(err)
+	var tree func(files map[string]string) plumbing.Hash
+	tree = func(files map[string]string) plumbing.Hash {
+		dirs := map[string]map[string]string{}
+		var entries []object.TreeEntry
+		for path, content := range files {
+			if dir, rest, ok := strings.Cut(path, "/"); ok {
+				if dirs[dir] == nil {
+					dirs[dir] = map[string]string{}
+				}
+				dirs[dir][rest] = content
+				continue
+			}
+			blob := r.fs.NewEncodedObject()
+			blob.SetType(plumbing.BlobObject)
+			wr, err := blob.Writer()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wr.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+			if err := wr.Close(); err != nil {
+				t.Fatal(err)
+			}
+			h, err := r.fs.SetEncodedObject(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries = append(entries, object.TreeEntry{Name: path, Mode: filemode.Regular, Hash: h})
+		}
+		for dir, sub := range dirs {
+			entries = append(entries, object.TreeEntry{Name: dir, Mode: filemode.Dir, Hash: tree(sub)})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+		return store(&object.Tree{Entries: entries})
 	}
-	if _, err := wr.Write([]byte("tabbed\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := wr.Close(); err != nil {
-		t.Fatal(err)
-	}
-	blobHash, err := r.fs.SetEncodedObject(blob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sub := store(&object.Tree{Entries: []object.TreeEntry{{Name: "a\tb.md", Mode: filemode.Regular, Hash: blobHash}}})
-	root := store(&object.Tree{Entries: []object.TreeEntry{{Name: "my\tdocs", Mode: filemode.Dir, Hash: sub}}})
 	sig := object.Signature{Name: "git", Email: "git@example.com", When: testAuthor.When}
-	commit := store(&object.Commit{Author: sig, Committer: sig, Message: "tab", TreeHash: root})
-	s := storage.State{Kind: storage.CommitState, Commit: storage.ID(commit.String())}
+	commit := store(&object.Commit{Author: sig, Committer: sig, Message: "raw", TreeHash: tree(files)})
+	return storage.State{Kind: storage.CommitState, Commit: storage.ID(commit.String())}
+}
 
-	got := summary(diffStates(t, w, storage.State{Kind: storage.CommitState}, s))
-	if want := []string{"added my\tdocs/a\tb.md"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Diff = %q, want %q", got, want)
+// TestDiffReadsNamesGitAccepts checks that stored paths can be listed and
+// read on every system, including names with tabs and names that Windows
+// does not allow in a work tree.
+func TestDiffReadsNamesGitAccepts(t *testing.T) {
+	r, w := newRepo(t)
+	files := map[string]string{
+		"my\tdocs/a\tb.md": "tabbed\n",
+		"notes:2026.md":    "colon\n",
+		"dir/a:b.md":       "colon in a nested filename\n",
+		"aux.go":           "reserved on Windows\n",
+		"con.txt":          "reserved on Windows\n",
+		"dir/nul":          "reserved on Windows\n",
 	}
-	if got := readFile(t, w, s, "my\tdocs/a\tb.md"); got != "tabbed\n" {
-		t.Errorf("ReadFile = %q", got)
+	commit := rawCommit(t, r, files)
+	idx := &index.Index{Version: 2}
+	for path, content := range files {
+		idx.Entries = append(idx.Entries, &index.Entry{
+			Name: path,
+			Hash: plumbing.ComputeHash(plumbing.BlobObject, []byte(content)),
+			Mode: filemode.Regular,
+		})
+	}
+	if err := w.git.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"added aux.go", "added con.txt", "added dir/a:b.md", "added dir/nul", "added my\tdocs/a\tb.md", "added notes:2026.md"}
+	for _, state := range []storage.State{commit, indexState} {
+		t.Run(state.Kind.String(), func(t *testing.T) {
+			changes := diffStates(t, w, storage.State{Kind: storage.CommitState}, state)
+			if got := summary(changes); !reflect.DeepEqual(got, want) {
+				t.Errorf("Diff = %q, want %q", got, want)
+			}
+			for _, change := range changes {
+				if got, content := readFile(t, w, state, change.Path), files[change.Path]; got != content {
+					t.Errorf("ReadFile(%s, %q) = %q, want %q", state.Kind, change.Path, got, content)
+				}
+			}
+		})
+	}
+}
+
+// TestDiffRejectsNamesThatAreNeverValid checks that stored paths that
+// ReadFile rejects are also invalid in a comparison.
+func TestDiffRejectsNamesThatAreNeverValid(t *testing.T) {
+	r, w := newRepo(t)
+	for _, name := range []string{"..", `..\secret`, `C:\x`, `\\host\share`, `dir/child\..\secret`} {
+		commit := rawCommit(t, r, map[string]string{name: "x\n"})
+		idx := &index.Index{Version: 2, Entries: []*index.Entry{{Name: name, Mode: filemode.Regular}}}
+		if err := w.git.Storer.SetIndex(idx); err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range []storage.State{commit, indexState} {
+			if got, err := w.Diff(ctx, storage.State{Kind: storage.CommitState}, state); !errors.Is(err, storage.ErrInvalidPath) {
+				t.Errorf("Diff with %s path %q = %+v, %v, want ErrInvalidPath", state.Kind, name, got, err)
+			}
+		}
+	}
+}
+
+// TestDiffKeepsInTreeLinksWhoseTargetIsGone checks that a link inside the
+// work tree remains readable when its target's directory becomes a file.
+func TestDiffKeepsInTreeLinksWhoseTargetIsGone(t *testing.T) {
+	_, w := newRepo(t)
+	writeFile(t, w, "docs/task.md", "task\n")
+	writeFile(t, w, "plan.md", "plan\n")
+	symlink(t, w, filepath.Join("docs", "task.md"), "link")
+	commitAll(t, w, "base")
+	removeFile(t, w, "docs/task.md")
+	removeFile(t, w, "docs")
+	writeFile(t, w, "docs", "now a file\n")
+	writeFile(t, w, "plan.md", "plan, edited\n")
+
+	got := summary(diffStates(t, w, indexState, workTreeState))
+	if want := []string{"deleted docs/task.md", "modified plan.md"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff = %v, want %v", got, want)
+	}
+	if got := readFile(t, w, workTreeState, "link"); got != filepath.Join("docs", "task.md") {
+		t.Errorf("ReadFile(work tree, link) = %q", got)
 	}
 }
 

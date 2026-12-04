@@ -209,6 +209,9 @@ type WorkTree interface {
 	// that could leave the work tree fails with an error wrapping
 	// ErrInvalidPath. A missing file or a directory fails with an error
 	// wrapping ErrNotFound.
+	// The host's filename restrictions apply only to work tree access.
+	// A stored path such as "notes:2026.md" can be read from a commit or
+	// the index on Windows.
 	//
 	// Symbolic links are never followed, so no read can reach a file
 	// outside the work tree. The content of a symbolic link is its target,
