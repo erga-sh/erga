@@ -108,6 +108,7 @@ creates a repository in `<path>` (default: the current directory) and a new task
 - `--title <text>` sets the task title. without it, the title is the directory name.
 - if `<path>` is inside a Git working tree, erga adds `.erga/` to the exclude file that Git reports (`git rev-parse --git-path info/exclude`), so that task state is not committed with the code by accident. this also works in linked worktrees. it does not affect files Git already tracks, and `git add -f` overrides it. `--no-exclude` disables this. erga must not edit a tracked file such as `.gitignore` (ADR-0004).
 - does not create a commit.
+- if Git is unavailable, init still succeeds and warns that it skipped exclusion unless `--no-exclude` was given.
 
 ### `erga status`
 
@@ -165,6 +166,8 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 - the file is a JSON object with optional string keys `user.name`, `user.email`, and `code.path`, as defined in the [config schema](schemas/config.schema.json). unknown keys, non-string values, and malformed JSON are errors. an empty string counts as a set value.
 - when `user.name` or `user.email` is unset, erga uses Git's effective configuration, then the operating system user. the operating system fallback uses the full name if available, otherwise the username, and uses `username@hostname` for the email.
 - a relative `code.path` is resolved from the directory containing `.erga`. without it, Git configuration is read from that containing directory.
+- an unknown key on the command line is exit code 2. reading an unset key with no fallback is exit code 1. a valid config invocation outside a repository exits with code 3.
+- reads print the value and `--list` prints stored settings as `key=value` lines. with `--json`, a read returns an object with string fields `key` and `value`, and `--list` returns an object mapping stored keys to string values. writes produce no output.
 
 ## divergences from Git
 

@@ -51,6 +51,18 @@ func init() {
 			usage:   "erga version [--json]",
 			run:     runVersion,
 		},
+		{
+			name:    "init",
+			summary: "create a repository and its first task",
+			usage:   "erga init [<path>] [--title <text>] [--no-exclude]",
+			run:     runInit,
+		},
+		{
+			name:    "config",
+			summary: "read, write, or list repository settings",
+			usage:   "erga config {<key> [--json] | <key> <value> | --list [--json]}",
+			run:     runConfig,
+		},
 	}
 }
 

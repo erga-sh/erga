@@ -18,7 +18,13 @@ import (
 	"github.com/erga-sh/erga/internal/lock"
 )
 
-const configFile = "config.json"
+const (
+	configFile              = "config.json"
+	unknownConfigKeyMessage = "unknown configuration key"
+)
+
+// ErrUnknownConfigKey reports an unsupported key supplied by a caller.
+var ErrUnknownConfigKey = errors.New(unknownConfigKeyMessage)
 
 const (
 	userName  = "user.name"
@@ -51,7 +57,7 @@ func (r *Repository) Config(ctx context.Context) (map[string]string, error) {
 // and then to the operating system user. The bool reports whether a value was
 // found, including an explicitly configured empty string.
 func (r *Repository) GetConfig(ctx context.Context, key string) (string, bool, error) {
-	if err := checkConfigKey(key); err != nil {
+	if err := ValidateConfigKey(key); err != nil {
 		return "", false, err
 	}
 	config, err := r.Config(ctx)
@@ -78,7 +84,7 @@ func (r *Repository) GetConfig(ctx context.Context, key string) (string, bool, e
 // SetConfig stores a setting while holding the repository lock. It replaces
 // the file after the new contents have been written and closed.
 func (r *Repository) SetConfig(ctx context.Context, key, value string) error {
-	if err := checkConfigKey(key); err != nil {
+	if err := ValidateConfigKey(key); err != nil {
 		return err
 	}
 	if !utf8.ValidString(value) {
@@ -114,8 +120,8 @@ func parseConfig(data []byte) (map[string]string, error) {
 	}
 	values := make(map[string]string, len(raw))
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		if err := checkConfigKey(key); err != nil {
-			return nil, err
+		if !knownConfigKey(key) {
+			return nil, fmt.Errorf("%s %q", unknownConfigKeyMessage, key)
 		}
 		var value *string
 		if err := json.Unmarshal(raw[key], &value); err != nil || value == nil {
@@ -126,12 +132,20 @@ func parseConfig(data []byte) (map[string]string, error) {
 	return values, nil
 }
 
-func checkConfigKey(key string) error {
+// ValidateConfigKey reports whether key is supported, without opening a repository.
+func ValidateConfigKey(key string) error {
+	if !knownConfigKey(key) {
+		return fmt.Errorf("%w %q", ErrUnknownConfigKey, key)
+	}
+	return nil
+}
+
+func knownConfigKey(key string) bool {
 	switch key {
 	case userName, userEmail, codePath:
-		return nil
+		return true
 	default:
-		return fmt.Errorf("unknown configuration key %q", key)
+		return false
 	}
 }
 
