@@ -115,12 +115,38 @@ creates a repository in `<path>` (default: the current directory) and a new task
 shows:
 
 - the current branch, or the detached commit.
-- the task id, title, and status.
+- the task id, title, and status from the work tree. if `task.json` is missing or invalid, status still reports changes and emits a warning.
 - staged changes, unstaged changes, and untracked files in the work tree.
-- the code reference that the next commit would record, if a Git repository is associated, and whether it is recoverable. for example: `code: fix/login-timeout at 9b8e7d6, uncommitted changes (not recoverable)`. if `git` is not installed, status says that code features are unavailable.
+- the code reference that the next commit would record if a Git repository is associated, and whether it is recoverable and available (ADR-0004). for example, `code: fix/login-timeout at 9b8e7d6, uncommitted changes (not recoverable, available)`. if `git` is not installed, status warns on standard error that code features are unavailable.
 - from M2: the number of sessions captured since the last commit.
 
-`--short` gives the porcelain format of `git status --short`. `--json` gives all of the above as one object.
+`-s`/`--short` gives the porcelain format of `git status --short`, with paths relative to the erga work tree root. it only reports work tree changes. `--short` and `--json` are mutually exclusive.
+
+`--json` gives one object with these fields, all present:
+
+| field | type and meaning |
+|---|---|
+| `branch` | string branch name, or null when detached |
+| `commit` | string full HEAD commit id, or null before the first commit |
+| `task` | object with string fields `id`, `title`, and `status`, or null when the work tree task metadata is missing or invalid |
+| `changes` | array of changed paths sorted by path, empty on a clean work tree; each entry has the string fields `path`, `staged`, and `unstaged` |
+| `git_available` | boolean, true when the Git executable is available |
+| `code` | code reference object, or null when there is no associated code repository or Git is unavailable |
+
+`path` is relative to the work tree root and uses `/` separators. `staged` compares HEAD to the index and `unstaged` compares the index to the work tree. change values are `unmodified`, `added`, `modified`, `deleted`, `type_changed`, `renamed` (staged only), and `untracked` (unstaged only). a staged rename has an additional string field `old_path`. if a file is deleted in the index and recreated in the work tree, its entry has both `staged: "deleted"` and `unstaged: "untracked"`.
+
+the `code` object has these fields, all present:
+
+| field | type and meaning |
+|---|---|
+| `branch` | string code branch name, or null when detached |
+| `commit` | string full code HEAD commit id, or null before the first code commit |
+| `path` | string path to the code work tree relative to the directory containing `.erga`, using `/` separators |
+| `remotes` | array of sanitized remote URL strings, possibly empty |
+| `roots` | array of root commit id strings, possibly empty |
+| `dirty` | boolean, true when the code work tree or index has uncommitted changes |
+| `recoverable` | boolean, true when the reference is clean in M1 |
+| `available` | boolean, true when the referenced commit exists locally in M1; false when there is no commit yet |
 
 ### `erga add <pathspec>...`
 

@@ -64,6 +64,12 @@ func init() {
 			run:     runHelp,
 		},
 		{
+			name:    "status",
+			summary: "show task, work tree changes, and code state",
+			usage:   "erga status [-s | --short | --json]",
+			run:     runStatus,
+		},
+		{
 			name:    "version",
 			summary: "print the erga version",
 			usage:   "erga version [--json]",

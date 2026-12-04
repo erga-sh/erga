@@ -79,7 +79,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 			return nil, fmt.Errorf("open work tree: %w", err)
 		}
 		defer func() { _ = root.Close() }()
-		b, _, err := readWorkFile(root, path, local)
+		b, _, err := readWorkFile(root, path, local, false)
 		return b, err
 	}
 	return nil, fmt.Errorf("unknown state kind %d", s.Kind)
@@ -150,7 +150,7 @@ func (w *WorkTree) stateFiles(ctx context.Context, s storage.State, readIndex fu
 			}
 		}
 		if s.Kind == storage.WorkTreeState {
-			return w.workFiles(ctx, out)
+			return w.workFiles(ctx, out, false)
 		}
 		return out, nil
 	}
@@ -209,8 +209,8 @@ func (r *Repo) addTreeFiles(out map[string]storage.FileEntry, tree *object.Tree,
 // the index's paths to their entries. A path that is missing, is a
 // directory, leads through a symbolic link, or cannot exist on this system
 // is left out, as Git does. A symbolic link that leads outside the work tree
-// is an error: it cannot be read, so it cannot be compared either.
-func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.FileEntry) (map[string]storage.FileEntry, error) {
+// is rejected unless the caller only compares the link text (status).
+func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.FileEntry, allowExternalLinks bool) (map[string]storage.FileEntry, error) {
 	root, err := os.OpenRoot(w.path)
 	if err != nil {
 		return nil, fmt.Errorf("open work tree: %w", err)
@@ -226,7 +226,7 @@ func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.Fil
 			// cannot exist in the work tree on this system
 			continue
 		}
-		b, fi, err := readWorkFile(root, path, local)
+		b, fi, err := readWorkFile(root, path, local, allowExternalLinks)
 		if errors.Is(err, errLinkLeaves) {
 			return nil, err
 		}
@@ -246,7 +246,7 @@ func (w *WorkTree) workFiles(ctx context.Context, tracked map[string]storage.Fil
 
 // workFileMode returns the mode of a work tree file, given the mode the index
 // records for it. On Unix the owner execute bit selects executable, the same
-// rule Stage and Status use through filemode.NewFromOSFileMode. Windows has
+// rule Stage uses through filemode.NewFromOSFileMode. Windows has
 // no executable bit, and Git for Windows checks out symbolic links as plain
 // files by default, so there the index decides between those modes, as Git's
 // core.fileMode and core.symlinks do.
@@ -266,7 +266,7 @@ func workFileMode(fi fs.FileInfo, indexed storage.FileMode) storage.FileMode {
 
 // gitModeFromOS maps a regular file's permission bits to a Git file mode.
 // The owner execute bit selects 100755. Every other permission is 100644.
-// Stage and Status reach this through filemode.NewFromOSFileMode.
+// Stage uses the same conversion from filemode.
 func gitModeFromOS(m fs.FileMode) storage.FileMode {
 	gitMode, err := filemode.NewFromOSFileMode(m)
 	if err != nil || gitMode != filemode.Executable {
@@ -436,11 +436,11 @@ func linkLeaves(root *os.Root, name, target string) bool {
 // as Git would record it, and its file information. local is the path
 // checkLocalPath returned for path; parent lookups use that path rather than
 // localizing each parent again. A symbolic link is not followed: its content
-// is its target, and one that leads outside the work tree is rejected with an
-// error wrapping errLinkLeaves. path must have passed checkPath and
+// is its target. Unless allowExternalLinks is set, a link that leads outside
+// the work tree returns an error wrapping errLinkLeaves. path must have passed checkPath and
 // checkLocalPath. Reads go through root, which cannot leave the work tree
 // even if the files change meanwhile.
-func readWorkFile(root *os.Root, path, local string) ([]byte, fs.FileInfo, error) {
+func readWorkFile(root *os.Root, path, local string, allowExternalLinks bool) ([]byte, fs.FileInfo, error) {
 	notFound := fmt.Errorf("%w: %s in the work tree", storage.ErrNotFound, path)
 	repoParts := strings.Split(path, "/")
 	sep := "/"
@@ -479,7 +479,7 @@ func readWorkFile(root *os.Root, path, local string) ([]byte, fs.FileInfo, error
 		if err != nil {
 			return nil, nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		if linkLeaves(root, local, target) {
+		if !allowExternalLinks && linkLeaves(root, local, target) {
 			return nil, nil, fmt.Errorf("%w %q: %w", storage.ErrInvalidPath, path, errLinkLeaves)
 		}
 		return []byte(target), fi, nil
