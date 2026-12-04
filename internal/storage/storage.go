@@ -110,6 +110,8 @@ const (
 	Modified
 	Deleted
 	Untracked
+	TypeChanged
+	Renamed
 )
 
 func (c Change) String() string {
@@ -124,6 +126,10 @@ func (c Change) String() string {
 		return "deleted"
 	case Untracked:
 		return "untracked"
+	case TypeChanged:
+		return "type_changed"
+	case Renamed:
+		return "renamed"
 	}
 	return "unknown"
 }
@@ -132,6 +138,10 @@ func (c Change) String() string {
 type FileStatus struct {
 	// Path is relative to the work tree root and uses "/" as separator.
 	Path string
+	// OldPath is the source of a staged rename.
+	OldPath string
+	// UntrackedDir is the collapsed directory shown in short status, if any.
+	UntrackedDir string
 	// Staged compares HEAD with the index.
 	Staged Change
 	// Unstaged compares the index with the work tree.

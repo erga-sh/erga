@@ -275,49 +275,6 @@ func (w *WorkTree) StageTracked(ctx context.Context) error {
 	})
 }
 
-// Status implements storage.WorkTree.
-func (w *WorkTree) Status(ctx context.Context) ([]storage.FileStatus, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	st, err := w.files.Status()
-	if err != nil {
-		return nil, fmt.Errorf("status: %w", err)
-	}
-	var out []storage.FileStatus
-	for path, s := range st {
-		fs := storage.FileStatus{Path: path}
-		if s.Staging == git.Untracked && s.Worktree == git.Untracked {
-			fs.Unstaged = storage.Untracked
-		} else {
-			fs.Staged = fromStatusCode(s.Staging)
-			fs.Unstaged = fromStatusCode(s.Worktree)
-		}
-		if fs.Staged == storage.Unmodified && fs.Unstaged == storage.Unmodified {
-			continue
-		}
-		out = append(out, fs)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, nil
-}
-
-func fromStatusCode(c git.StatusCode) storage.Change {
-	switch c {
-	case git.Unmodified:
-		return storage.Unmodified
-	case git.Added:
-		return storage.Added
-	case git.Deleted:
-		return storage.Deleted
-	case git.Untracked:
-		return storage.Untracked
-	default:
-		// modified, renamed, copied, and unmerged entries all differ in content
-		return storage.Modified
-	}
-}
-
 // Commit implements storage.WorkTree.
 func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (storage.Commit, error) {
 	if err := ctx.Err(); err != nil {
