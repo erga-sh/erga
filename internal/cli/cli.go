@@ -39,6 +39,18 @@ func init() {
 			usage:   "erga version [--json]",
 			run:     runVersion,
 		},
+		{
+			name:    "init",
+			summary: "create a repository and its first task",
+			usage:   "erga init [<path>] [--title <text>] [--no-exclude]",
+			run:     runInit,
+		},
+		{
+			name:    "config",
+			summary: "read, write, or list repository settings",
+			usage:   "erga config {<key> [--json] | <key> <value> | --list [--json]}",
+			run:     runConfig,
+		},
 	}
 }
 
@@ -49,7 +61,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, overviewUsage, err)
 	}
-	in.stdin, in.stdout = stdin, stdout
+	in.stdin, in.stdout, in.stderr = stdin, stdout, stderr
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		return reportError(stderr, overviewUsage, writeOverview(stdout))
 	}

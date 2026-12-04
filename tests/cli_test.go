@@ -7,7 +7,7 @@ import (
 
 func TestCommands(t *testing.T) {
 	t.Parallel()
-	help := []string{"usage: erga ", "\n  help ", "\n  version "}
+	help := []string{"usage: erga ", "\n  help ", "\n  version ", "\n  init ", "\n  config "}
 	tests := []struct {
 		name   string
 		args   []string
@@ -21,6 +21,13 @@ func TestCommands(t *testing.T) {
 		{"help", []string{"help"}, 0, help, nil},
 		{"--help", []string{"--help"}, 0, help, nil},
 		{"help for a command", []string{"help", "version"}, 0, []string{"usage: erga version"}, nil},
+		{"init help", []string{"help", "init"}, 0, []string{"usage: erga init", "--title", "--no-exclude"}, nil},
+		{"config help", []string{"config", "--help"}, 0, []string{"usage: erga config", "--list"}, nil},
+		{"init with extra arguments", []string{"init", "one", "two"}, 2, nil, []string{"usage: erga init"}},
+		{"init with missing title", []string{"init", "--title"}, 2, nil, []string{"usage: erga init"}},
+		{"config without arguments", []string{"config"}, 2, nil, []string{"usage: erga config"}},
+		{"config list with a key", []string{"config", "--list", "user.name"}, 2, nil, []string{"usage: erga config"}},
+		{"config write with JSON", []string{"config", "user.name", "value", "--json"}, 2, nil, []string{"usage: erga config"}},
 		{"unknown command is a usage error", []string{"nope"}, 2, nil, []string{`"nope" is not an erga command`}},
 	}
 	for _, tt := range tests {

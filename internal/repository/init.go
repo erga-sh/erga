@@ -18,6 +18,8 @@ type InitOptions struct {
 	// Title defaults to the directory name when nil.
 	Title     *string
 	NoExclude bool
+	// Warn receives a diagnostic when Git exclusion is unavailable, if set.
+	Warn func(error)
 }
 
 // Init creates .erga and its first task in path, without making a commit.
@@ -94,6 +96,9 @@ func Init(ctx context.Context, path string, opts InitOptions) (_ *Repository, er
 		}
 		codeRepo, err := code.Discover(ctx, root, "")
 		if errors.Is(err, code.ErrGitUnavailable) {
+			if opts.Warn != nil {
+				opts.Warn(fmt.Errorf("skipping Git exclusion: %w", err))
+			}
 			return nil
 		}
 		if err != nil {

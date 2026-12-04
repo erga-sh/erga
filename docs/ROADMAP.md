@@ -65,7 +65,7 @@ issue order. issues that change the same interface are not independent: #5, #7, 
 | 1 | [#5](https://github.com/erga-sh/erga/issues/5) storage lock, with [#6](https://github.com/erga-sh/erga/issues/6) task, [#8](https://github.com/erga-sh/erga/issues/8) test harness ADR, [#9](https://github.com/erga-sh/erga/issues/9) CLI foundation in parallel | — |
 | 2 | [#7](https://github.com/erga-sh/erga/issues/7) code references, [#11](https://github.com/erga-sh/erga/issues/11) revisions, [#12](https://github.com/erga-sh/erga/issues/12) contents and diffs | #5 |
 | 3 | [#10](https://github.com/erga-sh/erga/issues/10) repository | #5, #6, #7, #9 |
-| 4 | [#13](https://github.com/erga-sh/erga/issues/13) `init` and `config`, then [#15](https://github.com/erga-sh/erga/issues/15) `add` and `commit` | #8, #10, #12 |
+| 4 | [#13](https://github.com/erga-sh/erga/issues/13) `init` and `config`, then [#15](https://github.com/erga-sh/erga/issues/15) `add` and `commit` | #13 after #8, #9, #10. #15 after #13, #12 |
 | 5 | [#14](https://github.com/erga-sh/erga/issues/14) `status`, [#16](https://github.com/erga-sh/erga/issues/16) `log` and `show`, [#17](https://github.com/erga-sh/erga/issues/17) `diff` | #15, #11, #12 |
 | 6 | [#18](https://github.com/erga-sh/erga/issues/18) end-to-end workflow test and dogfooding | all of the above |
 

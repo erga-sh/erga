@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/erga-sh/erga/internal/repository"
 	"github.com/erga-sh/erga/internal/storage"
 )
 
@@ -26,7 +27,7 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return ExitOK
-	case errors.As(err, &usage):
+	case errors.As(err, &usage), errors.Is(err, repository.ErrUnknownConfigKey):
 		return ExitUsage
 	case errors.Is(err, storage.ErrRepositoryNotFound):
 		return ExitNoRepository

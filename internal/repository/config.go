@@ -18,7 +18,13 @@ import (
 	"github.com/erga-sh/erga/internal/lock"
 )
 
-const configFile = "config.json"
+const (
+	configFile              = "config.json"
+	unknownConfigKeyMessage = "unknown configuration key"
+)
+
+// ErrUnknownConfigKey reports an unsupported key passed to GetConfig or SetConfig.
+var ErrUnknownConfigKey = errors.New(unknownConfigKeyMessage)
 
 const (
 	userName  = "user.name"
@@ -114,8 +120,8 @@ func parseConfig(data []byte) (map[string]string, error) {
 	}
 	values := make(map[string]string, len(raw))
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		if err := checkConfigKey(key); err != nil {
-			return nil, err
+		if !knownConfigKey(key) {
+			return nil, fmt.Errorf("%s %q", unknownConfigKeyMessage, key)
 		}
 		var value *string
 		if err := json.Unmarshal(raw[key], &value); err != nil || value == nil {
@@ -127,11 +133,18 @@ func parseConfig(data []byte) (map[string]string, error) {
 }
 
 func checkConfigKey(key string) error {
+	if !knownConfigKey(key) {
+		return fmt.Errorf("%w %q", ErrUnknownConfigKey, key)
+	}
+	return nil
+}
+
+func knownConfigKey(key string) bool {
 	switch key {
 	case userName, userEmail, codePath:
-		return nil
+		return true
 	default:
-		return fmt.Errorf("unknown configuration key %q", key)
+		return false
 	}
 }
 
