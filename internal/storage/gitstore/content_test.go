@@ -124,10 +124,10 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 			}
 		}
 	}
-	// the host's rules apply to the work tree only: these are valid names
-	// in a commit made elsewhere (see TestDiffReadsNamesGitAccepts)
+	// Device names without extensions are reserved on every Windows version.
+	// Their use in stored paths is covered by TestDiffReadsNamesGitAccepts.
 	if runtime.GOOS == "windows" {
-		for _, p := range []string{`task.md:stream`, `NUL`, `aux.go`, `docs/con.txt`} {
+		for _, p := range []string{`task.md:stream`, `docs\task.md`, `NUL`, `AUX`, `docs/CON`} {
 			if b, err := w.ReadFile(ctx, workTreeState, p); !errors.Is(err, storage.ErrInvalidPath) {
 				t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", p, b, err)
 			}

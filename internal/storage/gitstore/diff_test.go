@@ -326,16 +326,16 @@ func rawCommit(t *testing.T, r *Repo, files map[string]string) storage.State {
 }
 
 // TestDiffReadsNamesGitAccepts checks that stored paths can be listed and
-// read on every system, including names with tabs and names that Windows
-// does not allow in a work tree.
+// read on every system, including names with tabs, colons, and Windows
+// device names.
 func TestDiffReadsNamesGitAccepts(t *testing.T) {
 	r, w := newRepo(t)
 	files := map[string]string{
 		"my\tdocs/a\tb.md": "tabbed\n",
 		"notes:2026.md":    "colon\n",
 		"dir/a:b.md":       "colon in a nested filename\n",
-		"aux.go":           "reserved on Windows\n",
-		"con.txt":          "reserved on Windows\n",
+		"aux.go":           "device name with an extension\n",
+		"con.txt":          "device name with an extension\n",
 		"dir/nul":          "reserved on Windows\n",
 	}
 	commit := rawCommit(t, r, files)
