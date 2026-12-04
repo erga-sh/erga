@@ -145,20 +145,12 @@ func commitAuthor(ctx context.Context, repo *repository.Repository) (storage.Sig
 }
 
 func recordCodeReference(ctx context.Context, in invocation, repo *repository.Repository, metadata *storage.Metadata) error {
-	path, _, err := repo.GetConfig(ctx, "code.path")
-	if err != nil {
-		return err
-	}
-	source, err := code.Discover(ctx, repo.Root(), path)
+	ref, err := associatedCodeReference(ctx, repo)
 	if errors.Is(err, code.ErrGitUnavailable) {
 		_, err := fmt.Fprintln(in.stderr, "warning: git executable not available, committing without a code reference")
 		return err
 	}
-	if err != nil || source == nil {
-		return err
-	}
-	ref, err := source.Reference(ctx)
-	if err != nil {
+	if err != nil || ref == nil {
 		return err
 	}
 	metadata.CodeCommit = ref.Commit
@@ -168,4 +160,20 @@ func recordCodeReference(ctx context.Context, in invocation, repo *repository.Re
 	metadata.CodeRoots = ref.Roots
 	metadata.CodePath = ref.Path
 	return nil
+}
+
+func associatedCodeReference(ctx context.Context, repo *repository.Repository) (*code.Reference, error) {
+	path, _, err := repo.GetConfig(ctx, "code.path")
+	if err != nil {
+		return nil, err
+	}
+	source, err := code.Discover(ctx, repo.Root(), path)
+	if err != nil || source == nil {
+		return nil, err
+	}
+	ref, err := source.Reference(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
 }
