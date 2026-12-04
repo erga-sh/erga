@@ -75,14 +75,15 @@ func TestStageRecordsLiteralSymlinkTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertStagedLink(t, r, w, gitDir, "link")
+		// git status --short collapses the wholly untracked directory to dir/.
 		want := map[string]storage.FileStatus{
-			"link": {Path: "link", Staged: storage.Added},
-		}
-		for _, p := range []string{"task.md", "dir/note.md"} {
-			want[p] = storage.FileStatus{Path: p, Unstaged: storage.Untracked}
+			"link":        {Path: "link", Staged: storage.Added},
+			"task.md":     {Path: "task.md", Unstaged: storage.Untracked},
+			"dir/abs":     {Path: "dir/abs", Unstaged: storage.Untracked, UntrackedDir: "dir/"},
+			"dir/note.md": {Path: "dir/note.md", Unstaged: storage.Untracked, UntrackedDir: "dir/"},
 		}
 		for _, l := range links {
-			if l.path == "link" {
+			if _, ok := want[l.path]; ok {
 				continue
 			}
 			want[l.path] = storage.FileStatus{Path: l.path, Unstaged: storage.Untracked}
