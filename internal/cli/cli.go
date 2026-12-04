@@ -40,6 +40,18 @@ func init() {
 			run:     runCommit,
 		},
 		{
+			name:    "log",
+			summary: "list commits",
+			usage:   "erga log [-n <count>] [--oneline] [--json] [<revision>]",
+			run:     runLog,
+		},
+		{
+			name:    "show",
+			summary: "show a commit and its changes",
+			usage:   "erga show [--json] [<revision>]",
+			run:     runShow,
+		},
+		{
 			name:    "help",
 			summary: "show help for erga or for a command",
 			usage:   "erga help [<command>]",

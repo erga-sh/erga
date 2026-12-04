@@ -255,21 +255,29 @@ func (r *Repo) hold(ctx context.Context, fn func(ctx context.Context) error) (er
 
 // Commit implements storage.Store.
 func (r *Repo) Commit(ctx context.Context, id storage.ID) (storage.Commit, error) {
-	if err := ctx.Err(); err != nil {
+	c, err := r.readCommit(ctx, id)
+	if err != nil {
 		return storage.Commit{}, err
+	}
+	return fromCommit(c)
+}
+
+func (r *Repo) readCommit(ctx context.Context, id storage.ID) (*object.Commit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	h, err := toHash(id)
 	if err != nil {
-		return storage.Commit{}, err
+		return nil, err
 	}
 	c, err := object.GetCommit(r.fs, h)
 	if err != nil {
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
-			return storage.Commit{}, fmt.Errorf("%w: commit %s", storage.ErrNotFound, id)
+			return nil, fmt.Errorf("%w: commit %s", storage.ErrNotFound, id)
 		}
-		return storage.Commit{}, fmt.Errorf("read commit %s: %w", id, err)
+		return nil, fmt.Errorf("read commit %s: %w", id, err)
 	}
-	return fromCommit(c)
+	return c, nil
 }
 
 // Resolve implements storage.Store.
