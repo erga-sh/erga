@@ -59,6 +59,31 @@ func TestHarnessFailures(t *testing.T) {
 	}
 }
 
+// TestHarnessLateWait checks that a process that exits within its timeout is
+// not reported as timed out when the test collects its result after the
+// timeout, as happens when a test starts several processes and waits for
+// them in order.
+func TestHarnessLateWait(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := options{env: []string{helperEnv + "=exit3"}, timeout: 2 * time.Second}
+	p, err := launch(t, self, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-p.ctx.Done()
+	r, err := p.finish()
+	if err != nil {
+		t.Fatalf("harness failure %q, want exit code 3", err)
+	}
+	if r.code != 3 {
+		t.Fatalf("exit code = %d, want 3", r.code)
+	}
+}
+
 func TestDecodeJSON(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

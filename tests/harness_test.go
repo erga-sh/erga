@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -122,7 +123,11 @@ type process struct {
 	cancel  context.CancelFunc
 	stdout  bytes.Buffer
 	stderr  bytes.Buffer
-	waited  bool
+	// killed is set when the timeout killed the process.
+	killed atomic.Bool
+	// done is closed when the process has exited and err is set.
+	done chan struct{}
+	err  error
 }
 
 // erga runs erga with args in a new temporary directory and waits for it.
@@ -178,8 +183,15 @@ func launch(t testing.TB, path string, opts options, args []string) (*process, e
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	p := &process{name: name, args: args, timeout: timeout, ctx: ctx, cancel: cancel}
+	p := &process{name: name, args: args, timeout: timeout, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	p.cmd = exec.CommandContext(ctx, path, args...)
+	p.cmd.Cancel = func() error {
+		err := p.cmd.Process.Kill()
+		if err == nil {
+			p.killed.Store(true)
+		}
+		return err
+	}
 	p.cmd.Dir = dir
 	p.cmd.Env = environ(t.TempDir(), opts.env)
 	switch {
@@ -195,11 +207,16 @@ func launch(t testing.TB, path string, opts options, args []string) (*process, e
 		cancel()
 		return nil, fmt.Errorf("%s: cannot start: %w", name, err)
 	}
+	// collect the result as soon as the process exits, so that a test that
+	// waits for several processes in order cannot turn an exit within the
+	// timeout into a timeout.
+	go func() {
+		p.err = p.cmd.Wait()
+		close(p.done)
+	}()
 	t.Cleanup(func() {
-		if !p.waited {
-			p.cancel()
-			_ = p.cmd.Wait()
-		}
+		p.cancel()
+		<-p.done
 	})
 	return p, nil
 }
@@ -208,12 +225,12 @@ func launch(t testing.TB, path string, opts options, args []string) (*process, e
 // process that exited on its own is a result. a timeout, a termination by a
 // signal, and an I/O error are harness failures, returned as an error.
 func (p *process) finish() (result, error) {
-	err := p.cmd.Wait()
-	p.waited = true
+	<-p.done
 	p.cancel()
+	err := p.err
 	r := result{args: p.args, stdout: p.stdout.String(), stderr: p.stderr.String()}
 	streams := fmt.Sprintf("\nstdout: %q\nstderr: %q", r.stdout, r.stderr)
-	if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
+	if p.killed.Load() {
 		return r, fmt.Errorf("%s: did not exit within %v%s", p.name, p.timeout, streams)
 	}
 	var exitErr *exec.ExitError
