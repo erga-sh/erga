@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -178,6 +179,62 @@ func TestDiffReportsModeAndKindChanges(t *testing.T) {
 	}
 	if got := diffStates(t, w, commitState(base), indexState); !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff(commit, index) =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestDiffTreatsAnyExecuteBitAsExecutable checks that a work tree file is
+// executable when any execute bit is set, as Git records it. 0654 and 0645
+// have no owner execute bit. 0655 against an executable index entry is not a
+// mode change.
+func TestDiffTreatsAnyExecuteBitAsExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows takes the executable bit from the index")
+	}
+	_, w := newRepo(t)
+	writeFile(t, w, "group.sh", "echo group\n")
+	writeFile(t, w, "other.sh", "echo other\n")
+	writeFile(t, w, "kept.sh", "echo kept\n")
+	writeFile(t, w, "plain.sh", "echo plain\n")
+	commitAll(t, w, "base")
+
+	chmod := func(name string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(filepath.Join(w.Path(), name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod("group.sh", 0o654)
+	chmod("other.sh", 0o645)
+	chmod("kept.sh", 0o655)
+
+	idx, err := w.git.Storer.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range idx.Entries {
+		if e.Name == "kept.sh" {
+			e.Mode = filemode.Executable
+		}
+	}
+	if err := w.git.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+
+	got := diffStates(t, w, indexState, workTreeState)
+	want := []storage.FileChange{
+		{
+			Path: "group.sh", Change: storage.Modified,
+			Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo group\n")},
+			New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo group\n")},
+		},
+		{
+			Path: "other.sh", Change: storage.Modified,
+			Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo other\n")},
+			New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo other\n")},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff(index, work tree) =\n%+v\nwant\n%+v", got, want)
 	}
 }
 
@@ -437,9 +494,106 @@ func TestUnixStageCommitAndDiffWithBackslashAndColonNames(t *testing.T) {
 	}
 }
 
+// TestUnixCheckLocalPathKeepsNonUTF8Names checks that Unix work-tree checks
+// keep a repository path whose name is not valid UTF-8, including a non-UTF-8
+// directory component used for parent lookups.
+func TestUnixCheckLocalPathKeepsNonUTF8Names(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows work tree paths must be valid UTF-8")
+	}
+	for _, name := range []string{"notes\xff.md", "dir\xff/plan.md"} {
+		if err := checkPath(name); err != nil {
+			t.Errorf("checkPath(%q) = %v", name, err)
+		}
+		local, err := checkLocalPath(name)
+		if err != nil || local != name {
+			t.Errorf("checkLocalPath(%q) = %q, %v, want the repository path", name, local, err)
+		}
+	}
+}
+
+// TestUnixDiffKeepsNonUTF8WorkTreeNames checks that a tracked name containing
+// a non-UTF-8 byte stays readable and is not reported deleted. Parent lookups
+// use the same path, so a non-UTF-8 directory component is included.
+func TestUnixDiffKeepsNonUTF8WorkTreeNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows work tree paths must be valid UTF-8")
+	}
+	files := map[string]string{
+		"notes\xff.md":    "root name\n",
+		"dir\xff/plan.md": "nested name\n",
+		"task.md":         "task\n",
+	}
+	r, w := newRepo(t)
+	for path, content := range files {
+		if err := tryWriteFile(w, path, content); err != nil {
+			if nameRejected(err) {
+				if t.Failed() {
+					return
+				}
+				t.Skip("filesystem rejects non-UTF-8 names")
+			}
+			t.Fatal(err)
+		}
+	}
+	commit := rawCommit(t, r, files)
+	idx := &index.Index{Version: 2}
+	for path, content := range files {
+		idx.Entries = append(idx.Entries, &index.Entry{
+			Name: path,
+			Hash: plumbing.ComputeHash(plumbing.BlobObject, []byte(content)),
+			Mode: filemode.Regular,
+		})
+	}
+	if err := w.git.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, state := range []storage.State{commit, indexState, workTreeState} {
+		for name, want := range files {
+			if got := readFile(t, w, state, name); got != want {
+				t.Errorf("ReadFile(%s, %q) = %q, want %q", state.Kind, name, got, want)
+			}
+		}
+	}
+	if got := diffStates(t, w, indexState, workTreeState); len(got) != 0 {
+		t.Errorf("Diff(index, work tree) = %+v, want none", got)
+	}
+	if got := diffStates(t, w, commit, workTreeState); len(got) != 0 {
+		t.Errorf("Diff(commit, work tree) = %+v, want none", got)
+	}
+
+	writeFile(t, w, "task.md", "task, edited\n")
+	got := summary(diffStates(t, w, indexState, workTreeState))
+	if want := []string{"modified task.md"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff = %q, want %q", got, want)
+	}
+}
+
+// tryWriteFile writes path in the work tree and returns an error when the
+// filesystem rejects the name. path uses "/" and is not cleaned.
+func tryWriteFile(w *WorkTree, path, content string) error {
+	full := filepath.Join(w.Path(), filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(full, []byte(content), 0o644)
+}
+
+// nameRejected reports whether err is a filesystem refusing the file name,
+// such as a non-UTF-8 name on APFS.
+func nameRejected(err error) bool {
+	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EILSEQ)
+}
+
 func TestWindowsWorkTreeRejectsUnmaterializableNames(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows-specific work tree path restrictions")
+	}
+	for _, name := range []string{"notes\xff.md", "dir\xff/plan.md"} {
+		if _, err := checkLocalPath(name); !errors.Is(err, storage.ErrInvalidPath) {
+			t.Errorf("checkLocalPath(%q) = %v, want ErrInvalidPath", name, err)
+		}
 	}
 	r, w := newRepo(t)
 	unmaterializable := map[string]string{
@@ -505,6 +659,41 @@ func TestWindowsWorkTreeRejectsUnmaterializableNames(t *testing.T) {
 	})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Diff(index, work tree) = %q, want %q", got, want)
+	}
+}
+
+// TestWindowsWorkTreeModeFollowsIndex checks that Windows takes the executable
+// bit from the index. The work tree file itself is a regular file.
+func TestWindowsWorkTreeModeFollowsIndex(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows takes the executable bit from the index")
+	}
+	_, w := newRepo(t)
+	writeFile(t, w, "run.sh", "echo hi\n")
+	c := commitAll(t, w, "base")
+	idx, err := w.git.Storer.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range idx.Entries {
+		if e.Name == "run.sh" {
+			e.Mode = filemode.Executable
+		}
+	}
+	if err := w.git.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+	if got := diffStates(t, w, indexState, workTreeState); len(got) != 0 {
+		t.Errorf("Diff(index, work tree) = %+v, want none", got)
+	}
+	got := diffStates(t, w, commitState(c), workTreeState)
+	want := []storage.FileChange{{
+		Path: "run.sh", Change: storage.Modified,
+		Old: storage.FileEntry{Mode: storage.ModeRegular, ID: blobID("echo hi\n")},
+		New: storage.FileEntry{Mode: storage.ModeExecutable, ID: blobID("echo hi\n")},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff(commit, work tree) =\n%+v\nwant\n%+v", got, want)
 	}
 }
 

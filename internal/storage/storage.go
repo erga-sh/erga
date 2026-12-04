@@ -212,9 +212,11 @@ type WorkTree interface {
 	// fails with an error wrapping ErrNotFound.
 	//
 	// Host filesystem restrictions (such as Windows drives, UNC paths, "\",
-	// ":", and reserved device names) apply only to work tree access. Literal
-	// Git names such as "C:\x", "\notes", "..\secret", or "a:b.md" remain
-	// readable from a commit or the index on every system, including Windows.
+	// ":", and reserved device names) apply only to work tree access. On
+	// Unix the repository path is the work tree path, including a name that
+	// is not valid UTF-8. Literal Git names such as "C:\x", "\notes",
+	// "..\secret", or "a:b.md" remain readable from a commit or the index on
+	// every system, including Windows.
 	//
 	// Symbolic links are never followed, so no read can reach a file
 	// outside the work tree. The content of a symbolic link is its target,
