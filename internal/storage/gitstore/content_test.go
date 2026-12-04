@@ -111,30 +111,18 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 
 	paths := []string{
 		"", ".", "..", "../secret", "../../etc/passwd", "a/../task.md",
-		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", "nul\x00byte",
+		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", abs, "nul\x00byte",
+	}
+	if runtime.GOOS == "windows" {
+		// rejected in every state, before any lookup, so that a path
+		// means the same in each
+		paths = append(paths, `C:\Windows\win.ini`, `C:task.md`, `\task.md`, `..\secret`, `a\..\..\secret`, `\\host\share\x`, `task.md:stream`, `NUL`)
 	}
 	for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
 		for _, p := range paths {
 			b, err := w.ReadFile(ctx, s, p)
 			if !errors.Is(err, storage.ErrInvalidPath) {
 				t.Errorf("ReadFile(%s, %q) = %q, %v, want ErrInvalidPath", s.Kind, p, b, err)
-			}
-		}
-	}
-	// an absolute path of this system names a place outside the work tree;
-	// in a commit or the index, a Windows one is only an unusual name, so
-	// those may report it as missing instead
-	outside := []string{abs}
-	if runtime.GOOS == "windows" {
-		outside = append(outside, `C:\Windows\win.ini`, `C:task.md`, `\task.md`, `..\secret`, `a\..\..\secret`, `\\host\share\x`, `task.md:stream`, `NUL`)
-	}
-	for _, p := range outside {
-		if b, err := w.ReadFile(ctx, workTreeState, p); !errors.Is(err, storage.ErrInvalidPath) {
-			t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", p, b, err)
-		}
-		for _, s := range []storage.State{commitState(c), indexState} {
-			if b, err := w.ReadFile(ctx, s, p); err == nil {
-				t.Errorf("ReadFile(%s, %q) = %q, want an error", s.Kind, p, b)
 			}
 		}
 	}
