@@ -170,7 +170,9 @@ type Store interface {
 	// context take the lock themselves, as they do outside a section.
 	//
 	// The lock is released when fn returns or panics, and the release error,
-	// if any, is joined to fn's. After that, and in any other repository, a
+	// if any, is joined to fn's. If a nested Locked call that started before
+	// then is still running, for example in another goroutine, the release
+	// waits until its function returns too. After that, and in any other repository, a
 	// write given the context fails with an error wrapping ErrLockNotHeld
 	// and writes nothing.
 	Locked(ctx context.Context, fn func(ctx context.Context) error) error

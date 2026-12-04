@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/erga-sh/erga/internal/storage"
 )
@@ -298,6 +299,53 @@ func TestLockedExcludesOtherWriters(t *testing.T) {
 	}
 	if err := other.StageAll(ctx); err != nil {
 		t.Errorf("write after the section: %v", err)
+	}
+}
+
+// TestLockedWaitsForNestedSections starts a nested Locked in a goroutine
+// that is still running when the outer function returns. The lock must stay
+// held until the nested function returns too, so that its reads and writes
+// all happen under the lock.
+func TestLockedWaitsForNestedSections(t *testing.T) {
+	r, w := newRepo(t)
+	writeFile(t, w, "task.md", "x")
+	other := otherHandle(t, r)
+
+	started, proceed, checked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	nested := make(chan error, 1)
+	err := r.Locked(ctx, func(ctx context.Context) error {
+		go func() {
+			nested <- r.Locked(ctx, func(ctx context.Context) error {
+				close(started)
+				<-proceed
+				return w.StageAll(ctx)
+			})
+		}()
+		<-started
+		go func() {
+			defer close(checked)
+			defer close(proceed)
+			// the outer function returns at once; a release that does not
+			// wait for the nested function happens well within this delay
+			time.Sleep(100 * time.Millisecond)
+			if err := other.StageAll(context.Background()); !errors.Is(err, storage.ErrLocked) {
+				t.Errorf("write from another handle while a nested section runs: %v, want ErrLocked", err)
+			}
+		}()
+		return nil
+	})
+	<-checked
+	if err != nil {
+		t.Fatalf("Locked: %v", err)
+	}
+	if err := <-nested; err != nil {
+		t.Errorf("nested Locked: %v", err)
+	}
+	if lockExists(t, r) {
+		t.Error("lock file exists after both sections returned")
+	}
+	if st := statusMap(t, w)["task.md"]; st.Staged != storage.Added {
+		t.Errorf("task.md: %+v, want staged by the nested section", st)
 	}
 }
 

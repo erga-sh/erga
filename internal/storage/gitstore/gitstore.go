@@ -131,8 +131,12 @@ type held struct {
 	path string
 	// mu is held by each write that uses the lock, so that writes in the
 	// section run one at a time, and by the release, so that no write runs
-	// after it.
-	mu       sync.Mutex
+	// after it. It also guards the fields below.
+	mu sync.Mutex
+	// nested counts the nested Locked functions that are running. The
+	// release waits on idle until there are none.
+	nested   int
+	idle     sync.Cond
 	released bool
 }
 
@@ -160,13 +164,25 @@ func (r *Repo) Locked(ctx context.Context, fn func(ctx context.Context) error) e
 		return err
 	}
 	if h, ok := heldFrom(ctx); ok {
-		// a nested section runs under the lock of the enclosing one
+		// a nested section runs under the lock of the enclosing one, which
+		// is not released before the nested function returns
 		h.mu.Lock()
 		err := h.usableBy(r)
+		if err == nil {
+			h.nested++
+		}
 		h.mu.Unlock()
 		if err != nil {
 			return err
 		}
+		defer func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.nested--
+			if h.nested == 0 {
+				h.idle.Broadcast()
+			}
+		}()
 		return fn(ctx)
 	}
 	return r.hold(ctx, fn)
@@ -197,10 +213,15 @@ func (r *Repo) hold(ctx context.Context, fn func(ctx context.Context) error) (er
 		return err
 	}
 	h := &held{path: r.lockPath}
+	h.idle.L = &h.mu
 	// deferred, so that the lock is released when fn panics too
 	defer func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		// Wait releases mu, so writes in nested functions can still run
+		for h.nested > 0 {
+			h.idle.Wait()
+		}
 		h.released = true
 		err = errors.Join(err, l.Release())
 	}()
