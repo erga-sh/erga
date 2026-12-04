@@ -10,3 +10,4 @@ an architecture decision record (ADR) captures one significant decision, its con
 | [0004](0004-relationship-to-source-code.md) | relationship to source code | accepted |
 | [0005](0005-work-tree-and-task-files.md) | work tree and task files | accepted |
 | [0006](0006-cli-end-to-end-tests.md) | CLI end-to-end tests | accepted |
+| [0007](0007-tiered-cross-platform-ci-and-merge-validation.md) | tiered cross-platform CI and merge validation | accepted |
