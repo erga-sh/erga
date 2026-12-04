@@ -244,17 +244,32 @@ func TestStatusUsage(t *testing.T) {
 }
 
 func TestStatusStagedRename(t *testing.T) {
-	f := newStatusFixture(t, false)
-	f.write(t, "old name", "original contents")
-	f.add(t, "-A")
-	f.commit(t, "base").wantCode(t, 0)
-	if err := os.Rename(filepath.Join(f.work, "old name"), filepath.Join(f.work, "new name")); err != nil {
-		t.Fatal(err)
-	}
-	f.add(t, "-A")
-	f.wantGitStatus(t)
-	wantStatusField(t, statusJSON(t, f.opts), "changes", []any{
-		map[string]any{"path": "new name", "old_path": "old name", "staged": "renamed", "unstaged": "unmodified"},
+	t.Run("nonempty file", func(t *testing.T) {
+		f := newStatusFixture(t, false)
+		f.write(t, "old name", "original contents")
+		f.add(t, "-A")
+		f.commit(t, "base").wantCode(t, 0)
+		if err := os.Rename(filepath.Join(f.work, "old name"), filepath.Join(f.work, "new name")); err != nil {
+			t.Fatal(err)
+		}
+		f.add(t, "-A")
+		f.wantGitStatus(t)
+		wantStatusField(t, statusJSON(t, f.opts), "changes", []any{
+			map[string]any{"path": "new name", "old_path": "old name", "staged": "renamed", "unstaged": "unmodified"},
+		})
+	})
+
+	t.Run("empty files", func(t *testing.T) {
+		f := newStatusFixture(t, false)
+		f.write(t, "a", "")
+		f.add(t, "-A")
+		f.commit(t, "base").wantCode(t, 0)
+		if err := os.Remove(filepath.Join(f.work, "a")); err != nil {
+			t.Fatal(err)
+		}
+		f.write(t, "b", "")
+		f.add(t, "-A")
+		f.wantGitStatus(t)
 	})
 }
 
