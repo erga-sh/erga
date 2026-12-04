@@ -41,6 +41,7 @@ flowchart TB
 | `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `task`, `session` |
 | `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library and `lock` only |
 | `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, `lock`, the Git library |
+| `internal/diff` | unified diffs in the format of `git diff`, from file versions that `storage` lists and reads | `storage`, `github.com/sergi/go-diff` |
 | `internal/code` | the associated code repository: discovery, code references, exclusion, and later snapshots (ADR-0004); uses the `git` executable | standard library only |
 | `internal/task` | the task model, `task.json` and `artifacts.json` validation, task file templates | standard library only |
 | `internal/session` | the normalized session model, reading and writing JSON Lines | standard library only |
@@ -98,6 +99,10 @@ packages are created when the first code that needs them is written, not before.
 - every storage write takes the repository lock itself, unless it runs inside `Store.Locked`. `Locked` takes the lock once and passes its function a context that carries the held lock; writes given that context use it instead of taking the lock again, so a caller can read, validate, and write under one acquisition. a context whose section has ended, or that holds another repository's lock, makes writes fail with `storage.ErrLockNotHeld`. the lock is released when the function, and any nested `Locked` function still running in another goroutine, returns or panics.
 - go-git's transport for remotes on a local path runs the `git-upload-pack` and `git-receive-pack` executables. SSH and HTTPS remotes need no Git installation. M5 decides whether local-path remotes need an in-process alternative.
 - go-git cannot clone a repository whose `HEAD` names a branch that does not exist. M5 must handle remotes created by other tools.
+- `WorkTree.Diff` compares any two states (a commit, the index, or the work tree) and lists the changed paths with their mode and content id; `WorkTree.ReadFile` reads one file from any state ([#12](https://github.com/erga-sh/erga/issues/12)). the work tree state is the work tree's files at the paths the index tracks: untracked files are not part of it, as in `git diff`. renames are not detected.
+- work tree reads go through `os.Root`, so they cannot leave the work tree. paths must be relative, use `/`, and have no empty, `.`, or `..` components. symbolic links are never followed: a link reads as its target, as Git records it, and a path through a linked directory is rejected with `storage.ErrInvalidPath`.
+- go-git's work tree file system records an absolute symbolic link target relative to the work tree when staging, so the index can hold a different target than Git would record. relative targets are recorded unchanged. this affects staging only and is left for a follow-up.
+- `internal/diff` matches lines with `github.com/sergi/go-diff`, the Myers diff that go-git already uses, then moves each run of changed lines to the place Git usually chooses: as low as possible, but next to a change on the other side when it can be. this reproduced `git diff` on 81 of 86 changes in erga's own history; the rest are equally small diffs that pair different equal lines, such as blank lines. Git's indent heuristic is not reproduced: it would be a translation of Git's LGPL code, which needs a license decision first, and it changed none of those results.
 
 on-disk layout (ADR-0003, ADR-0005):
 

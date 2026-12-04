@@ -204,4 +204,21 @@ type WorkTree interface {
 	// Commit records the index as a new commit on HEAD and advances the
 	// checked-out branch, or HEAD itself when detached.
 	Commit(ctx context.Context, req CommitRequest) (Commit, error)
+	// ReadFile returns the content of the file at path in state. path is
+	// relative to the work tree root and uses "/" as separator; a path
+	// that could leave the work tree fails with an error wrapping
+	// ErrInvalidPath. A missing file or a directory fails with an error
+	// wrapping ErrNotFound.
+	//
+	// Symbolic links are never followed. The content of a symbolic link is
+	// its target, as Git records it, and a path that leads through a
+	// symbolic link to a directory is invalid. So no read can reach a file
+	// outside the work tree.
+	ReadFile(ctx context.Context, state State, path string) ([]byte, error)
+	// Diff lists the files that differ between two states, sorted by path.
+	// In the work tree, only the paths the index tracks are compared: a
+	// tracked path that is missing, is a directory, or leads through a
+	// symbolic link counts as deleted, and untracked files are left out.
+	// Renames are reported as a deletion and an addition.
+	Diff(ctx context.Context, from, to State) ([]FileChange, error)
 }
