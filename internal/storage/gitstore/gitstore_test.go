@@ -78,8 +78,8 @@ func TestOpenNotARepository(t *testing.T) {
 		"empty directory":   t.TempDir(),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Open(ctx, dir); !errors.Is(err, storage.ErrNotFound) {
-				t.Errorf("Open: got %v, want ErrNotFound", err)
+			if _, err := Open(ctx, dir); !errors.Is(err, storage.ErrRepositoryNotFound) {
+				t.Errorf("Open: got %v, want ErrRepositoryNotFound", err)
 			}
 		})
 	}
@@ -88,8 +88,8 @@ func TestOpenNotARepository(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(dir, "store"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(ctx, dir); !errors.Is(err, storage.ErrNotFound) {
-			t.Errorf("Open: got %v, want ErrNotFound", err)
+		if _, err := Open(ctx, dir); !errors.Is(err, storage.ErrRepositoryNotFound) {
+			t.Errorf("Open: got %v, want ErrRepositoryNotFound", err)
 		}
 	})
 }
