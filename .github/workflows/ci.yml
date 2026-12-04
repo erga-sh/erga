@@ -26,10 +26,16 @@ jobs:
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go build ./...
-      - run: go test -race ./...
+      - name: unit tests
+        shell: bash
+        run: go test -race $(go list ./... | grep -vx github.com/erga-sh/erga/tests)
         env:
           # interoperability tests with the git executable must not be skipped in CI
           ERGA_REQUIRE_GIT: "1"
+      # end-to-end tests run the built binary. go test cannot tell when the
+      # binary's sources change, so they always run uncached (ADR-0006).
+      - name: end-to-end tests
+        run: go test -race -count=1 ./tests/
 
   lint:
     runs-on: ubuntu-latest

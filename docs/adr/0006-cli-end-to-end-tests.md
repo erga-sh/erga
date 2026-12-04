@@ -1,7 +1,9 @@
 # ADR-0006: CLI end-to-end tests
 
-- status: proposed
+- status: accepted
 - date: 2026-12-04
+
+the maintainer accepted option B on 2026-12-04, with the refinements recorded in the [decision](#decision).
 
 ## context
 
@@ -49,7 +51,7 @@ the harness in `tests/` builds `cmd/erga` once per test run. each test runs it w
 - − more verbose than a script. creating files and asserting output is Go code. small helpers keep this short.
 - − erga maintains the harness, about 300 lines.
 - − building the binary adds a few seconds to each test run of the package.
-- − `go test` does not know that the tests depend on the CLI's sources. the harness must tell it by opening them, or cached results would hide changes.
+- − `go test` does not know that the tests depend on the CLI's sources, so a cached result can hide a change. the tests must run uncached.
 
 ### C: golden files
 
@@ -76,13 +78,13 @@ the expected output of each command is stored in `testdata/*.golden` and compare
 
 ## decision
 
-recommendation: **option B, plain Go tests that build the binary once and run it with `os/exec`.** testscript is not adopted, because the exit code contract would need a custom command, and the readability it adds does not justify a dependency and a second test language. golden files are not adopted as a general mechanism. a later change may propose a golden comparison for one specific output that is stable by specification.
+**option B, plain Go tests that build the real binary once and run it with `os/exec`.** testscript is not adopted, because the exit code contract would need a custom command, and the readability it adds does not justify a dependency and a second test language. golden files are not adopted as a general mechanism. a later change may propose a golden comparison for one specific output that is stable by specification.
 
 the harness follows these rules:
 
-- end-to-end tests live in `tests/`, in package `tests`, in `_test.go` files only. `go test ./...` and `make test` run them. they need no network and no agents.
-- the harness builds `github.com/erga-sh/erga/cmd/erga` once per run into a temporary directory, with the `go` command that runs the tests.
-- `go test` caches results by the test binary and the files a test opens. the test package does not import the CLI, so the harness builds on first use inside the test run and opens the build inputs: the directories of the module's packages that the binary is built from, their embedded files, `go.mod`, and `go.sum`. a change to the CLI then invalidates cached results.
+- end-to-end tests live in `tests/`, in package `tests`, in `_test.go` files only. `go test ./...` runs them. they need no network and no agents.
+- `TestMain` builds `github.com/erga-sh/erga/cmd/erga` once per run into a temporary directory, with the `go` command that runs the tests.
+- the tests run uncached. `go test` caches a result by the test binary, which does not contain erga, so a cached result could hide a change to the CLI. `make test` and CI run the end-to-end package separately with `-count=1`. the harness does not try to track the CLI's sources itself.
 - each process runs:
   - in a new temporary directory, unless the test gives one.
   - with standard input connected to the null device, unless the test gives finite data or an `*os.File`, such as a pipe. standard input is never a terminal. the harness does not accept other readers, because `os/exec` waits for the goroutine that copies them, and a blocking read would stall the test after erga exits.
@@ -90,16 +92,24 @@ the harness follows these rules:
   - with a timeout, so that a hanging command fails the test instead of blocking the run.
 - a result holds the exit code, standard output, and standard error separately. tests assert all three.
 - exit codes are asserted as numbers, because the numbers are the documented interface.
+- an exit code is a result only when erga exited on its own. a process that cannot start, exceeds its timeout, or is terminated by a signal is a harness failure. the test fails with a message saying so, never with an exit code. on Windows, a terminated process reports exit code 1, which the harness cannot tell apart from erga's own exit code 1.
 - tests observe erga only from outside: arguments, environment, standard input, files, standard output, standard error, and exit code. they do not import erga's internal packages.
-- human-readable output is asserted by substring, as it is not a stable interface. JSON output is decoded, and documented fields are asserted.
-- concurrent tests start several processes and then wait for each one.
+- human-readable output is asserted by substring, as it is not a stable interface.
+- for `--json`, the entire standard output must be exactly one valid JSON value, with nothing else such as diagnostics or progress. the test decodes it and asserts the documented fields.
+- concurrent tests start all processes before waiting for any, and do not use sleeps to order them. where a command takes the repository lock, the test makes processes contend for it and checks:
+  - each exit code: success, or the documented failure for a held lock.
+  - that every successful change is preserved.
+  - that the repository is intact afterwards, for example `erga status` and `erga log` succeed.
+  - that nothing is left behind, such as a lock file.
+- the harness stays small: no testing or assertion framework and no speculative abstraction. a shared helper is added only when several tests repeat the same code. tests are table-driven where cases differ only by data. a passing test prints nothing. a failing test reports the command, the expected and actual results, and standard output and standard error.
 
 [tests/README.md](../../tests/README.md) explains how to add a test.
 
 ## consequences
 
-- the CLI issues of M1 write their end-to-end tests in `tests/` with this harness once this ADR is accepted.
+- the CLI issues of M1 write their end-to-end tests in `tests/` with this harness.
 - no new dependency. the harness is erga's code to maintain. new helpers go into `tests/harness_test.go` only when several tests need them.
 - tests are longer than equivalent scripts. if that turns out to hurt readability, a new ADR can adopt testscript on top of the same built binary.
-- the binary is built without the race detector. data races inside erga are found by the unit tests, which `make test` runs with `-race`.
+- the end-to-end tests always run, even when nothing changed. they take a few seconds.
+- the binary under test is built without the race detector, so these tests do not detect data races in erga. the unit tests run with `-race`, which finds races only in the code paths they execute; no test run guarantees that all races are found. a race-enabled end-to-end run remains possible later by building the binary with `-race`.
 - interaction with a terminal, such as `erga commit` opening an editor when standard input is a terminal, is not covered. testing it would need a pseudo-terminal and its own decision.
