@@ -31,6 +31,9 @@ const helperEnv = "ERGA_TEST_HELPER"
 var ergaPath string
 
 func TestMain(m *testing.M) {
+	if name := filepath.Base(os.Args[0]); name == "git" || name == "git.exe" {
+		os.Exit(runCommitGitHelper())
+	}
 	if name := os.Getenv(helperEnv); name != "" {
 		os.Exit(runHelper(name))
 	}

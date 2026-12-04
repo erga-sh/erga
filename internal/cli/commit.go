@@ -1,0 +1,171 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/erga-sh/erga/internal/code"
+	"github.com/erga-sh/erga/internal/repository"
+	"github.com/erga-sh/erga/internal/storage"
+	"github.com/erga-sh/erga/internal/task"
+)
+
+func runCommit(in invocation, args []string) error {
+	flags := newCommandFlags("commit")
+	message := flags.StringP("message", "m", "", "")
+	all := flags.BoolP("all", "a", false, "")
+	allowEmpty := flags.Bool("allow-empty", false, "")
+	agent := flags.String("agent", "", "")
+	kind := flags.String("kind", string(storage.KindManual), "")
+	if err := parseCommandFlags(flags, args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return usageError("commit does not take positional arguments")
+	}
+	switch storage.Kind(*kind) {
+	case storage.KindManual, storage.KindCheckpoint:
+	default:
+		return usageError("--kind must be manual or checkpoint")
+	}
+
+	var agents []string
+	if flags.Changed("agent") {
+		if err := storage.ValidateAgentName(*agent); err != nil {
+			return usageError(fmt.Sprintf("--agent: %v", err))
+		}
+		agents = []string{*agent}
+	}
+
+	if !flags.Changed("message") && !in.stdinIsTerminal() {
+		return usageError("commit requires -m when standard input is not a terminal")
+	}
+	ctx := context.Background()
+	repo, dir, err := discoverRepository(ctx, in)
+	if err != nil {
+		return err
+	}
+	if !flags.Changed("message") {
+		*message, err = editCommitMessage(ctx, in, dir)
+		if err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(*message) == "" {
+		return errors.New("empty commit message")
+	}
+
+	work := repo.WorkTree()
+	var committed storage.Commit
+	err = repo.Locked(ctx, func(ctx context.Context) error {
+		if *all {
+			if err := work.StageTracked(ctx); err != nil {
+				return err
+			}
+		}
+		id, err := validateSnapshot(ctx, work)
+		if err != nil {
+			return err
+		}
+		metadata := storage.Metadata{Version: storage.MetadataVersion, Kind: storage.Kind(*kind), Task: id, Agents: agents}
+		author, err := commitAuthor(ctx, repo)
+		if err != nil {
+			return err
+		}
+		if err := recordCodeReference(ctx, in, repo, &metadata); err != nil {
+			return err
+		}
+		committed, err = work.Commit(ctx, storage.CommitRequest{
+			Message: *message, Author: author, Metadata: &metadata, AllowEmpty: *allowEmpty,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	subject, _, _ := strings.Cut(committed.Message, "\n")
+	_, err = fmt.Fprintf(in.stdout, "[%s] %s\n", committed.ID, subject)
+	return err
+}
+
+func validateSnapshot(ctx context.Context, work storage.WorkTree) (string, error) {
+	index := storage.State{Kind: storage.IndexState}
+	staged, err := readSnapshotTask(ctx, work, index)
+	if err != nil {
+		return "", err
+	}
+	if _, err := work.ReadFile(ctx, index, "task.md"); err != nil {
+		return "", err
+	}
+	data, err := work.ReadFile(ctx, index, "artifacts.json")
+	if err == nil {
+		if _, err := task.ParseArtifacts(data); err != nil {
+			return "", fmt.Errorf("staged artifacts.json: %w", err)
+		}
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return "", err
+	}
+	head, err := work.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	if head.Commit != "" {
+		previous, err := readSnapshotTask(ctx, work, storage.State{Kind: storage.CommitState, Commit: head.Commit})
+		if err != nil {
+			return "", err
+		}
+		if staged.ID != previous.ID {
+			return "", fmt.Errorf("staged task id %s differs from HEAD task id %s", staged.ID, previous.ID)
+		}
+	}
+	return staged.ID, nil
+}
+
+func readSnapshotTask(ctx context.Context, work storage.WorkTree, state storage.State) (task.Task, error) {
+	data, err := work.ReadFile(ctx, state, "task.json")
+	if err != nil {
+		return task.Task{}, err
+	}
+	value, err := task.Parse(data)
+	if err != nil {
+		return task.Task{}, fmt.Errorf("task.json in %s: %w", state.Kind, err)
+	}
+	return value, nil
+}
+
+func commitAuthor(ctx context.Context, repo *repository.Repository) (storage.Signature, error) {
+	name, _, err := repo.GetConfig(ctx, "user.name")
+	if err != nil {
+		return storage.Signature{}, err
+	}
+	email, _, err := repo.GetConfig(ctx, "user.email")
+	return storage.Signature{Name: name, Email: email}, err
+}
+
+func recordCodeReference(ctx context.Context, in invocation, repo *repository.Repository, metadata *storage.Metadata) error {
+	path, _, err := repo.GetConfig(ctx, "code.path")
+	if err != nil {
+		return err
+	}
+	source, err := code.Discover(ctx, repo.Root(), path)
+	if errors.Is(err, code.ErrGitUnavailable) {
+		_, err := fmt.Fprintln(in.stderr, "warning: git executable not available, committing without a code reference")
+		return err
+	}
+	if err != nil || source == nil {
+		return err
+	}
+	ref, err := source.Reference(ctx)
+	if err != nil {
+		return err
+	}
+	metadata.CodeCommit = ref.Commit
+	metadata.CodeBranch = ref.Branch
+	metadata.CodeDirty = &ref.Dirty
+	metadata.CodeRemotes = ref.Remotes
+	metadata.CodeRoots = ref.Roots
+	metadata.CodePath = ref.Path
+	return nil
+}

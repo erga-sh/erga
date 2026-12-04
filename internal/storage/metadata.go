@@ -77,11 +77,15 @@ func (m *Metadata) Validate() error {
 			return err
 		}
 	}
+	for _, name := range m.Agents {
+		if err := ValidateAgentName(name); err != nil {
+			return err
+		}
+	}
 	lists := []struct {
 		name   string
 		values []string
 	}{
-		{"agent", m.Agents},
 		{"model", m.Models},
 		{"session", m.Sessions},
 		{"code root", m.CodeRoots},
@@ -99,6 +103,16 @@ func (m *Metadata) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidateAgentName checks a value for the repeatable Erga-Agent trailer.
+func ValidateAgentName(name string) error {
+	if strings.ContainsFunc(name, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
+	}) {
+		return fmt.Errorf("%w: agent name contains a control character or line break", ErrInvalidMetadata)
+	}
+	return checkValue("agent name", name)
 }
 
 func validCodeRemote(value string) bool {

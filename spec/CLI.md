@@ -133,10 +133,11 @@ records the index as a new commit on the current branch.
 - `-a`/`--all` stages all changes to tracked files first.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
-- `--agent <name>` records agent provenance when it cannot be detected.
+- `--agent <name>` records the supplied name directly as an `Erga-Agent` trailer. it is user-supplied attribution and requires no linked session. an empty name or a name containing a line break or control character is a usage error. if no attribution is supplied, M1 writes no `Erga-Agent` trailer.
 - `--session <id>` (M2) links a captured session. may be repeated. sessions do not exist before M2, so M1 does not accept this flag. from M2, sessions captured since the previous commit are linked automatically.
 - the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
-- fails with exit code 1 if `task.json` is invalid, or if it changes the task id.
+- requires `task.json` and `task.md` in the index. validates the staged `task.json` and, when present, staged `artifacts.json`. if HEAD exists, the staged task id must match the one in HEAD. a validation failure exits with code 1 and leaves HEAD unchanged.
+- holds the repository lock from any tracked-file staging through validation, provenance collection, and the ref update.
 
 ### `erga log [<revision>]`
 
@@ -169,7 +170,7 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 
 - **tasks are explicit.** `init` creates a task as well as a repository, and `task new` creates further tasks. `branch` never creates a task (ADR-0005).
 - **one work tree at first.** a repository has one work tree until a later milestone adds the equivalent of `git worktree`.
-- **provenance is automatic.** `commit` records agent provenance and a code reference without extra flags.
+- **commit metadata includes code and agent attribution.** `commit` records a code reference automatically and accepts user-supplied agent attribution with `--agent`.
 - **sessions stay local.** `push`, `clone`, and capsule export never include sessions unless a flag explicitly asks for them, and redaction always runs first.
 - **restore does not touch code by default.** `restore` and `reset` act on erga state only. `--code` additionally restores the source repository, by default only when that repository has no uncommitted changes, and only through Git's own commands.
 - **work stays within a task.** `merge` and `cherry-pick` between branches of different tasks are rejected by default.

@@ -2,6 +2,7 @@ package gitstore
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ func fullMetadata() *storage.Metadata {
 		Version:      1,
 		Kind:         storage.KindHandoff,
 		Task:         "t_01JD6X3Q8Y9K2M4N5P6R7S8T9V",
-		Agents:       []string{"codex/1.4.0", "claude-code/2.1.0"},
+		Agents:       []string{"codex", "claude-code/2.1.0"},
 		Models:       []string{"model-b", "model-a"},
 		Sessions:     []string{"s_2", "s_1", "s_3"},
 		HandoffTo:    "codex",
@@ -65,7 +66,7 @@ func TestEncodeOrder(t *testing.T) {
 Erga-Version: 1
 Erga-Kind: handoff
 Erga-Task: t_01JD6X3Q8Y9K2M4N5P6R7S8T9V
-Erga-Agent: codex/1.4.0
+Erga-Agent: codex
 Erga-Agent: claude-code/2.1.0
 Erga-Model: model-b
 Erga-Model: model-a
@@ -220,5 +221,28 @@ func TestEncodeRejectsInvalidMetadata(t *testing.T) {
 	}
 	if _, err := encodeMessage("  \n", nil); err == nil {
 		t.Error("encode of an empty message succeeded")
+	}
+}
+
+func TestRejectInvalidAgentTrailers(t *testing.T) {
+	for _, value := range []string{"", "codex\nErga-Agent: injected", "codex\r", "code\tx", "code\x00x", "code\u0085x", "code\u2028x"} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			m := &storage.Metadata{Version: storage.MetadataVersion, Kind: storage.KindManual, Task: "task", Agents: []string{value}}
+			if err := m.Validate(); !errors.Is(err, storage.ErrInvalidMetadata) {
+				t.Errorf("validate %q = %v, want ErrInvalidMetadata", value, err)
+			}
+			if _, err := encodeMessage("subject", m); !errors.Is(err, storage.ErrInvalidMetadata) {
+				t.Errorf("encode %q = %v, want ErrInvalidMetadata", value, err)
+			}
+			// A newline followed by a valid trailer is read as two
+			// separate values, so the injection must be rejected on write.
+			if strings.Contains(value, "\n") {
+				return
+			}
+			raw := "subject\n\nErga-Version: 1\nErga-Kind: manual\nErga-Task: task\nErga-Agent: " + value + "\n"
+			if _, _, err := decodeMessage(raw); !errors.Is(err, storage.ErrInvalidMetadata) {
+				t.Errorf("decode %q = %v, want ErrInvalidMetadata", value, err)
+			}
+		})
 	}
 }

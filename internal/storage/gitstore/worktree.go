@@ -148,7 +148,7 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 			}
 			rels = append(rels, rel)
 		}
-		return w.stageMatching(rels)
+		return w.stageMatching(rels, false)
 	})
 }
 
@@ -159,8 +159,8 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 // go-git's add-all when rels is ["."], which is much faster than adding
 // files one by one, and file by file otherwise. Ignored files are skipped,
 // as git add does. The caller holds the lock.
-func (w *WorkTree) stageMatching(rels []string) error {
-	all := len(rels) == 1 && rels[0] == "."
+func (w *WorkTree) stageMatching(rels []string, trackedOnly bool) error {
+	all := !trackedOnly && len(rels) == 1 && rels[0] == "."
 	st, err := w.files.Status()
 	if err != nil {
 		return fmt.Errorf("stage: %w", err)
@@ -175,7 +175,7 @@ func (w *WorkTree) stageMatching(rels []string) error {
 	}
 	var removed, added []string
 	for path, s := range st {
-		if !matches(path) {
+		if !matches(path) || (trackedOnly && s.Worktree == git.Untracked) {
 			continue
 		}
 		switch s.Worktree {
@@ -258,10 +258,20 @@ func (w *WorkTree) StageAll(ctx context.Context) error {
 		return err
 	}
 	return w.repo.withLock(ctx, func() error {
-		if err := w.stageMatching([]string{"."}); err != nil {
+		if err := w.stageMatching([]string{"."}, false); err != nil {
 			return fmt.Errorf("stage all: %w", err)
 		}
 		return nil
+	})
+}
+
+// StageTracked implements storage.WorkTree.
+func (w *WorkTree) StageTracked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.repo.withLock(ctx, func() error {
+		return w.stageMatching([]string{"."}, true)
 	})
 }
 
