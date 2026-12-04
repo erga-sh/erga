@@ -24,3 +24,5 @@ check:
 	go vet ./...
 	$(MAKE) test
 	$(MAKE) lint
+
+# full CI validation fixture
