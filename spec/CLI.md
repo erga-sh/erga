@@ -44,7 +44,7 @@ command options may follow positional arguments, as in `erga log main -n 5`. `--
 | 2 | usage error (unknown command, invalid flag, missing argument) |
 | 3 | no erga repository was found |
 
-for commands that compare, such as `diff --exit-code`, exit code 1 means "differences found", as in Git.
+for `diff --exit-code`, a successful comparison exits with code 1 if it finds differences, or 0 if it finds none. a successful comparison writes no error diagnostic. failures, such as a missing revision, still exit with their documented code and report a diagnostic on standard error.
 
 ## command overview
 
@@ -218,6 +218,8 @@ the `code` object has nullable string fields `commit`, `branch`, `snapshot`, and
 | `erga diff <rev>` | `<rev>` and work tree |
 | `erga diff <rev1> <rev2>` | two commits |
 
+the work tree comparison includes only paths tracked by the index. before the first commit, `--staged` compares the index against an empty snapshot. an explicit revision must resolve to a commit, even if it is `HEAD`.
+
 the output is a unified diff. `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
 
 ### `erga config`
@@ -233,6 +235,7 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 ## divergences from Git
 
 - **tasks are explicit.** `init` creates a task as well as a repository, and `task new` creates further tasks. `branch` never creates a task (ADR-0005).
+- **diff formatting can differ.** renames appear as a deletion and an addition. hunks may place changes differently around repeated lines.
 - **one work tree at first.** a repository has one work tree until a later milestone adds the equivalent of `git worktree`.
 - **commit metadata includes code and agent attribution.** `commit` records a code reference automatically and accepts user-supplied agent attribution with `--agent`.
 - **sessions stay local.** `push`, `clone`, and capsule export never include sessions unless a flag explicitly asks for them, and redaction always runs first.

@@ -52,6 +52,12 @@ func init() {
 			run:     runShow,
 		},
 		{
+			name:    "diff",
+			summary: "compare work tree, index, and commits",
+			usage:   "erga diff [--stat] [--name-only] [--exit-code] [--staged | <rev> [<rev>]]",
+			run:     runDiff,
+		},
+		{
 			name:    "help",
 			summary: "show help for erga or for a command",
 			usage:   "erga help [<command>]",
@@ -111,6 +117,9 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 
 	err = cmd.run(in, rest)
+	if errors.Is(err, errDifferences) {
+		return ExitFailure
+	}
 	if errors.Is(err, pflag.ErrHelp) {
 		err = writeCommandHelp(stdout, cmd)
 	}
