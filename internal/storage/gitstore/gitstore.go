@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
@@ -40,8 +41,11 @@ const DefaultBranch = "main"
 // Repo is an erga repository backed by a bare Git store.
 type Repo struct {
 	dir string
-	fs  *filesystem.Storage
-	git *git.Repository
+	// lockPath is the absolute path of the repository lock. Two handles of
+	// one repository have the same lockPath.
+	lockPath string
+	fs       *filesystem.Storage
+	git      *git.Repository
 }
 
 var _ storage.Store = (*Repo)(nil)
@@ -99,7 +103,11 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 		}
 		return nil, fmt.Errorf("open store: %w", err)
 	}
-	return &Repo{dir: dir, fs: st, git: g}, nil
+	lockPath, err := filepath.Abs(filepath.Join(dir, lockFile))
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	return &Repo{dir: dir, lockPath: lockPath, fs: st, git: g}, nil
 }
 
 func newStorage(path string) *filesystem.Storage {
@@ -109,16 +117,90 @@ func newStorage(path string) *filesystem.Storage {
 // StorePath returns the path of the bare Git store.
 func (r *Repo) StorePath() string { return filepath.Join(r.dir, storeDir) }
 
-// withLock runs fn while holding the repository lock.
-func (r *Repo) withLock(fn func() error) (err error) {
-	l, err := lock.Acquire(filepath.Join(r.dir, lockFile))
+// heldKey is the context key under which Locked passes its held lock.
+type heldKey struct{}
+
+// held is the repository lock taken by one Locked section.
+type held struct {
+	// path is the absolute path of the lock file, which identifies the
+	// repository.
+	path string
+	// mu is held by each write that uses the lock, so that writes in the
+	// section run one at a time, and by the release, so that no write runs
+	// after it.
+	mu       sync.Mutex
+	released bool
+}
+
+// usableBy reports storage.ErrLockNotHeld unless r may write with h. The
+// caller holds h.mu.
+func (h *held) usableBy(r *Repo) error {
+	if h.released {
+		return fmt.Errorf("%w: the section that held the lock of %s has ended", storage.ErrLockNotHeld, h.path)
+	}
+	if h.path != r.lockPath {
+		return fmt.Errorf("%w: the section holds the lock of %s, not %s", storage.ErrLockNotHeld, h.path, r.lockPath)
+	}
+	return nil
+}
+
+// heldFrom returns the lock that ctx carries from a Locked section, if any.
+func heldFrom(ctx context.Context) (*held, bool) {
+	h, ok := ctx.Value(heldKey{}).(*held)
+	return h, ok
+}
+
+// Locked implements storage.Store.
+func (r *Repo) Locked(ctx context.Context, fn func(ctx context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if h, ok := heldFrom(ctx); ok {
+		// a nested section runs under the lock of the enclosing one
+		h.mu.Lock()
+		err := h.usableBy(r)
+		h.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		return fn(ctx)
+	}
+	return r.hold(ctx, fn)
+}
+
+// withLock runs fn, a write, under the repository lock. If ctx comes from a
+// Locked section, fn uses that section's lock; otherwise withLock takes the
+// lock for the duration of fn. fn must not call withLock itself.
+func (r *Repo) withLock(ctx context.Context, fn func() error) error {
+	h, ok := heldFrom(ctx)
+	if !ok {
+		return r.hold(ctx, func(context.Context) error { return fn() })
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.usableBy(r); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// hold takes the repository lock, runs fn with a context that carries it,
+// and releases it. It does not check ctx: callers decide whether a write
+// that has started may still be cancelled.
+func (r *Repo) hold(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	l, err := lock.Acquire(r.lockPath)
 	if err != nil {
 		return err
 	}
+	h := &held{path: r.lockPath}
+	// deferred, so that the lock is released when fn panics too
 	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.released = true
 		err = errors.Join(err, l.Release())
 	}()
-	return fn()
+	return fn(context.WithValue(ctx, heldKey{}, h))
 }
 
 // Commit implements storage.Store.
@@ -203,7 +285,7 @@ func (r *Repo) UpdateRef(ctx context.Context, name storage.RefName, target, old 
 	if _, err := r.Commit(ctx, target); err != nil {
 		return fmt.Errorf("update %s: %w", name, err)
 	}
-	return r.withLock(func() error {
+	return r.withLock(ctx, func() error {
 		if err := r.checkRef(name, old); err != nil {
 			return err
 		}
@@ -228,7 +310,7 @@ func (r *Repo) DeleteRef(ctx context.Context, name storage.RefName, old storage.
 	if old == "" {
 		return fmt.Errorf("delete %s: the expected current value is required", name)
 	}
-	return r.withLock(func() error {
+	return r.withLock(ctx, func() error {
 		if err := r.checkRef(name, old); err != nil {
 			return err
 		}

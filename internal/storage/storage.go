@@ -26,6 +26,10 @@ var (
 	ErrRefNameConflict = errors.New("ref name conflicts with an existing ref")
 	// ErrLocked reports that another process holds the repository lock.
 	ErrLocked = lock.ErrLocked
+	// ErrLockNotHeld reports a write given the context of a Locked section
+	// whose lock it cannot use: the section has ended, or it holds the lock
+	// of another repository.
+	ErrLockNotHeld = errors.New("repository lock is not held")
 	// ErrEmptyCommit reports a commit that would not change anything.
 	ErrEmptyCommit = errors.New("nothing to commit")
 	// ErrInvalidMetadata reports commit metadata that cannot be encoded or
@@ -153,6 +157,23 @@ type Store interface {
 	UpdateRef(ctx context.Context, name RefName, target, old ID) error
 	// DeleteRef deletes name if it currently points at old.
 	DeleteRef(ctx context.Context, name RefName, old ID) error
+	// Locked runs fn while holding the repository lock, so that a caller
+	// can read, validate, and write as one step that no other writer can
+	// interleave with. If another process holds the lock, Locked does not
+	// wait: it fails with an error wrapping ErrLocked.
+	//
+	// fn receives a context that carries the held lock. Every write of this
+	// repository, through any handle and including work tree writes, that
+	// is given this context or one derived from it uses the held lock
+	// instead of taking it again, and such writes run one at a time. A
+	// Locked call given it runs its function directly. Writes given another
+	// context take the lock themselves, as they do outside a section.
+	//
+	// The lock is released when fn returns or panics, and the release error,
+	// if any, is joined to fn's. After that, and in any other repository, a
+	// write given the context fails with an error wrapping ErrLockNotHeld
+	// and writes nothing.
+	Locked(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 // WorkTree is the editable state of one checked-out branch: files, HEAD,
