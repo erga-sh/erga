@@ -2,7 +2,9 @@ package storage
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
+	"unicode"
 )
 
 // MetadataVersion is the commit metadata schema version this code writes.
@@ -34,6 +36,9 @@ type Metadata struct {
 	CodeBranch   string
 	CodeDirty    *bool
 	CodeSnapshot string
+	CodeRemotes  []string
+	CodeRoots    []string
+	CodePath     string
 }
 
 // Validate reports whether m can be recorded. Every error wraps
@@ -62,6 +67,7 @@ func (m *Metadata) Validate() error {
 		{"code commit", m.CodeCommit},
 		{"code branch", m.CodeBranch},
 		{"code snapshot", m.CodeSnapshot},
+		{"code path", m.CodePath},
 	}
 	for _, f := range single {
 		if f.value == "" {
@@ -78,6 +84,7 @@ func (m *Metadata) Validate() error {
 		{"agent", m.Agents},
 		{"model", m.Models},
 		{"session", m.Sessions},
+		{"code root", m.CodeRoots},
 	}
 	for _, l := range lists {
 		for _, v := range l.values {
@@ -86,7 +93,27 @@ func (m *Metadata) Validate() error {
 			}
 		}
 	}
+	for _, remote := range m.CodeRemotes {
+		if !validCodeRemote(remote) {
+			return fmt.Errorf("%w: code remote must be a sanitized URL or path", ErrInvalidMetadata)
+		}
+	}
 	return nil
+}
+
+func validCodeRemote(value string) bool {
+	// Keep rejected remote values out of errors as well as commit messages.
+	if value == "" || strings.TrimSpace(value) != value ||
+		strings.ContainsAny(value, "?#") || strings.ContainsFunc(value, unicode.IsControl) {
+		return false
+	}
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		return err == nil && u.User == nil && u.Opaque == "" && (u.Hostname() != "" || u.Scheme == "file")
+	}
+	authority, rest, _ := strings.Cut(value, ":")
+	return !strings.Contains(value, "@") &&
+		(!strings.HasPrefix(rest, ":") || strings.ContainsAny(authority, "/\\["))
 }
 
 func checkValue(name, value string) error {

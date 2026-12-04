@@ -116,6 +116,9 @@ commit metadata is encoded as trailers at the end of the commit message, which a
 | `Erga-Code-Branch` | zero or one | code branch |
 | `Erga-Code-Dirty` | zero or one | `true` or `false` |
 | `Erga-Code-Snapshot` | zero or one | reserved for code snapshots (ADR-0004) |
+| `Erga-Code-Remote` | zero or more | sanitized remote URLs |
+| `Erga-Code-Root` | zero or more | root commit ids |
+| `Erga-Code-Path` | zero or one | path to the code working tree relative to the erga repository root, using `/` as the separator |
 
 values are single-line. nested or large data belongs to session records, not to commit metadata. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records and is specified in M2.
 
@@ -148,9 +151,9 @@ an artifact is a file the task produces or depends on, other than the task files
 
 a code reference records the state of an associated source repository at commit time (ADR-0004).
 
-- **identity hints:** the sanitized remote URLs and the root commit ids of the code repository. they help find the same repository on another machine, but are not stable identifiers (forks, shallow clones, and changed remotes all break them).
+- **identity hints:** the sanitized remote URLs and the root commit ids of the code repository. code remote hints omit user information, URL queries, and fragments. root commit ids come from the checked-out commit, branches, remote-tracking branches, and tags. the hints help find the same repository on another machine, but are not stable identifiers (forks, shallow clones, and changed remotes all break them).
 - **location:** the path of the code repository relative to the erga repository, resolved again on each machine.
-- **state:** the base commit (`HEAD`), the branch, and whether the working tree had uncommitted changes. from M3, a dirty state may also record a code snapshot.
+- **state:** the base commit (`HEAD`), the branch, and whether the working tree had staged, unstaged, or untracked changes, excluding `.erga/`. the branch is absent when `HEAD` is detached and the base commit is absent before the first commit. for submodules, the code reference records changes to the checked-out commit and the staged gitlink. from M3, a dirty state may also record a code snapshot.
 - when erga cannot match a code reference to exactly one local repository, it says so and does not guess. an explicit user mapping settles it.
 - a matching path alone does not establish identity. before code recovery or any other operation that can change or discard code, erga verifies that the repository matches the reference's identity hints, or is confirmed by an explicit user mapping, and refuses otherwise.
 - a code reference is **recoverable** when erga recorded enough to reconstruct the code: it is clean, or it has a snapshot. it is **available** when the needed objects exist on this machine. erga shows both wherever it shows a code reference.
