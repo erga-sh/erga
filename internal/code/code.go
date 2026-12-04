@@ -3,10 +3,8 @@ package code
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,12 +35,9 @@ func (r Reference) Recoverable() bool { return !r.Dirty }
 // .erga), or from codePath when set. A relative codePath starts at ergaRoot.
 // It returns nil without error when there is no Git working tree.
 func Discover(ctx context.Context, ergaRoot, codePath string) (*Repository, error) {
-	binary, err := exec.LookPath("git")
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, ErrGitUnavailable
-	}
+	binary, err := findGit()
 	if err != nil {
-		return nil, fmt.Errorf("find git executable: %w", err)
+		return nil, err
 	}
 
 	ergaRoot, err = filepath.Abs(ergaRoot)
@@ -77,11 +72,11 @@ func Discover(ctx context.Context, ergaRoot, codePath string) (*Repository, erro
 // Reference reads the current state without changing the working tree or index.
 func (r *Repository) Reference(ctx context.Context) (Reference, error) {
 	head, err := r.git.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil && !gitExit(err, 1) {
+	if err != nil && !gitNoResult(err) {
 		return Reference{}, err
 	}
 	branch, err := r.git.run(ctx, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil && !gitExit(err, 1) {
+	if err != nil && !gitNoResult(err) {
 		return Reference{}, err
 	}
 	dirty, err := r.dirty(ctx)

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "erga config.json (version 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "user.name": { "type": "string" },
+    "user.email": { "type": "string" },
+    "code.path": { "type": "string" }
+  }
+}

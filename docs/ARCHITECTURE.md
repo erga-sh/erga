@@ -38,7 +38,7 @@ flowchart TB
 |---|---|---|
 | `cmd/erga` | process entry point: parses nothing itself, calls `cli.Run` | `internal/cli` |
 | `internal/cli` | commands, flags, help, human and JSON output, exit codes | every domain package |
-| `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `task`, `session` |
+| `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `storage/gitstore`, `task`, `session`, `code`, `lock` |
 | `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library and `lock` only |
 | `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, `lock`, the Git library |
 | `internal/code` | the associated code repository: discovery, code references, exclusion, and later snapshots (ADR-0004); uses the `git` executable | standard library only |

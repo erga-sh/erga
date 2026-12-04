@@ -563,6 +563,11 @@ func TestOpenRelativePathAfterChdir(t *testing.T) {
 	a, wa := newRepo(t)
 	b, _ := newRepo(t)
 	dirA, dirB := filepath.Dir(a.StorePath()), filepath.Dir(b.StorePath())
+	indexB := filepath.Join(dirB, indexFile)
+	before, err := os.ReadFile(indexB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, wa, "task.md", "x")
 
 	t.Chdir(filepath.Dir(dirA))
@@ -594,7 +599,11 @@ func TestOpenRelativePathAfterChdir(t *testing.T) {
 	if st := statusMap(t, wa)["task.md"]; st.Staged != storage.Added {
 		t.Errorf("task.md in the opened repository: %+v, want staged as added", st)
 	}
-	if _, err := os.Stat(filepath.Join(dirB, indexFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the other repository's index was written: %v", err)
+	after, err := os.ReadFile(indexB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("the other repository's index changed")
 	}
 }

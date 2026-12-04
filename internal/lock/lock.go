@@ -22,7 +22,7 @@ type Lock struct {
 // returns an error wrapping ErrLocked that describes the holder. A lock left
 // behind by a process that died is never removed automatically.
 func Acquire(path string) (*Lock, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, heldError(path)

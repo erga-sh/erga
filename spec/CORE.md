@@ -23,7 +23,9 @@ repository, task, branch, commit, work tree, and session are distinct concepts. 
 a repository is a directory managed by erga. it is created by `erga init`.
 
 - a repository consists of the erga directory, named `.erga`, and the work tree inside it (ADR-0005).
-- erga finds the repository by searching for `.erga` in the current directory and then in each parent directory, the way Git finds `.git`. the `ERGA_DIR` environment variable and the `-C <path>` flag override the search.
+- `-C <path>` sets the starting directory. when `ERGA_DIR` is unset, erga searches that directory and its parents and uses the nearest `.erga`. when `ERGA_DIR` is set, it disables discovery and selects the erga directory directly. relative values are resolved from the starting directory, and an empty value selects no repository.
+- `erga init` in a directory inside an existing repository creates an independent repository if the target directory has no `.erga` of its own.
+- on Unix, a new repository is private by default. erga initializes its directories with mode `0700` and files with mode `0600`. Windows uses default user permissions.
 - a repository may live inside a Git working tree, but it must not require one.
 - a repository holds one store, many tasks, and zero or more sessions. at first it has one work tree with one index; later versions may add work trees, each with its own `HEAD` and index.
 
