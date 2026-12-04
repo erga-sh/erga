@@ -135,18 +135,19 @@ shows:
 
 `path` is relative to the work tree root and uses `/` separators. `staged` compares HEAD to the index and `unstaged` compares the index to the work tree. change values are `unmodified`, `added`, `modified`, `deleted`, `type_changed`, `renamed` (staged only), and `untracked` (unstaged only). a staged rename has an additional string field `old_path`. if a file is deleted in the index and recreated in the work tree, its entry has both `staged: "deleted"` and `unstaged: "untracked"`.
 
-the `code` object has these fields, all present:
+the code reference object is the same in `status`, `log`, and `show`. it has these fields, all present:
 
 | field | type and meaning |
 |---|---|
-| `branch` | string code branch name, or null when detached |
 | `commit` | string full code HEAD commit id, or null before the first code commit |
-| `path` | string path to the code work tree relative to the directory containing `.erga`, using `/` separators |
+| `branch` | string code branch name, or null when detached |
+| `snapshot` | null; reserved for code snapshots from M3 (ADR-0004) |
+| `path` | string path to the code work tree relative to the directory containing `.erga`, using `/` separators; null only in a recorded reference without a path |
 | `remotes` | array of sanitized remote URL strings, possibly empty |
 | `roots` | array of root commit id strings, possibly empty |
 | `dirty` | boolean, true when the code work tree or index has uncommitted changes |
-| `recoverable` | boolean, true when the reference is clean in M1 |
-| `available` | boolean, true when the referenced commit exists locally in M1; false when there is no commit yet |
+| `recoverable` | boolean, true when erga recorded enough to reconstruct the code state: the reference is clean or has a snapshot. it does not depend on local objects |
+| `available` | boolean, in M1 true when the referenced commit, with its tree, exists locally in the configured `code.path` or the recorded location; false when there is no commit yet. a dirty reference may be available |
 
 ### `erga add <pathspec>...`
 
@@ -183,6 +184,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 | `date` | author timestamp in RFC 3339 |
 | `agents` | array of recorded `Erga-Agent` values in trailer order |
 | `message` | commit message with the erga metadata block removed |
+| `code` | the recorded [code reference object](#erga-status), or `null` when the commit records no code reference, including commits without erga metadata |
 
 ### `erga show [<revision>]`
 
@@ -202,12 +204,10 @@ shows a commit's metadata and its diff against its first parent. `--json` includ
 | `models` | array of recorded model ids in trailer order |
 | `session_ids` | array of linked session ids in trailer order |
 | `handoff_to` | recorded handoff target or `null` |
-| `code` | code reference object, or `null` if absent |
 | `diff` | unified diff text, empty when the trees match; invalid UTF-8 bytes are replaced in JSON strings |
 
 all array fields use `[]` when empty. agent values are recorded attribution. a manually supplied name is unverified and implies no version, model, or linked session.
 
-the `code` object has nullable string fields `commit`, `branch`, `snapshot`, and `path`, string arrays `remotes` and `roots`, and boolean fields `dirty`, `recoverable`, and `available`. a reference is recoverable if it is clean or has a snapshot. in M1, a clean reference is available if Git can find its recorded commit and tree contents in the configured `code.path` or recorded location. a clean reference to an unborn code branch is available if that local repository is still on the same unborn branch. M1 can check availability for clean references without snapshots. the snapshot field is reserved for later milestones.
 
 ### `erga diff`
 

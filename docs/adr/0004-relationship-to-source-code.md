@@ -39,7 +39,9 @@ recommendation: **option 1 now, with the data model reserved for option 4, which
 two different properties of a code reference, shown separately wherever erga shows a code reference:
 
 - **recoverable:** erga recorded enough to reconstruct the code state. true when the reference is clean, or when it has a snapshot.
-- **available:** the objects needed to reconstruct it exist on this machine. a clean reference to a commit that was never pushed is recoverable but not available elsewhere.
+- **available:** the referenced code objects exist on this machine. a clean reference to a commit that was never pushed is recoverable but not available elsewhere.
+
+the two are independent: recoverable depends only on what erga recorded, not on local objects. in M1, a reference is available when its recorded Git commit, with its tree, exists locally; a reference without a commit is not available. so a dirty reference without a snapshot is not recoverable, but may be available. from M3, availability of a reference with a snapshot also requires the snapshot objects.
 
 ### M1: reference only
 
