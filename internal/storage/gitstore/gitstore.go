@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/storage/filesystem"
@@ -58,19 +61,19 @@ func Init(ctx context.Context, dir string) (*Repo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("init: %w", err)
 	}
 	storePath := filepath.Join(dir, storeDir)
 	// Mkdir fails if the store exists, so two concurrent inits cannot both
 	// succeed.
-	if err := os.Mkdir(storePath, 0o755); err != nil {
+	if err := os.Mkdir(storePath, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("init: repository already exists in %s", dir)
 		}
 		return nil, fmt.Errorf("init: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, workDir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, workDir), 0o700); err != nil {
 		return nil, fmt.Errorf("init: %w", err)
 	}
 	st := newStorage(storePath)
@@ -80,8 +83,30 @@ func Init(ctx context.Context, dir string) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init store: %w", err)
 	}
+	idxStore := &indexStorage{Storage: st, path: filepath.Join(dir, indexFile)}
+	if err := idxStore.SetIndex(&index.Index{Version: 2}); err != nil {
+		return nil, err
+	}
+	// The Git library creates its files and directories with Git's default
+	// modes. The store is already inside a private directory while we tighten
+	// the modes of its initial entries.
+	if runtime.GOOS != "windows" {
+		if err := filepath.WalkDir(storePath, restrictStoreMode); err != nil {
+			return nil, fmt.Errorf("set private store permissions: %w", err)
+		}
+	}
 	// the repository exists: cancelling now must not report a failure
 	return Open(context.WithoutCancel(ctx), dir)
+}
+
+func restrictStoreMode(path string, entry fs.DirEntry, err error) error {
+	if err != nil {
+		return err
+	}
+	if entry.IsDir() {
+		return os.Chmod(path, 0o700)
+	}
+	return os.Chmod(path, 0o600)
 }
 
 // Open opens the repository in dir, the erga directory. It returns an error

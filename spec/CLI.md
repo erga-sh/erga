@@ -159,7 +159,11 @@ the output is a unified diff. `--stat`, `--name-only`, and `--exit-code` behave 
 
 ### `erga config`
 
-reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <key> <value>` writes, `erga config --list` lists. M1 keys: `user.name`, `user.email`, `code.path`. when `user.name` or `user.email` is unset, erga falls back to the Git configuration, then to the operating system user.
+reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <key> <value>` writes, and `erga config --list` lists stored settings.
+
+- the file is a JSON object with optional string keys `user.name`, `user.email`, and `code.path`, as defined in the [config schema](schemas/config.schema.json). unknown keys, non-string values, and malformed JSON are errors. an empty string counts as a set value.
+- when `user.name` or `user.email` is unset, erga uses Git's effective configuration, then the operating system user. the operating system fallback uses the full name if available, otherwise the username, and uses `username@hostname` for the email.
+- a relative `code.path` is resolved from the directory containing `.erga`. without it, Git configuration is read from that containing directory.
 
 ## divergences from Git
 
