@@ -113,7 +113,7 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 	paths := []string{
 		"", ".", "..", "../secret", "../../etc/passwd", "a/../task.md",
 		"./task.md", "a/./b", "a//b", "/task.md", "task.md/", abs, "nul\x00byte",
-		`C:\Windows\win.ini`, `C:task.md`, `c:/task.md`, `\task.md`, `..\secret`,
+		`C:\Windows\win.ini`, `c:/task.md`, `\task.md`, `..\secret`,
 		`a\..\..\secret`, `\\host\share\x`, `//host/share/x`,
 	}
 	for _, s := range []storage.State{commitState(c), indexState, workTreeState} {
@@ -127,7 +127,7 @@ func TestReadFileRejectsPathsOutsideTheWorkTree(t *testing.T) {
 	// Device names without extensions are reserved on every Windows version.
 	// Their use in stored paths is covered by TestDiffReadsNamesGitAccepts.
 	if runtime.GOOS == "windows" {
-		for _, p := range []string{`task.md:stream`, `docs\task.md`, `NUL`, `AUX`, `docs/CON`} {
+		for _, p := range []string{`C:task.md`, `a:b.md`, `task.md:stream`, `docs\task.md`, `NUL`, `AUX`, `docs/CON`} {
 			if b, err := w.ReadFile(ctx, workTreeState, p); !errors.Is(err, storage.ErrInvalidPath) {
 				t.Errorf("ReadFile(work tree, %q) = %q, %v, want ErrInvalidPath", p, b, err)
 			}

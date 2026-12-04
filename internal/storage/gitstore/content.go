@@ -266,24 +266,25 @@ func fromFileMode(m filemode.FileMode) storage.FileMode {
 }
 
 // checkPath checks a full path from the work tree root in any state.
-// It rejects absolute paths, including Windows roots and drive prefixes,
+// It rejects absolute paths, including Windows roots and drive roots,
 // on every host. It checks both separator forms for empty, ".", and ".."
 // components without changing the path used for lookup.
 func checkPath(p string) error {
 	invalid := func(why string) error {
 		return fmt.Errorf("%w %q: %s", storage.ErrInvalidPath, p, why)
 	}
+	slashPath := strings.ReplaceAll(p, `\`, "/")
 	switch {
 	case p == "":
 		return fmt.Errorf("%w: empty path", storage.ErrInvalidPath)
 	case strings.ContainsRune(p, 0):
 		return invalid("contains a NUL byte")
-	case p[0] == '/' || p[0] == '\\':
+	case slashPath[0] == '/':
 		return invalid("must be relative to the work tree")
-	case len(p) >= 2 && p[1] == ':' && ('a' <= p[0] && p[0] <= 'z' || 'A' <= p[0] && p[0] <= 'Z'):
-		return invalid("starts with a drive letter")
+	case len(slashPath) >= 3 && slashPath[1:3] == ":/" && ('a' <= p[0] && p[0] <= 'z' || 'A' <= p[0] && p[0] <= 'Z'):
+		return invalid("starts at a drive root")
 	}
-	for c := range strings.SplitSeq(strings.ReplaceAll(p, `\`, "/"), "/") {
+	for c := range strings.SplitSeq(slashPath, "/") {
 		if c == "" || c == "." || c == ".." {
 			return invalid(`has an empty, ".", or ".." component`)
 		}

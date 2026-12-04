@@ -331,6 +331,7 @@ func rawCommit(t *testing.T, r *Repo, files map[string]string) storage.State {
 func TestDiffReadsNamesGitAccepts(t *testing.T) {
 	r, w := newRepo(t)
 	files := map[string]string{
+		"a:b.md":           "colon at the root\n",
 		"my\tdocs/a\tb.md": "tabbed\n",
 		"notes:2026.md":    "colon\n",
 		"dir/a:b.md":       "colon in a nested filename\n",
@@ -351,7 +352,7 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"added aux.go", "added con.txt", "added dir/a:b.md", "added dir/nul", "added my\tdocs/a\tb.md", "added notes:2026.md"}
+	want := []string{"added a:b.md", "added aux.go", "added con.txt", "added dir/a:b.md", "added dir/nul", "added my\tdocs/a\tb.md", "added notes:2026.md"}
 	for _, state := range []storage.State{commit, indexState} {
 		t.Run(state.Kind.String(), func(t *testing.T) {
 			changes := diffStates(t, w, storage.State{Kind: storage.CommitState}, state)
@@ -364,6 +365,25 @@ func TestDiffReadsNamesGitAccepts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDiffWithStagedRootColonName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows disallows colons in work tree filenames")
+	}
+	_, w := newRepo(t)
+	writeFile(t, w, "a:b.md", "colon\n")
+	writeFile(t, w, "task.md", "task\n")
+	commitAll(t, w, "base")
+	writeFile(t, w, "task.md", "task, edited\n")
+
+	got := summary(diffStates(t, w, indexState, workTreeState))
+	if want := []string{"modified task.md"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Diff = %q, want %q", got, want)
+	}
+	if got := readFile(t, w, workTreeState, "a:b.md"); got != "colon\n" {
+		t.Errorf("ReadFile(work tree, a:b.md) = %q", got)
 	}
 }
 
