@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "artifacts": [
+    {
+      "name": "load test results",
+      "uri": "s3://bucket/results.parquet",
+      "media_type": "application/vnd.apache.parquet",
+      "size": 9223372036854775808,
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  ]
+}

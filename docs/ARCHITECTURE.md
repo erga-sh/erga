@@ -71,7 +71,7 @@ packages are created when the first code that needs them is written, not before.
 ### commit
 
 1. `cli` parses flags and calls `repository.Commit`.
-2. `repository` takes the lock, validates `task.json` with `task`, and reads the index.
+2. `repository` takes the lock with `storage.Store.Locked` and holds it until step 5. it validates `task.json` with `task`, and reads the index.
 3. `repository` collects provenance: the code reference from `code`, and sessions captured since the previous commit.
 4. `storage` writes the commit object and advances the branch ref.
 5. `repository` releases the lock. `cli` prints the result.
@@ -95,7 +95,7 @@ packages are created when the first code that needs them is written, not before.
 
 - the store is a bare repository; `git.Open` with a separate work tree file system works without a `.git` file in the work tree.
 - the index is kept outside the store, at `.erga/index`, by wrapping go-git's storage. this is what makes the index per work tree. `HEAD` still lives in the store while there is one work tree; callers reach it only through the work tree.
-- in the prototype, every storage write takes the repository lock itself. when `internal/repository` needs to hold the lock across several steps (for example, validate and then commit), the storage API will accept a held lock instead.
+- every storage write takes the repository lock itself, unless it runs inside `Store.Locked`. `Locked` takes the lock once and passes its function a context that carries the held lock; writes given that context use it instead of taking the lock again, so a caller can read, validate, and write under one acquisition. a context whose section has ended, or that holds another repository's lock, makes writes fail with `storage.ErrLockNotHeld`. the lock is released when the function, and any nested `Locked` function still running in another goroutine, returns or panics.
 - go-git's transport for remotes on a local path runs the `git-upload-pack` and `git-receive-pack` executables. SSH and HTTPS remotes need no Git installation. M5 decides whether local-path remotes need an in-process alternative.
 - go-git cannot clone a repository whose `HEAD` names a branch that does not exist. M5 must handle remotes created by other tools.
 

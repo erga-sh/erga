@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "artifacts": [
+    {
+      "name": "load test results",
+      "uri": "urn:example:blob",
+      "media_type": "application/vnd.apache.parquet",
+      "size": 92233720368547758070e-1,
+      "sha256": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
+    }
+  ]
+}

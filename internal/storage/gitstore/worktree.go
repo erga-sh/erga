@@ -103,7 +103,7 @@ func (w *WorkTree) AttachHead(ctx context.Context, branch storage.RefName) error
 	if !plumbing.ReferenceName(branch).IsBranch() {
 		return fmt.Errorf("attach HEAD: %s is not a branch", branch)
 	}
-	return w.repo.withLock(func() error {
+	return w.repo.withLock(ctx, func() error {
 		if err := w.repo.checkUnbornBranch(branch); err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func (w *WorkTree) DetachHead(ctx context.Context, id storage.ID) error {
 	if err != nil {
 		return err
 	}
-	return w.repo.withLock(func() error {
+	return w.repo.withLock(ctx, func() error {
 		if err := w.repo.fs.SetReference(plumbing.NewHashReference(plumbing.HEAD, h)); err != nil {
 			return fmt.Errorf("detach HEAD: %w", err)
 		}
@@ -137,7 +137,7 @@ func (w *WorkTree) Stage(ctx context.Context, paths ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return w.repo.withLock(func() error {
+	return w.repo.withLock(ctx, func() error {
 		// check every path before staging any, so that a bad path stages
 		// nothing
 		rels := make([]string, 0, len(paths))
@@ -257,7 +257,7 @@ func (w *WorkTree) StageAll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return w.repo.withLock(func() error {
+	return w.repo.withLock(ctx, func() error {
 		if err := w.stageMatching([]string{"."}); err != nil {
 			return fmt.Errorf("stage all: %w", err)
 		}
@@ -330,7 +330,7 @@ func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (stora
 	}
 
 	var id storage.ID
-	err = w.repo.withLock(func() error {
+	err = w.repo.withLock(ctx, func() error {
 		// the first commit on a branch creates its ref
 		head, err := w.repo.fs.Reference(plumbing.HEAD)
 		if err != nil {
