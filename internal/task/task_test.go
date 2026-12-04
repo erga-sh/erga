@@ -17,9 +17,10 @@ func TestMarshalTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := model.Marshal()
-	if err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("marshal got %s (%v), want %s", got, err, want)
+	if err != nil {
+		t.Fatal(err)
 	}
+	assertStableJSON(t, got, want)
 	model.Status = "typo"
 	if _, err := model.Marshal(); err == nil || !strings.HasPrefix(err.Error(), "status:") {
 		t.Fatalf("marshal accepted invalid status: %v", err)
@@ -35,9 +36,10 @@ func TestMarshalArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := model.Marshal()
-			if err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("marshal got %s (%v), want %s", got, err, want)
+			if err != nil {
+				t.Fatal(err)
 			}
+			assertStableJSON(t, got, want)
 		})
 	}
 	refs := Artifacts{Version: Version}
@@ -98,6 +100,15 @@ func TestParseRejectsExtraJSON(t *testing.T) {
 	data := append(readValidFixture(t, "task.basic.json"), []byte("{}")...)
 	if _, err := Parse(data); err == nil {
 		t.Fatal("accepted multiple JSON values")
+	}
+}
+
+func assertStableJSON(t *testing.T, got, fixture []byte) {
+	t.Helper()
+	// Git may check fixtures out with CRLF. Output must always use LF.
+	want := bytes.ReplaceAll(fixture, []byte("\r\n"), []byte("\n"))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("marshal got %q, want %q", got, want)
 	}
 }
 
