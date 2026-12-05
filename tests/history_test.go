@@ -340,19 +340,24 @@ func TestHistoryMergeAndProvenance(t *testing.T) {
 		Parents    []string `json:"parents"`
 		Models     []string `json:"models"`
 		SessionIDs []string `json:"session_ids"`
-		HandoffTo  string   `json:"handoff_to"`
-		Diff       *string  `json:"diff"`
+		Sessions   []struct {
+			ID        string `json:"id"`
+			Available bool   `json:"available"`
+		} `json:"sessions"`
+		HandoffTo string  `json:"handoff_to"`
+		Diff      *string `json:"diff"`
 	}
 	r.wantJSON(t, &show)
 	if show.ID != merge || show.Kind == nil || *show.Kind != "handoff" ||
 		strings.TrimSpace(show.Message) != "handoff" || strings.Join(show.Agents, ",") != "adapter/v1,Local Assistant" ||
 		strings.Join(show.Parents, ",") != main+","+other || strings.Join(show.Models, ",") != "demo" ||
 		strings.Join(show.SessionIDs, ",") != "s_01JD6X4A1B2C3D4E5F6G7H8J9K" ||
+		len(show.Sessions) != 1 || show.Sessions[0].ID != "s_01JD6X4A1B2C3D4E5F6G7H8J9K" || show.Sessions[0].Available ||
 		show.HandoffTo != "teammate" || show.Diff == nil || *show.Diff != "" {
 		r.errorf(t, "want linked provenance and an empty first-parent patch")
 	}
 	r = ergaWith(t, f.opts, "show")
 	r.wantCode(t, 0)
 	r.wantStderr(t)
-	r.wantStdout(t, "agent: adapter/v1", "model: demo", "session: s_01JD6X4A1B2C3D4E5F6G7H8J9K", "handoff to: teammate")
+	r.wantStdout(t, "agent: adapter/v1", "model: demo", "session: s_01JD6X4A1B2C3D4E5F6G7H8J9K (contents missing)", "handoff to: teammate")
 }

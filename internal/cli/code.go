@@ -74,8 +74,9 @@ func recordedCode(c storage.Commit) *code.Reference {
 }
 
 // describeLogEntry is a log entry with the commit's code reference.
-func describeLogEntry(ctx context.Context, repo *repository.Repository, c storage.Commit) (historyEntry, error) {
-	entry := summarizeCommit(c)
+// available reports current local session contents by id.
+func describeLogEntry(ctx context.Context, repo *repository.Repository, c storage.Commit, available map[string]bool) (historyEntry, error) {
+	entry := applySessions(summarizeCommit(c), sessionIDs(c), available)
 	var err error
 	entry.Code, err = describeCode(ctx, repo, recordedCode(c))
 	return entry, err
