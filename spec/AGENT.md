@@ -40,8 +40,8 @@ the installed protocol is a section of the instruction file between two marker l
 
 - the begin marker is exactly `<!-- erga:protocol begin version=<N> -->`, where `<N>` is the protocol version in decimal without leading zeros.
 - the end marker is exactly `<!-- erga:protocol end -->`.
-- a marker line contains the marker and nothing else: no leading or trailing whitespace. the line ending (`LF` or `CRLF`) is not part of the comparison.
-- any other line that starts with `<!-- erga:protocol` is a malformed marker.
+- a valid marker line contains the marker and nothing else: no leading or trailing whitespace. the line ending (`LF` or `CRLF`) is not part of the comparison.
+- a line that is not a valid marker line, but starts with `<!-- erga:protocol` once leading spaces and tabs are removed, is a malformed marker. an indented marker is malformed. setup and `--remove` report it and write nothing, so they do not append a second section and do not leave the indented lines in place.
 - the section is the begin marker line, the protocol text, and the end marker line, each terminated by a line ending.
 
 ### protocol v1
@@ -133,7 +133,7 @@ generated local files must be excluded from source control without silently modi
 
 without erga, the integration can be removed by hand:
 
-1. in the instruction file, delete every line from the begin marker through the end marker, and the empty line before the begin marker if there is one. delete the file if nothing else remains.
+1. in the instruction file, if the line immediately before the begin marker is exactly `<!-- erga:separator -->`, delete that line. it is the separator setup inserted, and no other line is. then delete every line from the begin marker through the end marker. do not delete a blank line. delete the file if nothing else remains.
 2. remove erga's hook entries as described in the adapter spec.
 3. optionally, remove the lines setup added to the Git exclude file.
 

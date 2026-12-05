@@ -308,18 +308,18 @@ for each instruction file target, setup and `--remove` behave as follows. errors
 | not readable | error | error |
 | read-only, and a change is pending | error; with `--dry-run`, a warning and exit 0 | error; with `--dry-run`, a warning and exit 0 |
 
-- a file has one section when it has exactly two marker lines, a valid begin marker followed by the end marker ([markers](AGENT.md#markers)). any other combination of marker lines is an error, including markers inside a fenced code block.
+- a file has one section when it has exactly two marker lines, a valid begin marker followed by the end marker ([markers](AGENT.md#markers)). any other combination of marker lines is an error, including a malformed marker and a marker inside a fenced code block. a line that is not a valid marker line, but starts with `<!-- erga:protocol` once leading spaces and tabs are removed, is a malformed marker, so an indented marker is an error rather than a file with no markers.
 - a section is current when its bytes equal the section of the current protocol version in the file's [line ending](AGENT.md#line-endings). a section whose version is newer than the current one is never replaced. any other section is outdated, including a current-version section with edits inside the markers; setup replaces it, and the proposal shows the edits it discards.
 - setup never changes a file's permissions. a read-only file is left to the user.
 
 #### byte rules
 
-`LE` is the file's line ending ([line endings](AGENT.md#line-endings)) and `S` is the section of the current protocol version written with `LE`.
+`LE` is the file's line ending ([line endings](AGENT.md#line-endings)), `S` is the section of the current protocol version written with `LE`, and `SEP` is the separator line setup owns: the exact bytes `<!-- erga:separator -->`, with no leading or trailing whitespace.
 
 - **create:** the file is `S`.
-- **append:** an empty file becomes `S`. a file `F` that ends with a line ending becomes `F` + `LE` + `S`. a file `F` that does not becomes `F` + `LE` + `LE` + `S`.
+- **append:** an empty file becomes `S`. a file `F` that ends with a line ending becomes `F` + `SEP` + `LE` + `S`. a file `F` that does not becomes `F` + `LE` + `SEP` + `LE` + `S`.
 - **replace:** the bytes from the start of the begin marker line through the line ending of the end marker line are replaced by `S`. if the end marker line is the last line and has no line ending, the replaced range ends at the end of the file.
-- **remove:** the same range is deleted. if the bytes before the range end with two line endings, each either `LF` or `CRLF` and not necessarily equal, the last of them is deleted too: it is the separator that append added. this recognizes the separator in a file with mixed line endings, for example `a\r\nb\n` + `\r\n` + `S`. if the file is then empty, it is deleted.
+- **remove:** the same range is deleted. if the bytes immediately before that range are `SEP` followed by one line ending, either `LF` or `CRLF`, and `SEP` begins at the start of the file or immediately after a line ending, those bytes are deleted too. that is the separator append inserted. a blank line is not `SEP`, so removal leaves it, including the blank line before a section that was already in the file. the separator is still recognized when the surrounding line endings differ, for example `a\r\nb\n` + `SEP` + `\n` + `S` returns to `a\r\nb\n`. if the file is then empty, it is deleted.
 
 #### idempotency
 
@@ -327,11 +327,11 @@ these properties are testable for every agent and scope:
 
 - after a successful setup, a second run with the same erga version, agent, and scope shows an empty patch, writes nothing, and exits with code 0, with or without a terminal and with or without `--yes`. every target file stays byte-identical.
 - the same holds for a second `--remove`.
-- content outside the section is byte-identical after setup and after removal, including line endings and a byte order mark.
+- content outside the section is byte-identical after setup and after removal, including line endings and a byte order mark, except that removal also deletes an immediately preceding `SEP` line. any other byte outside the section, including a blank line, stays.
 
 #### removal
 
-`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. when setup creates the file or appends to a file without a section, a removal with no other change in between makes the instruction file byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. after setup replaced an existing section, removal deletes the section as a whole, so the file does not return to its state before that setup. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. when setup creates the file or appends to a file without a section, a removal with no other change in between makes the instruction file byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. removal can do that because the separator append inserts is the `SEP` line, not a blank line. a blank line before a section that was already in the file stays. after setup replaced an existing section, removal deletes the section as a whole, and the `SEP` line only when it is the line immediately before that section, so the file does not return to its state before that setup. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
 
 #### applying
 
