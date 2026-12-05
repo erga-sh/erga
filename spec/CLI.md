@@ -483,8 +483,9 @@ contents. removal adds no second format.
    and drop that id's mapping, digests, and pending links on every task. write
    the replacement through a temporary file on the same filesystem. do not
    write a tombstone. remove that temporary file as part of the replacement.
-   do not delete unreferenced files under any other session directory. capture
-   keeps that cleanup, as
+   do not delete a temporary catalog file left by an earlier command, or
+   unreferenced files under any other session directory. capture keeps that
+   cleanup, as
    [identity and local storage](AGENT.md#identity-and-local-storage) specifies.
 
 catalog replacement is the success point. text output is `removed <id>`.
