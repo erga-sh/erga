@@ -24,6 +24,7 @@ see the [user guide](docs/GUIDE.md) to try the commands.
 
 - [user guide](docs/GUIDE.md): using erga today, from `init` to handing a task to another agent.
 - [vision](docs/VISION.md): why erga exists and what it is not.
+- [workflows](docs/WORKFLOWS.md): target user journey, agent integration, storage boundaries, portable handoffs, and domain relationships.
 - [roadmap](docs/ROADMAP.md): milestones and acceptance criteria.
 - [architecture](docs/ARCHITECTURE.md): components and data flow.
 - [specifications](spec/): [core concepts](spec/CORE.md), [CLI](spec/CLI.md), [task capsule](spec/CAPSULE.md), [agent integration](spec/AGENT.md).
