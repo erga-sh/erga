@@ -54,7 +54,7 @@ acceptance criteria:
 - [x] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation. issue #18 tracked itself in `.erga/` and a second agent continued it from `.erga/work/` alone; the report is in the pull request that closes [#18](https://github.com/erga-sh/erga/issues/18).
 - [x] `--json` output is available for `status`, `log`, `show`, and `version` (`TestStatusFresh` in `tests/status_test.go`, `TestHistoryLogAndShow` in `tests/history_test.go`, `TestVersionJSON` in `tests/cli_test.go`, `TestM1Workflow` in `tests/workflow_test.go`).
 - [x] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message (`TestCommitLockContention` in `tests/commit_test.go`).
-- [ ] works on macOS, Linux, and Windows in CI. open until the full CI tier has run `TestM1Workflow` on all three platforms ([#18](https://github.com/erga-sh/erga/issues/18)).
+- [ ] works on macOS, Linux, and Windows in CI. open until the required milestone CI run has passed `TestM1Workflow` on all three platforms ([#18](https://github.com/erga-sh/erga/issues/18)).
 
 demo: initialize a repository inside an existing project, edit `task.md` and `plan.md` across several commits, and inspect the history with `log`, `show`, and `diff`.
 

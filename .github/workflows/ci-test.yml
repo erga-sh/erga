@@ -22,6 +22,11 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+      - name: verify candidate checkout
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
       - uses: ./.github/actions/go-with-cache
       - name: check formatting
         if: runner.os == 'Linux'
