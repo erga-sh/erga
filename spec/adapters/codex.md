@@ -70,28 +70,35 @@ layout or record schema. [OpenAI's common hook input fields][hook-input]
   were checked in the tagged serializer and metadata types.
   [rollout envelope][history] · [wire variants][wire] · [metadata types][events]
 
-the proposed M2 reader profile is `codex-rollout-jsonl/1`, an erga identifier.
-it accepts the single-file, uncompressed root-thread layout written by
-`0.174.0`, in `legacy` or `paginated` mode, in either store directory. scope this
-profile to local CLI runs (`source` is `cli` or `exec`). check
-the first complete record for the envelope and metadata above, a matching
-thread and session UUID, a nonempty absolute `cwd`, a valid metadata timestamp,
-and the exact writer release and supported history mode. reject fork and child
-metadata, external history bases, alternative rollout filenames, and compressed-only
-sources. a filename, installed CLI version, or successful JSON parse alone is
-insufficient. additional fields on a recognized envelope are allowed. validate
+the initial verified M2 format is `codex-rollout-jsonl/1`, an erga
+identifier for the plain, single-file root-thread layout verified with
+Codex CLI 0.174.0. recognize the format using the first complete rollout
+envelope and metadata, including a matching thread and session UUID, a
+nonempty absolute `cwd`, a valid metadata timestamp, `source` of `cli` or
+`exec`, and `history_mode` of `legacy` or `paginated`. accept either store
+directory. reject fork and child metadata, external history bases,
+alternative rollout filenames, and compressed-only sources. validate
 recognized record shapes and framing throughout the selected snapshot.
+additional fields on a recognized envelope are allowed.
 
-a known older or newer writer release, a missing or unrecognized writer release,
-an unsupported history mode, or an incompatible envelope fails capture with a
-content-free error naming `codex` and the safe version or format identifier
-when known. this release has no independent stable local schema marker. an
-unknown installed release therefore does not rule out manual capture of a file
-positively identified by its writer metadata, but an unknown writer release
-cannot be accepted on field resemblance. a resumed run can keep its original
-metadata. the producer check is necessary, and incompatible records in a
-matching file still fail. no source is converted, decompressed, repaired, or
-rewritten by erga. [tagged writer and resume behavior][writer]
+the local format has no independent stable revision marker. for the initial
+profile, the transcript's `cli_version` provides producer evidence alongside
+the required record structure. 0.174.0 is the only verified producer for M2.
+a different, missing, or invalid producer version leaves the format
+unrecognized when there is no independent evidence for a supported format.
+a filename, installed CLI version, or successful JSON parse alone cannot
+establish compatibility. an unknown installed release does not prevent
+manual capture when the file itself identifies a supported profile.
+
+future profiles may establish compatibility for additional releases through
+documented evidence and conformance fixtures. a release that uses the same
+verified format keeps the same `vendor_format` and records its own
+`agent_version` when known. a resumed run can keep its original metadata.
+validate the actual records even when producer evidence matches. reject
+unrecognized formats and unsupported history modes without partial
+publication, in manual and hook capture. report a content-free error naming
+`codex` and any safe known format or version identifier. erga reads vendor
+files as written. [tagged writer and resume behavior][writer]
 
 ## session association and snapshot
 
@@ -195,7 +202,7 @@ and [commit linking](../AGENT.md#linking-to-commits).
 
 ## normalization
 
-the following mappings are proposals based on **undocumented local wire
+the following mappings use **undocumented local wire
 observations** from the tagged [record definitions][history], [wire
 serializer][wire], [protocol events][events], [turn items][items],
 [model items][models], and [persistence policy][policy]. they describe
@@ -203,10 +210,18 @@ local rollouts, independently of `codex exec --json` and App Server events.
 write [normalized 0.1](../AGENT.md#normalized-session) using the supplied erga
 id, `agent: "codex"`, the verified `vendor_format`, canonical originating
 project, vendor UUID, metadata start time, and metadata writer release as
-`agent_version`. omit `model` in M2. a per-request model or provider name
-does not establish the model for the whole run. the observed writer release
-is format/header evidence. its use for commit attribution under the shared
-documented-metadata rule needs maintainer approval.
+`agent_version` when known. omit `model` in M2 because a per-request model
+or provider name does not establish a model for the whole run.
+
+the [0.174.0 writer][writer-version] initializes structured
+`session_meta.cli_version` from its package version when creating a rollout.
+under the [shared attribution rule](../AGENT.md#linking-to-commits), this
+tagged source and the conformance fixtures below establish the mapping.
+a linked revision with a validated `0.174.0` writer value contributes
+`Erga-Agent: codex/0.174.0`. treat it as vendor-reported, unverified
+attribution. it does not authenticate provenance. if an otherwise
+recognized format has a missing or invalid writer value, use
+`Erga-Agent: codex`. the installed CLI's version is never used in its place.
 
 stream events in file order with consecutive `seq` beginning at 1. use the
 outer timestamp converted to UTC. skip unknown record kinds and additive
@@ -232,9 +247,8 @@ the shared [untrusted text and diagnostic rules](../AGENT.md#normalized-session)
 
 ## setup and removal
 
-follow Q5 and the setup rules in [PR #93][setup-draft], which contains the
-ADR-0004 amendment draft and the proposed shared CLI and adapter setup contract. the draft
-does not authorize implementation before acceptance.
+follow Q5, the accepted [ADR-0008][setup-adr], and the shared
+[setup rules](../AGENT.md#agent-setup).
 
 | scope | exact targets and changes |
 | --- | --- |
@@ -287,6 +301,7 @@ case and label the fixture writer `0.174.0` and format
 | --- | --- |
 | legacy and paginated root runs | use separate `source/sessions/2026/12/05/rollout-<timestamp>-<uuid>.jsonl` cases. check message de-duplication, structured and freeform calls and outputs, a dropped result with no name, successful create/edit/delete/move, failed patch, per-response usage without duplicate totals, compaction note, and discarded metadata and media. compare to `expected.jsonl`. |
 | lifecycle and append | supply both `Stop` and `SessionEnd` payload variants as separate cases using `hook.json`. repeat each event and manual capture against the same bytes. append an incomplete line, then complete it, and verify one id, stable sequencing, and updated revision. move the source to `source/archived_sessions/` and verify manual identity stays the same. replace or rewrite a source after opening and verify the previous publication survives. |
+| attribution | link the verified revision and check `Erga-Agent: codex/0.174.0` even with a different installed version. use otherwise valid normalized revisions with missing or trailer-invalid `agent_version` to check the shared adapter-only fallback without treating unsupported vendor input as a successful capture. |
 | format failures | use old, new, missing and malformed writer versions, unknown history mode, missing initial metadata, compressed-only input, fork/child/history-base or alternate rollout name, duplicate root UUID, incompatible record shapes, and complete malformed or archived partial lines. check `expected-error.txt` and no publication. |
 | trust and scope | use mismatched hook UUID and cwd, null path, external path, symlink escape, linked and nested work trees, and an inherited hook without a local entry. test deadlines, stdout neutrality, normalized-only hooks, byte-exact manual raw copy, and byte-identical vendor files. |
 | setup and removal | use synthetic project instructions, override, existing hooks, inline configuration, tracked and re-included generated paths, and an unrelated project. verify preview, preservation, effective exclusion, rejection of user scope, and idempotent install and removal. |
@@ -299,7 +314,7 @@ local wire format is a public compatibility promise.
 
 [q65]: https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159
 [q86]: https://github.com/erga-sh/erga/issues/86#issuecomment-7437147078
-[setup-draft]: https://github.com/erga-sh/erga/pull/93/files
+[setup-adr]: ../../docs/adr/0008-agent-setup-trust-boundary.md
 [release]: https://github.com/openai/codex/releases/tag/rust-v0.174.0
 [instructions]: https://developers.openai.com/codex/guides/agents-md#how-codex-discovers-guidance
 [config]: https://developers.openai.com/codex/config-basic
@@ -319,6 +334,7 @@ local wire format is a public compatibility promise.
 [turn]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/turn.rs
 [session]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/mod.rs
 [writer]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/recorder.rs
+[writer-version]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/recorder.rs#L950-L966
 [roots]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/lib.rs#L86-L89
 [compression]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/compression.rs
 [history]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/history/src/lib.rs
