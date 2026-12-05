@@ -91,7 +91,9 @@ Erga-Code-Dirty: true
 
 ### sessions
 
-sessions are not stored in the Git store. they stay in `.erga/sessions/` (see [spec/CORE.md](../../spec/CORE.md#session)). a task must be resumable from the work tree alone, without any session.
+erga keeps captured transcripts in protected local storage under `.erga/sessions/`. the normalized form is the default. a raw copy requires explicit opt-in and preserves the vendor bytes. neither form enters either Git object store or travels through `push`. commit metadata may reference a session by id. see [CORE.md](../../spec/CORE.md#session) for protection and deletion rules.
+
+the [session catalog and locking rules](../../spec/AGENT.md#identity-and-local-storage) keep revision and pending-link state outside Git. a task must be resumable from the work tree alone. removing a local session and its pending links preserves references in historical commits.
 
 ### object format
 

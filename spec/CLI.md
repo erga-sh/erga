@@ -80,7 +80,7 @@ parity: **same** means Git semantics; **adapted** means a Git command whose beha
 | `clone` | M5 | same | copy a repository |
 | `fetch` | M5 | same | download commits |
 | `pull` | M5 | same | fetch and integrate |
-| `push` | M5 | adapted | upload commits; sessions are never pushed implicitly |
+| `push` | M5 | adapted | upload commits without session transcripts |
 | `merge` | M6 | adapted | combine branches of the same task, with task-aware conflicts |
 | `cherry-pick` | M6 | same | apply a commit to the current branch |
 | `compare` | M6 | erga | compare alternative approaches to a task |
@@ -162,7 +162,7 @@ records the index as a new commit on the current branch.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
 - `--agent <name>` records the supplied name directly as an `Erga-Agent` trailer. it is user-supplied attribution and requires no linked session. an empty name or a name containing a line break or control character is a usage error. if no attribution is supplied, M1 writes no `Erga-Agent` trailer.
-- `--session <id>` (M2) links a captured session. may be repeated. sessions do not exist before M2, so M1 does not accept this flag. from M2, sessions captured since the previous commit are linked automatically.
+- `--session <id>` (M2) links a captured session. may be repeated. sessions do not exist before M2, so M1 does not accept this flag. in M2, explicit ids are added to the automatic links for the commit's task. see [session linking](AGENT.md#linking-to-commits).
 - the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
 - requires `task.json` and `task.md` in the index. validates the staged `task.json` and, when present, staged `artifacts.json`. if HEAD exists, the staged task id must match the one in HEAD. a validation failure exits with code 1 and leaves HEAD unchanged.
 - holds the repository lock from any tracked-file staging through validation, provenance collection, and the ref update.
@@ -242,7 +242,7 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 - **tasks are explicit.** `init` creates a task as well as a repository, and `task new` creates further tasks. `branch` never creates a task (ADR-0005).
 - **one work tree at first.** a repository has one work tree until a later milestone adds the equivalent of `git worktree`.
 - **commit metadata includes code and agent attribution.** `commit` records a code reference automatically and accepts user-supplied agent attribution with `--agent`.
-- **sessions stay local.** `push`, `clone`, and capsule export never include sessions unless a flag explicitly asks for them, and redaction always runs first.
+- **sessions stay local.** `push` and `clone` never transfer sessions. M3 capsule export can include normalized sessions only after explicit opt-in, an export preview, secret scanning, and redaction.
 - **restore does not touch code by default.** `restore` and `reset` act on erga state only. `--code` additionally restores the source repository, by default only when that repository has no uncommitted changes, and only through Git's own commands.
 - **work stays within a task.** `merge` and `cherry-pick` between branches of different tasks are rejected by default.
 - **no interactive modes.** erga does not implement `add -i`, `rebase -i`, or other interactive editors. agents cannot use them.

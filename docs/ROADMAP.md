@@ -90,7 +90,7 @@ issue order. issues that change the same interface are not independent: #5, #7, 
 
 **goal:** work done by Claude Code and Codex is captured automatically and linked to task history.
 
-scope: adapter contract, `generic`, `claude-code`, and `codex` adapters, the work protocol, `agent list`, `agent setup`, `capture`, `session list`, `session show`, and the design and prototype of code snapshots (ADR-0004).
+scope: adapter contract, `generic`, `claude-code`, and `codex` adapters, the work protocol, `agent list`, `agent setup`, `capture`, `session list`, `session show`, `session rm`, and the design and prototype of code snapshots (ADR-0004).
 
 depends on: M1, and [THREAT_MODEL.md](THREAT_MODEL.md) reviewed, because this milestone starts storing transcripts.
 
@@ -98,11 +98,13 @@ acceptance criteria:
 
 - [ ] `spec/adapters/claude-code.md` and `spec/adapters/codex.md` are written and cite the vendor documentation they were verified against.
 - [ ] `erga agent setup <agent>` installs the work protocol and, where supported, hooks; running it twice changes nothing.
-- [ ] sessions from both agents are captured, normalized, and linked to the next commit.
+- [ ] sessions from both agents are normalized locally and linked to commits. raw transcripts are kept only with explicit opt-in, preserve the original bytes, and never replace the vendor original.
+- [ ] `session rm` removes local capture data without changing commit history. `push` does not transfer sessions.
+- [ ] the adapters support the work protocol and capture. launch is deferred to M3.
 - [ ] each adapter passes the conformance suite using sanitized fixtures.
 - [ ] `spec/CODE.md` specifies code snapshots, and a prototype answers the questions listed in ADR-0004.
 
-demo: work on a task in Claude Code; checkpoints appear in `erga log` with linked sessions, without manual commands.
+demo: the user runs `erga agent setup claude-code` and works on a task in Claude Code. hooks capture the session. Claude Code runs the work protocol commands and creates checkpoints. the user runs `erga log` to see checkpoints with linked sessions and can run `erga capture` manually when hook capture is unavailable.
 
 ## M3: portable work
 
@@ -153,7 +155,7 @@ acceptance criteria:
 
 - [ ] remote semantics are specified in `spec/REMOTE.md` before implementation.
 - [ ] a task pushed from one machine is cloned and continued on another, with history.
-- [ ] `push` never transfers sessions unless explicitly requested, scans every blob it sends, and refuses to send a secret found anywhere in history.
+- [ ] `push` never transfers sessions. it scans every blob it sends and refuses to send a secret found anywhere in history.
 - [ ] code snapshots can be moved to another machine by an explicit command, and a code reference resolves the code repository by identity, not by path.
 - [ ] verified end to end with a remote hosted on a cloud machine (for example AWS) and with a private Git hosting provider, if ADR-0003 makes that possible.
 

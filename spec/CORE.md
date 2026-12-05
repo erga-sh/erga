@@ -25,7 +25,7 @@ a repository is a directory managed by erga. it is created by `erga init`.
 - a repository consists of the erga directory, named `.erga`, and the work tree inside it (ADR-0005).
 - `-C <path>` sets the starting directory. when `ERGA_DIR` is unset, erga searches that directory and its parents and uses the nearest `.erga`. when `ERGA_DIR` is set, it disables discovery and selects the erga directory directly. relative values are resolved from the starting directory, and an empty value selects no repository.
 - `erga init` in a directory inside an existing repository creates an independent repository if the target directory has no `.erga` of its own.
-- on Unix, a new repository is private by default. erga initializes its directories with mode `0700` and files with mode `0600`. Windows uses default user permissions.
+- on Unix, a new repository is private by default. erga initializes its directories with mode `0700` and files with mode `0600`. on Windows, session storage has additional protection requirements described under [session](#session).
 - a repository may live inside a Git working tree, but it must not require one.
 - a repository holds one store, many tasks, and zero or more sessions. at first it has one work tree with one index; later versions may add work trees, each with its own `HEAD` and index.
 
@@ -97,7 +97,7 @@ a commit contains:
 - **parents:** zero or more parent commits.
 - **message:** a human-readable description.
 - **author:** the human identity on whose behalf the work was done, and a timestamp.
-- **kind:** `manual` (created by an explicit command), `checkpoint` (created automatically, for example by an agent hook), or `handoff` (created by a handoff).
+- **kind:** `manual` (created by an explicit command), `checkpoint` (records a meaningful step with `erga commit --kind checkpoint`, which agents run as part of the [work protocol](AGENT.md#work-protocol)), or `handoff` (created by a handoff).
 - **agent provenance** (optional): the agent name, agent version, model, and session ids that produced the change.
 - **code reference** (optional): the state of the source code when the commit was made. see [code reference](#code-reference).
 
@@ -110,7 +110,7 @@ commit metadata is encoded as trailers at the end of the commit message, which a
 | `Erga-Version` | one | metadata schema version, `1` |
 | `Erga-Kind` | one | `manual`, `checkpoint`, or `handoff` |
 | `Erga-Task` | one | task id |
-| `Erga-Agent` | zero or more | user-supplied agent names or `<adapter>/<agent version>` from linked sessions |
+| `Erga-Agent` | zero or more | user-supplied agent names or `<adapter>` with an optional `/<agent version>` from linked sessions |
 | `Erga-Model` | zero or more | each distinct model id in the linked sessions |
 | `Erga-Session` | zero or more | linked session ids |
 | `Erga-Handoff-To` | zero or one | target agent, on `handoff` commits |
@@ -122,7 +122,7 @@ commit metadata is encoded as trailers at the end of the commit message, which a
 | `Erga-Code-Root` | zero or more | root commit ids |
 | `Erga-Code-Path` | zero or one | path to the code working tree relative to the erga repository root, using `/` as the separator |
 
-values are single-line. nested or large data belongs to session records, not to commit metadata. a manually supplied `Erga-Agent` is unverified attribution and needs no linked session. erga records the name as given, without inventing a version, model, or session id. names must be nonempty and contain no line breaks, control characters, or leading or trailing whitespace. omit `Erga-Agent` when there is no attribution. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records and is specified in M2.
+values are single-line. nested or large data belongs to session records, not to commit metadata. a manually supplied `Erga-Agent` is unverified attribution and needs no linked session. erga records the name as given, without inventing a version, model, or session id. names must be nonempty and contain no line breaks, control characters, or leading or trailing whitespace. omit `Erga-Agent` when there is no attribution. `Erga-Agent` and `Erga-Model` summarize who contributed to a commit; they do not attribute individual changes. per-change attribution lives in session records. [AGENT.md](AGENT.md#linking-to-commits) specifies selection and attribution from linked revisions.
 
 ## branch, HEAD, tag
 
@@ -136,10 +136,14 @@ values are single-line. nested or large data belongs to session records, not to 
 a session is the record of one run of an agent, captured by an agent adapter (see [AGENT.md](AGENT.md)).
 
 - a session has an erga session id and, where available, the vendor's own session id.
-- a session is stored in two forms: the **raw** form exactly as the vendor wrote it, and the **normalized** form defined in AGENT.md.
-- sessions are not part of the work tree and are not versioned by commits. a commit references sessions by id.
+- capture stores the **normalized** form defined in [AGENT.md](AGENT.md#normalized-session) by default. it retains a **raw** copy only with explicit opt-in, exactly as the vendor wrote it. erga never modifies or deletes the vendor original.
+- on Unix, erga protects session directories with mode `0700` and files with mode `0600`. on Windows, each object is owned by the user SID of the effective capture token. its DACL is protected from inheritance and contains one explicit allow entry granting full access to that SID on that object. it contains no inherited entries and grants no access to any other SID, including SYSTEM or Administrators as separate principals. these requirements cover `.erga/sessions/`, every directory below it, the catalog, session files, and temporary files.
+- on Windows, supply the security descriptor when creating each object, before writing any sensitive bytes. read back the owner and DACL from the created object before use and verify the owner SID, protected flag, and entries. verify existing objects before using them and verify replacements before publication. a null or missing DACL, an unexpected entry, or a filesystem that cannot enforce or report the required state fails verification. if erga cannot establish or verify the required protection, capture exits with code 1, leaves no partial session or link, and preserves any previous complete capture.
+- sessions live outside the work tree in `.erga/sessions/`. erga never stages or commits captured transcripts into either Git object store. commit metadata references sessions by id. this guarantee covers erga-managed storage. users or agents can still copy sensitive text into versioned files.
+- `session rm` removes the selected session's erga-owned files and pending link. historical commit metadata and session references remain. see the [session storage layout](AGENT.md#identity-and-local-storage) for revision and pending-link rules. commands must handle missing session files. deletion leaves vendor originals and backups in place, an active session can be captured again, and secure erasure is outside the guarantee. M2 has no automatic retention policy.
 - a session is never required to continue a task. what a successor needs is written into the task files.
-- sessions are local and private by default. they must not be exported, pushed, or included in a capsule without an explicit user choice and redaction (see [THREAT_MODEL.md](../docs/THREAT_MODEL.md)).
+- both forms are sensitive local plaintext. capture does not redact them. diagnostics and errors must never include transcript contents.
+- `push` never transfers sessions. M3 capsule export can include normalized sessions only after explicit opt-in, an export preview, secret scanning, and redaction. see the [threat model](../docs/THREAT_MODEL.md).
 
 ## artifact
 
