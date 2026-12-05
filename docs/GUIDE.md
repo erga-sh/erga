@@ -74,7 +74,7 @@ and the first task:
   erga: warning: skipping Git exclusion: git executable not available
   ```
 
-  in that case, add `.erga/` to the exclude file yourself before running `git add`. to check, `git check-ignore -v --no-index .erga/work/task.md` prints the matching rule (no output means no rule), and `git ls-files .erga` lists task files Git already tracks (no output means none).
+  in that case, add `.erga/` to the exclude file yourself before running `git add`. to check, the file named by `git rev-parse --git-path info/exclude` should contain the line `.erga/`, and `git check-ignore -v --no-index .erga/work/task.md` prints the matching rule (no output means no rule), and `git ls-files .erga` lists task files Git already tracks (no output means none).
 - the Git repository is found automatically: erga uses the Git working tree that contains the repository, unless `code.path` is set (see [`erga config`](#settings-erga-config)).
 - erga reads Git through the `git` executable. without `--code` (not available in M1), it never changes your code, Git index, branches, or `HEAD`.
 - running `init` again fails with exit code 1:
