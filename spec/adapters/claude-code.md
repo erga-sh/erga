@@ -25,14 +25,14 @@ project scope is the default and the only supported scope in M2. resolve the pro
 | target | contents |
 | --- | --- |
 | `CLAUDE.local.md` | the marked work protocol section from #93. Claude Code reads it alongside `CLAUDE.md` in the working directory and its ancestors. [memory, how CLAUDE.md files load](https://code.claude.com/docs/en/memory#how-claudemd-files-load). |
-| `.claude/settings.local.json` | the two project-local command hook entries below, once hook support has been verified. [hooks, hook locations](https://code.claude.com/docs/en/hooks#hook-locations). |
+| `.claude/settings.local.json` | the project-local `SessionEnd` entry below, once hook support has been verified. [hooks, hook locations](https://code.claude.com/docs/en/hooks#hook-locations). |
 | Git's `info/exclude`, if applicable | root-anchored exclusions for the two local targets, relative to the Git work tree as specified by #93. |
 
 setup leaves `CLAUDE.md`, `.claude/settings.json`, tracked ignore files, and user and managed configuration untouched. a pre-existing tracked instruction target follows #93's tracked-file approval rules. a tracked hook target is an error so automatic capture stays local. `--scope user` fails without writing anything, so no user hook can capture an unrelated project.
 
 show the exact patch and tracked-file status before writing. `--dry-run` writes nothing; apply after terminal confirmation or explicit `--yes`. an unauthorized non-interactive call writes nothing. follow #93's validation and write rules, preserving other instructions, hook entries, permission settings, and line endings. repeat setup against current entries without changing any bytes. managed policy or disabled hooks can prevent dispatch; setup never changes those settings. [hooks, disable or remove hooks](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
-once supported, append one matcher group to each of the following event arrays, creating missing containers as needed:
+once supported, append the `SessionEnd` matcher group below, creating missing containers as needed. the example retains the proposed `Stop` group to show why its fixed command needs revision. setup in this version installs only `SessionEnd`.
 
 ```json
 {
@@ -59,11 +59,11 @@ the documented layout groups transcripts by project, but the cited references do
 
 ## hook resolution
 
-use only the documented lifecycle events:
+the design considers only these documented lifecycle events:
 
 | event | use |
 | --- | --- |
-| `Stop` | capture when Claude finishes responding. it does not cover user interruption or an API failure. [Stop](https://code.claude.com/docs/en/hooks#stop). |
+| `Stop` | disabled in this version. this event fires when Claude finishes responding and does not cover user interruption or an API failure. [Stop](https://code.claude.com/docs/en/hooks#stop). |
 | `SessionEnd` | a final capture opportunity at a documented session end, including normal exit or a session switch. it has no decision control. Claude gives these hooks a default overall budget of 1.5 seconds and cancels hooks that time out. the documentation does not specify how cancellation reaches child processes. [SessionEnd](https://code.claude.com/docs/en/hooks#sessionend). |
 
 skip `PreCompact` unless evidence shows those two events lose information from the supported transcript. no tool invocation hooks. [hooks, event reference](https://code.claude.com/docs/en/hooks#hook-events).
@@ -76,7 +76,7 @@ the installed command is the launcher for the [shared capture limits and exit ru
 
 direct CLI invocations keep exit 2 for invalid syntax. at the installed hook boundary, the launcher emits no Claude decision JSON, returns 0 for success or a clean skip, and maps all errors to 1, including syntax errors and timeouts. any argument parsing error in the launcher uses this mapping before it can reach the generic CLI error handler. this implements the shared rule that the installed hook treats all capture statuses as non-blocking. Claude interprets exit 2 from `Stop` as a request to continue the conversation. [hooks, exit code 2 behavior per event](https://code.claude.com/docs/en/hooks#exit-code-2-behavior-per-event).
 
-the project hook resolves `erga` through Claude's PATH. version skew can bypass the launcher mapping: a different binary may reject `--hook claude-code` in its generic parser and return 2. before enabling `Stop` capture, verify that the installed hook remains non-blocking when a PATH-resolved binary returns 2 before entering hook mode. a setup-time version check alone cannot protect a later invocation after PATH or the binary changes. keep `Stop` capture disabled until this check passes.
+the fixed project hook command resolves `erga` through Claude's PATH. a different binary may reject `--hook claude-code` and return 2 before entering the launcher. the fixed command passes that status directly to Claude, so it cannot pass a non-blocking `Stop` conformance check under version skew. a setup-time version check cannot protect later invocations after PATH or the binary changes. `Stop` stays disabled in this version. enabling it requires a spec change to the installed command and verification that a PATH-resolved binary returning 2 before hook mode cannot block `Stop`.
 
 hooks never stage or commit. the core reuses the erga id per run and the normalized digest per revision, so duplicated events and retries are harmless. task association and publication occur under the repository lock. a later capture may publish a new revision once more of the transcript is visible. manual capture remains the fallback for a missed hook or a run that exceeds the hook budget.
 
@@ -110,8 +110,8 @@ use [shared conformance](../AGENT.md#conformance). fixtures belong to #81. targe
 | case | evidence |
 | --- | --- |
 | messages, calls, results, usage | ordering through mixed blocks, result names joined by id, a result error flag, repeated response usage counted once, deterministic truncation, and consecutive sequence. hidden reasoning, unknown fields and records, and unsupported kinds are omitted. |
-| manual and repeated hooks | same run by manual UUID, then `Stop` and `SessionEnd`; equal inputs give one id and revision. append an incomplete line then finish it; the completed line can produce a new revision under the same id. test a task switch between captures and a timed-out capture followed by a manual retry. |
+| manual and repeated hooks | same run by manual UUID, then repeated `SessionEnd` delivery; equal inputs give one id and revision. append an incomplete line then finish it; the completed line can produce a new revision under the same id. test a task switch between captures and a timed-out capture followed by a manual retry. |
 | unrecognized or invalid | exercise unknown release with a positively recognized format once available, and unknown format with a known installed release. exercise invalid complete records, malformed hook envelope, event/UUID/path mismatch, copied or ambiguous sources, and unrelated projects or work trees. fail without publication. |
-| setup and failure | exact preview, apply/reapply/remove with unrelated JSON and instructions preserved, policy settings unchanged, no user writes, and malformed config rejected before writes. confirm failure/timeout produces no decision, staging, or commit. use a stand-in binary on PATH that rejects the hook arguments with exit 2 to verify the installed `Stop` command cannot pass that status to Claude. verify the installed hooks against a real completed turn and exit when quota permits. |
+| setup and failure | exact preview, apply/reapply/remove with unrelated JSON and instructions preserved, policy settings unchanged, no user writes, no `Stop` installation, and malformed config rejected before writes. confirm failure/timeout produces no decision, staging, or commit. verify `SessionEnd` on a real exit when quota permits. for a future spec that enables `Stop`, verify a completed turn and use a stand-in binary on PATH that rejects the hook arguments with exit 2 to test the revised command. |
 
 the synthetic cases test expected erga behavior. they cannot establish Claude Code's write or dispatch behavior or certify an on-disk format.
