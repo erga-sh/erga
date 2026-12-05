@@ -46,7 +46,11 @@ func (g gitCommand) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (g gitCommand) runWithConfig(ctx context.Context, config []configValue, args ...string) ([]byte, error) {
-	// Metadata queries ignore inherited config, repository paths, and tracing.
+	return g.runWithEnv(ctx, gitConfigEnv(config), args...)
+}
+
+func gitConfigEnv(config []configValue) []string {
+	// Git subprocesses ignore inherited config, repository paths, and tracing.
 	env := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
 	if len(config) > 0 {
 		env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(config)))
@@ -55,11 +59,18 @@ func (g gitCommand) runWithConfig(ctx context.Context, config []configValue, arg
 			env = append(env, "GIT_CONFIG_KEY_"+n+"="+entry.key, "GIT_CONFIG_VALUE_"+n+"="+entry.value)
 		}
 	}
-	return g.runWithEnv(ctx, env, args...)
+	return env
 }
 
 func (g gitCommand) runWithEnv(ctx context.Context, env []string, args ...string) ([]byte, error) {
+	return g.runWithInput(ctx, env, nil, args...)
+}
+
+func (g gitCommand) runWithInput(ctx context.Context, env []string, input []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, g.binary, append([]string{"--no-pager"}, args...)...)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	cmd.Dir = g.dir
 	// os/exec supplies SystemRoot on Windows.
 	env = append(env,
