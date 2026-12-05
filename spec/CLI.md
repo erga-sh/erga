@@ -221,7 +221,9 @@ all array fields use `[]` when empty. agent values are recorded attribution. a m
 
 the work tree comparison includes only paths tracked by the index. before the first commit, `--staged` compares the index against an empty snapshot. an explicit revision must resolve to a commit, even if it is `HEAD`.
 
-the default output is a unified diff. `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`. `diff` does not accept `--json`.
+the default output is a Git-style unified patch. `diff` has no `--json` today. a structured JSON diff for agents is a possible future enhancement.
+
+`--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
 
 ### `erga config`
 
