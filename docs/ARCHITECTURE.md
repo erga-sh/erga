@@ -69,22 +69,21 @@ packages are created when the first code that needs them is written, not before.
 
 ## data flows
 
-### commit
+### commit (M1)
 
-1. `cli` parses flags and calls `repository.Commit`.
-2. `repository` takes the lock with `storage.Store.Locked` and holds it until step 5. it validates `task.json` with `task`, and reads the index.
-3. `repository` collects provenance: the code reference from `code`, and sessions captured since the previous commit.
-4. `storage` writes the commit object and advances the branch ref.
-5. `repository` releases the lock. `cli` prints the result.
+1. `cli` parses flags and opens the repository.
+2. inside `repository.Locked`, `cli` stages tracked changes if requested and validates the staged task files.
+3. `cli` builds the commit metadata from the task id, commit kind, any user-supplied agent name, and the code reference from `code` when available.
+4. `storage` writes the commit object and updates `HEAD` or the branch it names. `cli` prints the result after the locked operation ends.
 
-### capture
+### capture (planned for M2)
 
 1. a user command or an agent hook runs `erga capture`.
 2. the adapter locates the vendor session and returns its raw bytes and a normalized `session.Session`.
 3. `repository` stores both under `.erga/sessions/`, keyed by session id. capturing the same vendor session again replaces it.
 4. if a hook asked for it, `repository` creates a `checkpoint` commit.
 
-### handoff and capsule export
+### handoff and capsule export (planned for M3)
 
 1. the agent stopping work updates `handoff.md` and runs `erga handoff`.
 2. `repository` records a `handoff` commit.
