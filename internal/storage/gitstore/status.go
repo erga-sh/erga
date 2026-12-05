@@ -175,3 +175,5 @@ func (w *WorkTree) untrackedStatus(ctx context.Context, staged map[string]storag
 		return nil
 	})
 }
+
+// CI validation probe for an ordinary storage file.
