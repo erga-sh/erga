@@ -52,7 +52,7 @@ the section installed for version 1 is the following text, byte for byte, with `
 <!-- erga:protocol begin version=1 -->
 ## erga work protocol
 
-this project records task state with erga. the task files are in `.erga/work/`, and a successor must be able to continue the task from them alone. follow these steps.
+this project records task state with erga, and a successor must be able to continue the task from the task files alone. first find the project root: the nearest directory, starting from the current directory and moving up, that contains a `.erga` directory. the task files are in `.erga/work/` under the project root. resolve every path below from the project root, and run the erga commands there. follow these steps.
 
 1. before starting, read `.erga/work/handoff.md`, `.erga/work/task.md`, and `.erga/work/plan.md`. a missing file is not an error.
 2. keep `.erga/work/plan.md` current: mark a step `- [x]` when it is done, and add or change steps when the plan changes.
@@ -67,6 +67,7 @@ this project records task state with erga. the task files are in `.erga/work/`, 
 rules for the text:
 
 - it contains no `erga handoff` call (Q6), no vendor-specific instruction, and no absolute path.
+- it anchors every task file path and every erga command to the project root, found by the same upward search for `.erga` that erga uses for [repository discovery](CLI.md#invocation). an agent may read the instruction file from a subdirectory, for example through a parent `AGENTS.md`, and a path relative to its current directory would then miss the task files while `erga commit` still finds the repository.
 - it refers only to commands and flags that exist in the milestone that installs it.
 - it has agents read task files, not sessions, and makes no handoff use of transcript text. text an agent nevertheless carries over from a session into a task file stays untrusted for the next reader, a residual risk recorded in the [threat model](../docs/THREAT_MODEL.md). the M3 protocol version that uses `erga handoff` must keep the threat model's rule that any handoff use of transcript text carries a visible untrusted-content label.
 
