@@ -127,9 +127,12 @@ func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 	const formFeedOld = "start\n\f\n    body\n\f\nend\n"
 	const formFeedNext = "start\n\f\n\f\n    body\n\f\nend\n"
 	const next = "\n    b\nB\n}\nB\n\nB\n    b\n    a\n\nA\n    b\n"
+	const common = "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\n"
 	before := map[string]string{
 		"repeat.txt":              old,
 		"form-feed.txt":           formFeedOld,
+		"old/priority.txt":        common + "row 7\nrow 8\n",
+		"old/tiny.txt":            "tiny\n",
 		"paths/up/sub/parent.txt": "move to parent\n",
 		"paths/down/child.txt":    "move to child\n",
 		"old/exact name.txt":      "identical content\n",
@@ -140,6 +143,9 @@ func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 	after := map[string]string{
 		"repeat.txt":               next,
 		"form-feed.txt":            formFeedNext,
+		"new/priority.txt":         common + "row X\nrow Y\n",
+		"new/other.txt":            common + "row 7\nrow Z\n",
+		"new/large.txt":            "tiny\n" + strings.Repeat("extra\n", 1024),
 		"paths/up/parent.txt":      "move to parent\n",
 		"paths/down/sub/child.txt": "move to child\n",
 		"new/exact name.txt":       "identical content\n",

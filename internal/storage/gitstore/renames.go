@@ -58,6 +58,18 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 	}
 
 	cache := make(map[storage.ID]renameContent)
+	sizes := make(map[storage.ID]int64)
+	blobSize := func(entry storage.FileEntry) (int64, error) {
+		if size, ok := sizes[entry.ID]; ok {
+			return size, nil
+		}
+		size, err := w.repo.blobSize(plumbing.NewHash(string(entry.ID)))
+		if err != nil {
+			return 0, err
+		}
+		sizes[entry.ID] = size
+		return size, nil
+	}
 	bytesLeft, chunksLeft := int64(maxRenameBytes), maxRenameChunkWork
 	load := func(state storage.State, name string, entry storage.FileEntry) (renameContent, error) {
 		if content, ok := cache[entry.ID]; ok {
@@ -85,6 +97,32 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 	score := func(src, dst int) (int, error) {
 		if bytesLeft <= 0 || chunksLeft <= 0 {
 			return 0, nil
+		}
+		// Eliminate impossible stored pairs before decompressing either
+		// body or charging the content budget.
+		if from.Kind != storage.WorkTreeState && to.Kind != storage.WorkTreeState {
+			oldEntry, newEntry := changes[src].Old, changes[dst].New
+			oldSize, err := blobSize(oldEntry)
+			if err != nil {
+				return 0, fmt.Errorf("size rename candidate %q: %w", changes[src].Path, err)
+			}
+			newSize, err := blobSize(newEntry)
+			if err != nil {
+				return 0, fmt.Errorf("size rename candidate %q: %w", changes[dst].Path, err)
+			}
+			if !compatibleRenameSizes(oldSize, newSize) {
+				return 0, nil
+			}
+			var unreadOld, unreadNew int64
+			if _, loaded := cache[oldEntry.ID]; !loaded {
+				unreadOld = oldSize
+			}
+			if _, loaded := cache[newEntry.ID]; !loaded {
+				unreadNew = newSize
+			}
+			if unreadOld > bytesLeft || unreadNew > bytesLeft-unreadOld {
+				return 0, nil
+			}
 		}
 		old, err := load(from, changes[src].Path, changes[src].Old)
 		if err != nil {
@@ -300,9 +338,14 @@ func countRenameChunks(data []byte) renameContent {
 	return content
 }
 
+func compatibleRenameSizes(a, b int64) bool {
+	smaller, larger := min(a, b), max(a, b)
+	return larger > 0 && smaller >= larger-smaller
+}
+
 func (a renameContent) similarity(b renameContent) int {
 	size := max(a.size, b.size)
-	if size == 0 || min(a.size, b.size) < size-min(a.size, b.size) {
+	if !compatibleRenameSizes(a.size, b.size) {
 		return 0
 	}
 	if len(a.chunks) > len(b.chunks) {

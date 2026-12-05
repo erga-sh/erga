@@ -397,11 +397,29 @@ func (r *Repo) findInTree(tree *object.Tree, path string) (object.TreeEntry, err
 	return object.TreeEntry{}, notFound
 }
 
+func (r *Repo) blobSize(h plumbing.Hash) (int64, error) {
+	size, err := r.fs.EncodedObjectSize(h)
+	if errors.Is(err, plumbing.ErrObjectNotFound) {
+		return 0, fmt.Errorf("%w: blob %s", storage.ErrNotFound, h)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read size of blob %s: %w", h, err)
+	}
+	if size < 0 {
+		return 0, fmt.Errorf("invalid size for blob %s: %d", h, size)
+	}
+	return size, nil
+}
+
 func (r *Repo) readBlob(h plumbing.Hash, limit int64) ([]byte, error) {
 	if limit >= 0 {
 		// Check the size before opening the blob. Loose objects can supply
 		// their size without decompressing the body.
-		if size, err := r.fs.EncodedObjectSize(h); err == nil && size > limit {
+		size, err := r.blobSize(h)
+		if err != nil {
+			return nil, err
+		}
+		if size > limit {
 			return nil, errFileReadLimit
 		}
 	}

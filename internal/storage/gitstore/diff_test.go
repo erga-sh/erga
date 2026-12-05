@@ -1,6 +1,8 @@
 package gitstore
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
 	"fmt"
 	"os"
@@ -921,10 +923,15 @@ func TestDiffBoundsRenameContent(t *testing.T) {
 	}
 }
 
-func TestDiffBoundsRenamePairsAndKeepsExactMatches(t *testing.T) {
+func TestDiffRenameLimitKeepsExactAndBasenameMatches(t *testing.T) {
 	_, w := newRepo(t)
 	id := blobID("a shared blob")
 	entry := storage.FileEntry{ID: id, Mode: storage.ModeRegular}
+	const old = "shared 1\nshared 2\nshared 3\nold text\n"
+	const edited = "shared 1\nshared 2\nshared 3\nnew text\n"
+	writeFile(t, w, "old.txt", old)
+	writeFile(t, w, "new.txt", edited)
+	commitAll(t, w, "store basename candidates")
 	// Neither unresolved ID exists in the object store. Exceeding the
 	// search cap should avoid attempting to load either blob.
 	const count = 1001
@@ -936,13 +943,22 @@ func TestDiffBoundsRenamePairsAndKeepsExactMatches(t *testing.T) {
 	}
 	changes = append(changes,
 		storage.FileChange{Path: "new/exact", Change: storage.Added, New: entry},
-		storage.FileChange{Path: "old/exact", Change: storage.Deleted, Old: entry})
+		storage.FileChange{Path: "old/exact", Change: storage.Deleted, Old: entry},
+		storage.FileChange{Path: "new/moved", Change: storage.Added, New: storage.FileEntry{ID: blobID(edited), Mode: storage.ModeRegular}},
+		storage.FileChange{Path: "old/moved", Change: storage.Deleted, Old: storage.FileEntry{ID: blobID(old), Mode: storage.ModeRegular}})
 	got, err := w.detectRenames(ctx, indexState, indexState, changes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2*count+1 || got[len(got)-1].Change != storage.Renamed || got[len(got)-1].Similarity != 100 {
-		t.Fatalf("want only the exact match, got %d entries with final entry %+v", len(got), got[len(got)-1])
+	if len(got) != 2*count+2 {
+		t.Fatalf("want two matches outside the exhaustive pass, got %d entries", len(got))
+	}
+	exact, basename := got[len(got)-2], got[len(got)-1]
+	if exact.Change != storage.Renamed || exact.OldPath != "old/exact" || exact.Similarity != 100 {
+		t.Errorf("exact match = %+v", exact)
+	}
+	if basename.Change != storage.Renamed || basename.OldPath != "old/moved" || basename.Similarity != 75 {
+		t.Errorf("basename match = %+v", basename)
 	}
 }
 
@@ -1003,5 +1019,39 @@ func TestDiffPairsManyExactRenames(t *testing.T) {
 		if c.Change != storage.Renamed || c.Similarity != 100 || c.OldPath != fmt.Sprintf("old/deleted-%05d", i) {
 			t.Fatalf("change %d = %+v, want the next exact source", i, c)
 		}
+	}
+}
+
+func TestDiffRejectsRenameBySizeBeforeReadingBlobBodies(t *testing.T) {
+	r, w := newRepo(t)
+	old := strings.Repeat("shared\n", 2048)
+	large := old + strings.Repeat("extra\n", 8192)
+	// Write readable loose object headers with corrupt body checksums.
+	// The bodies are larger than the header reader’s buffer.
+	for _, content := range []string{old, large} {
+		id := string(blobID(content))
+		dir := filepath.Join(r.StorePath(), "objects", id[:2])
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var data bytes.Buffer
+		writer := zlib.NewWriter(&data)
+		_, writeErr := fmt.Fprintf(writer, "blob %d\x00%s", len(content), content)
+		if err := errors.Join(writeErr, writer.Close()); err != nil {
+			t.Fatal(err)
+		}
+		raw := data.Bytes()
+		raw[len(raw)-1] ^= 0xff // Header is readable, but reading through EOF fails.
+		if err := os.WriteFile(filepath.Join(dir, id[2:]), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changes := []storage.FileChange{
+		{Path: "new/file", Change: storage.Added, New: storage.FileEntry{ID: blobID(large), Mode: storage.ModeRegular}},
+		{Path: "old/file", Change: storage.Deleted, Old: storage.FileEntry{ID: blobID(old), Mode: storage.ModeRegular}},
+	}
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil || len(got) != 2 || got[0].Change != storage.Added || got[1].Change != storage.Deleted {
+		t.Fatalf("want two unmatched paths using size headers alone, got %+v, %v", got, err)
 	}
 }
