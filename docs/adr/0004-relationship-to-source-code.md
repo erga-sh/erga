@@ -51,9 +51,9 @@ the two are independent: recoverable depends only on what erga recorded, not on 
 
 ### M2: prototype of option 4
 
-the prototype informs `spec/CODE.md` by answering:
+the prototype informs [`spec/CODE.md`](../../spec/CODE.md) by answering:
 
-- how staged, unstaged, and untracked changes are each preserved, while respecting `.gitignore` and excluding `.erga/`, and whether the difference between staged and unstaged must survive recovery.
+- how staged, unstaged, and untracked changes are each preserved, while honoring Git's effective ignore rules and excluding `.erga/` before writing any snapshot objects regardless of those rules or `erga init --no-exclude`, and whether the difference between staged and unstaged must survive recovery.
 - how snapshots are protected from Git's garbage collection, and when erga deletes them.
 - how the code repository is identified (see [identity](#identity)).
 - how it behaves in linked worktrees, shallow clones, with Git LFS, and with submodules.

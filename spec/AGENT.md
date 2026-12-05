@@ -20,17 +20,126 @@ level 1 is what makes erga agent-agnostic: Claude Code, Codex, Antigravity, and 
 
 ## work protocol
 
-the work protocol is a short set of instructions that erga installs into an agent's instruction file (for example `AGENTS.md`, or a vendor-specific file such as `CLAUDE.md`). it tells the agent to:
+the work protocol is a short set of instructions that `erga agent setup` installs into an agent's instruction file (for example `AGENTS.md`, or a vendor-specific file such as `CLAUDE.md`). it is how every agent reaches level 1: the agent reads and updates the task files and records checkpoints itself. hooks only capture sessions; they never stage files or create commits ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q3).
 
-1. read `.erga/work/handoff.md`, `task.md`, and `plan.md` before starting.
-2. keep `plan.md` current as steps start and finish.
-3. append to `decisions.md` when it chooses between alternatives, including the rejected options.
-4. after completing a meaningful step, record a checkpoint: `erga add -A` and then `erga commit --kind checkpoint -m "<summary>"`. the work tree contains only task state, so staging everything is safe.
-5. before stopping, rewrite `handoff.md` for a reader with no access to this session, and run `erga handoff`.
+the protocol must leave the task resumable without the session: anything learned in the session that a successor needs goes into the task files, written in the agent's own words. transcript contents never go into task files, because `erga add -A` stages the whole work tree and transcript contents must never enter a Git object store (Q2).
 
-the protocol must leave the task resumable without the session: anything learned in the session that a successor needs goes into the task files.
+### versions
 
-the protocol text is versioned. `erga agent setup <agent>` writes it between marker comments, so that it can be updated without touching the rest of the file.
+the protocol text is versioned with a positive integer. a change to the text, including a wording change, is a new version. the version in this document is the one that the current erga installs. older versions are not kept in this document; `erga agent setup` replaces any older section (see [agent setup](#agent-setup)).
+
+| version | milestone | change |
+|---|---|---|
+| 1 | M2 | first version. ends with updating `handoff.md` and a checkpoint; there is no `erga handoff` call (Q6). |
+
+M3 introduces `erga handoff` and a new protocol version that uses it (Q6).
+
+### markers
+
+the installed protocol is a section of the instruction file between two marker lines. the markers are HTML comments, so rendered Markdown does not show them:
+
+- the begin marker is exactly `<!-- erga:protocol begin version=<N> -->`, where `<N>` is the protocol version in decimal without leading zeros.
+- the end marker is exactly `<!-- erga:protocol end -->`.
+- a valid marker line contains the marker and nothing else: no leading or trailing whitespace. the line ending (`LF` or `CRLF`) is not part of the comparison.
+- a line that is not a valid marker line, but starts with `<!-- erga:protocol` once leading spaces and tabs are removed, is a malformed marker. an indented marker is malformed. setup and `--remove` report it and write nothing, so they do not append a second section and do not leave the indented lines in place.
+- the section is the begin marker line, the protocol text, and the end marker line, each terminated by a line ending.
+
+### protocol v1
+
+the section installed for version 1 is the following text, byte for byte, with `LF` line endings (see [line endings](#line-endings) for files that use `CRLF`). the code block fence is not part of the text; the text ends with a line ending after the end marker.
+
+````markdown
+<!-- erga:protocol begin version=1 -->
+## erga work protocol
+
+this project records task state with erga, and a successor must be able to continue the task from the task files alone. first select the repository with the same rules erga uses, from the current directory. when `ERGA_DIR` is set to a non-empty path, that path is the erga directory and parent directories are not searched. a relative path is resolved from the current directory. when `ERGA_DIR` is unset, the erga directory is the nearest `.erga` directory found by starting at the current directory and moving up. when `ERGA_DIR` is empty, or no erga directory is selected, stop: do not edit task files and do not record a checkpoint. the task files are `work/handoff.md`, `work/task.md`, `work/plan.md`, and `work/decisions.md` inside the selected erga directory. run each erga command from the current directory, without `-C` and without changing `ERGA_DIR`, so the command selects that same repository. follow these steps.
+
+1. before starting, read `work/handoff.md`, `work/task.md`, and `work/plan.md` in the selected erga directory. a missing file is not an error.
+2. keep `work/plan.md` in the selected erga directory current: mark a step `- [x]` when it is done, and add or change steps when the plan changes.
+3. when you choose between alternatives, append the decision to `work/decisions.md` in the selected erga directory, with the reason and the rejected options.
+4. after completing a meaningful step, record a checkpoint: run `erga add -A`, then `erga commit --kind checkpoint -m "<summary>"`. the work tree contains only task state, so staging everything is safe.
+5. never copy session transcripts, raw tool output, credentials, or other secrets into the task files. `erga add -A` stages every task file, and transcript contents must never be committed. write what a successor needs in your own words.
+6. before stopping, rewrite `work/handoff.md` in the selected erga directory for a reader with no access to this session: the current state, what is done, what remains, and open questions. then record a checkpoint as in step 4.
+
+<!-- erga:protocol end -->
+````
+
+rules for the text:
+
+- it contains no `erga handoff` call (Q6), no vendor-specific instruction, and no absolute path.
+- it selects one repository for every task file and every erga command, using the same rules as [repository selection](CLI.md#invocation), including `ERGA_DIR`. a non-empty `ERGA_DIR` names the erga directory and disables the upward search. an empty `ERGA_DIR` selects no repository, and the agent stops without editing task files or recording a checkpoint. when `ERGA_DIR` is unset, the repository is the nearest `.erga` found by moving up from the current directory. every task file path is `work/<file>` inside that selected directory, the same directory `erga add` and `erga commit` stage, not `.erga/work/<file>` under its parent. commands run from that same current directory, without `-C` and without changing `ERGA_DIR`, so a relative `ERGA_DIR` is not resolved from another directory. an agent may read the instruction file from a subdirectory, for example through a parent `AGENTS.md`, and a path relative to its current directory would then miss the task files.
+- it refers only to commands and flags that exist in the milestone that installs it.
+- it has agents read task files, not sessions, and makes no handoff use of transcript text. text an agent nevertheless carries over from a session into a task file stays untrusted for the next reader, a residual risk recorded in the [threat model](../docs/THREAT_MODEL.md). the M3 protocol version that uses `erga handoff` must keep the threat model's rule that any handoff use of transcript text carries a visible untrusted-content label.
+
+## agent setup
+
+`erga agent setup <agent>` installs an agent's integration: the work protocol and, where the adapter supports them, capture hooks. it is the explicit exception to the rule that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, recorded in the [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). the command line, the proposal, approval, exit codes, and the behavior for each file state are specified in [CLI.md](CLI.md#erga-agent-setup-agent). this section defines what an adapter contributes and the rules every target follows.
+
+### targets
+
+each adapter spec (`spec/adapters/<name>.md`) lists, for each scope it supports, every file setup may write and what it writes there. there are two scopes:
+
+- **project** (the default): files in the project directory, which is the directory that contains the erga directory (`.erga`). adapters prefer project-local, untracked configuration where the vendor supports it (Q5).
+- **user**: user-level configuration outside the project, for example in the home directory. it is used only when the user selects it explicitly (Q5). an adapter that has no user-level target does not support this scope.
+
+a target is one of:
+
+- **instruction file:** a Markdown file the agent reads. setup writes only the marked protocol section ([markers](#markers)).
+- **hook configuration:** a vendor configuration file. setup writes only erga's hook entries.
+- **generated local file:** a file setup creates that is meant to stay on this machine, for example a vendor's local settings file. it is excluded from source control as described in [exclusion](#exclusion-from-source-control). which targets are generated local files is stated in the adapter spec.
+
+setup writes no other files: nothing outside the targets the adapter spec names for the selected scope, apart from the Git exclude file for generated local files. it does not change permissions of existing files, stage files, create commits, or change the code repository's index, branches, or `HEAD`.
+
+### rules for every target
+
+these rules restate #65 Q5 for implementers.
+
+- **show before writing.** the exact change to every target is shown before it is applied. `--dry-run` shows it and writes nothing.
+- **explicit approval.** nothing outside the erga repository is written without approval: a confirmation at a terminal, or `--yes`. without approval, a non-interactive run writes no file.
+- **tracked files.** a file tracked by Git is changed only with that approval, and the proposal labels it as tracked, so that the user sees that the change would be shared through the code repository.
+- **user scope.** user-level configuration is written only with `--scope user`. user-level hooks must not capture unrelated projects or sessions: a user-scope hook entry identifies the project it was installed for, and `erga capture --hook` captures nothing for a payload from any other project. the identification and the capture side are specified in the adapter specs and with `capture`.
+- **preserve existing content.** content outside the protocol section and outside erga's hook entries is preserved byte for byte, including line endings. existing instructions, hooks, and configuration are never removed, reordered, or rewritten.
+- **never weaken permissions.** setup never adds, removes, or changes a vendor permission, approval, or sandbox setting, and never overwrites unrelated configuration.
+- **idempotent.** running setup again with the same erga version, agent, and scope writes nothing: every file stays byte-identical.
+- **removal.** `--remove` removes what setup installed, with the same proposal and approval rules ([removal](#removal)).
+
+### hooks
+
+vendor hook installation is part of the same setup operation as the protocol: the adapter supplies the hook configuration changes for the selected scope, and they are shown, approved, and applied together with the protocol section. the vendor file formats, events, and how erga's entries are recognized are defined in the adapter specs (`claude-code`: #71, `codex`: #72). every adapter follows these rules:
+
+- hooks only capture. a hook entry runs `erga capture --hook <name>` and is never configured to stage files or create commits (Q3).
+- setup parses the existing configuration and adds only erga's entries. malformed configuration is an error, and nothing is written.
+- a hook entry that is already present and current is left unchanged, so that a second run adds no duplicate.
+- **no absolute local paths in project files.** hook entries in files inside the project directory, whether tracked or not, invoke `erga` by its command name, resolved from `PATH`, and refer to project files only by paths relative to the project directory. an untracked file can be committed later, and an absolute path to the erga binary or the user's home would leak local paths into a shared repository and break for other collaborators. absolute paths are allowed only in user-scope files, which are not in any repository.
+- when `erga` is not found on `PATH`, setup warns that the installed hooks will not run until it is.
+
+### exclusion from source control
+
+generated local files must be excluded from source control without silently modifying tracked ignore files (Q5).
+
+- when a generated local file is in a Git working tree and not already ignored, setup proposes adding its path, relative to the working tree root, to the exclude file that Git reports (`git rev-parse --git-path info/exclude`), as `erga init` does for `.erga/`. this change is part of the proposal and needs the same approval.
+- setup never edits `.gitignore` or any other tracked ignore file.
+- the exclusion must be effective. setup fails with exit code 1 before writing any target, naming the file and the reason, when a generated local file would not be ignored by Git after the proposed exclusion:
+  - the file is already tracked. an exclusion does not affect tracked files, and setup does not untrack it.
+  - a pattern with higher precedence than the exclude file re-includes the path, for example a `!` pattern in a `.gitignore`. `git check-ignore -v --no-index <path>` reports the deciding pattern.
+
+  setup does not work around either case by editing a tracked ignore file or the index; the user resolves it.
+- if the project directory is in a Git working tree and `git` is not available, setup cannot ensure the exclusion. it fails without writing when a selected target is a generated local file.
+- removal leaves exclude entries in place. they are local and do not affect other users.
+
+### removal
+
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules. a file that becomes empty is deleted. the exact byte-level rules are in [CLI.md](CLI.md#removal).
+
+without erga, the integration can be removed by hand:
+
+1. in the instruction file, if the line immediately before the begin marker is exactly `<!-- erga:separator -->`, delete that line. it is the separator setup inserted, and no other line is. then delete every line from the begin marker through the end marker. do not delete a blank line. delete the file if nothing else remains.
+2. remove erga's hook entries as described in the adapter spec.
+3. optionally, remove the lines setup added to the Git exclude file.
+
+### line endings
+
+a target file keeps its line endings. setup writes the protocol section with the line ending of the file's first line: `CRLF` if that line ends in `CRLF`, otherwise `LF`. a file without any line ending, and a new file, use `LF`.
 
 ## adapter contract
 
@@ -61,7 +170,7 @@ type Adapter interface {
 - `ResolveHook` validates the vendor envelope and resolves the referenced run. the core gives it a bounded payload and an independently discovered project. this operation only resolves a reference. it may consult validated vendor metadata and must not open a payload-supplied transcript path before core validation. unsupported operations return `ErrNotSupported` and are omitted from capabilities. malformed payloads, wrong-project references, missing sources, and unsupported vendor format versions are capture errors. format errors identify the adapter and the unsupported format or version, if known, without quoting transcript data.
 - `Capture` reads one validated source snapshot and streams normalized JSON Lines. the core opens and bounds the validated source, supplies the header id, and owns the output writers. the adapter reads only the supplied source and writes the normalized result. if raw retention is requested, the core copies the selected input bytes before normalization or truncation. a read, parse, write, or context error aborts publication. the core publishes only after all requested output passes validation.
 - `Launch` only describes a command. every M2 adapter returns `ErrNotSupported` from `Launch` and omits the `launch` capability.
-- adapters honor context cancellation during local I/O and parsing. capture and detection never execute transcript content, change the vendor's files, or use the network. configuration changes through `agent setup` follow its own rules.
+- adapters honor context cancellation during local I/O and parsing. capture and detection never execute transcript content, change the vendor's files, or use the network. configuration changes through `agent setup` follow the rules in [agent setup](#agent-setup).
 
 streaming into core-owned writers keeps transcript buffers and storage policy out of adapter results. a separate hook resolver lets hook and manual capture use the same validation, identity, and publication path.
 
