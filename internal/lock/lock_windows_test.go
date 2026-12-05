@@ -16,7 +16,11 @@ func TestAcquireDeletePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
+	// DELETE is required to set FileDispositionInfo. Share read and write as
+	// well as delete: Acquire's exclusive create requests write access and
+	// shares read and write.
+	// https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
+	h, err := windows.CreateFile(name, windows.DELETE|windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
@@ -28,8 +32,16 @@ func TestAcquireDeletePending(t *testing.T) {
 		}
 	}()
 
-	// DeleteFile leaves the name pending deletion until h is closed.
-	if err := windows.DeleteFile(name); err != nil {
+	// FileDispositionInfo is the classic disposition: DeleteFile=true marks
+	// the name delete-pending until this handle closes, and CreateFile then
+	// fails with ERROR_ACCESS_DENIED. DeleteFileW on current NTFS uses POSIX
+	// semantics and unlinks the name immediately when every handle shares
+	// delete, which is why the hosted setup saw a successful create.
+	// https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info
+	// https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
+	info := fileDispositionInfo{DeleteFile: 1}
+	if err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo,
+		(*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		t.Fatal(err)
 	}
 	requireExclusiveCreateDenied(t, path)
@@ -60,6 +72,12 @@ func TestAcquireAccessDenied(t *testing.T) {
 	if _, err := Acquire(path); !errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, ErrLocked) {
 		t.Fatalf("Acquire in restricted directory: got %v, want ERROR_ACCESS_DENIED", err)
 	}
+}
+
+// fileDispositionInfo is FILE_DISPOSITION_INFO. DeleteFile is a Windows
+// BOOLEAN: 1 requests deletion when the last handle closes.
+type fileDispositionInfo struct {
+	DeleteFile byte
 }
 
 func requireExclusiveCreateDenied(t *testing.T, path string) {

@@ -41,6 +41,8 @@ func retryLockCreate(path string, openErr error) (*os.File, error) {
 	case err == nil:
 		return os.NewFile(uintptr(h), path), nil
 	case errors.Is(err, windows.STATUS_DELETE_PENDING), errors.Is(err, windows.STATUS_OBJECT_NAME_COLLISION):
+		// A delete-pending ancestor directory also returns STATUS_DELETE_PENDING
+		// and is reported as a held lock. The case is rare.
 		return nil, os.ErrExist
 	default:
 		return nil, openErr
