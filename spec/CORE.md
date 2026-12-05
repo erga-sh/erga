@@ -41,7 +41,7 @@ the store holds immutable objects addressed by content and mutable refs that nam
 
 the work tree is the set of files that describes the work at the current point in history. humans and agents read and edit it directly.
 
-- the work tree lives at `.erga/work/` (ADR-0005).
+- the work tree is the `work/` directory inside the erga directory (ADR-0005). `erga init` names that directory `.erga`, so the usual path is `.erga/work/`. the work tree of the selected directory, including one named by `ERGA_DIR`, is that directory's `work/` subdirectory.
 - the work tree shows one branch at a time, and therefore one task.
 - the work tree contains the task files defined in [task files](#task-files) and any artifacts the task tracks.
 - a task must be resumable from its work tree alone, without any session.
