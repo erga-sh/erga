@@ -190,3 +190,5 @@ func quote(name string) string {
 	sb.WriteByte('"')
 	return sb.String()
 }
+
+// CI validation probe for an ordinary package change.
