@@ -52,6 +52,12 @@ func init() {
 			run:     runShow,
 		},
 		{
+			name:    "session",
+			summary: "list captured sessions and show a normalized transcript",
+			usage:   "erga session list [--json] | erga session show <id> [--json]",
+			run:     runSession,
+		},
+		{
 			name:    "diff",
 			summary: "compare work tree, index, and commits",
 			usage:   "erga diff [--stat] [--name-only] [--exit-code] [--staged | <rev> [<rev>]]",
