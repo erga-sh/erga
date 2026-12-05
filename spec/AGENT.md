@@ -316,6 +316,10 @@ each adapter is specified in `spec/adapters/<name>.md` before implementation. th
 
 put synthetic or sanitized fixtures in `tests/fixtures/<adapter>/<case>/`. each case has vendor files under `source/`, an optional `hook.json` payload, and `expected.jsonl` for success or `expected-error.txt` naming the expected error class for failure. document the verified release and format, source entry, project path, adapter inputs, and any substitutions for temporary paths in the adapter spec. fixture data must contain no real transcripts, credentials, or personal data.
 
+run adapter-level fixtures with `internal/agent/agenttest.Run`. prepare the adapter and fixtures in the callback. copy the synthetic source tree to a temporary directory, substitute the canonical project and vendor paths, and pass the expected reference, fixed erga id, normalized bytes or error class, and any hook payload. include a second input with an extra field on a known record. use separate profiles when an unsupported format changes the outcome of discovery. keep the prepared source tree intact for the suite's read-only check.
+
+the suite runs the adapter under a socket-denial filter in the Linux CI job. the macOS and Windows jobs run the same contract and fixture checks. tests of publication, raw retention, Git state, and the 150 ms worker and 200 ms caller deadlines exercise the core and hook wrapper.
+
 the shared suite must check:
 
 1. given the same source, canonical project and fixed erga id, two captures produce identical normalized bytes and match the expected fixture. validate the header and events with the schema, exactly one header first and event sequence starting at 1 with no gaps.
