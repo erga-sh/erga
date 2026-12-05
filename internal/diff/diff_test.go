@@ -722,3 +722,44 @@ func TestHunksBoundMatchingWork(t *testing.T) {
 		t.Fatalf("replacement = %+v, want %+v", got[0].changes[0], want)
 	}
 }
+
+func TestHunksRepeatAtSparseEditLimit(t *testing.T) {
+	for _, inserts := range []int{sparseEditLimit, sparseEditLimit + 1} {
+		t.Run(fmt.Sprint(inserts), func(t *testing.T) {
+			var old, next strings.Builder
+			for i := range 3000 {
+				line := fmt.Sprintf("%d\n", i)
+				old.WriteString(line)
+				if i == 10 || i == 2990 {
+					next.WriteString(strings.Repeat("inserted\n", inserts/2))
+					if i == 2990 && inserts%2 != 0 {
+						next.WriteString("one more\n")
+					}
+				}
+				next.WriteString(line)
+			}
+			before, after := []byte(old.String()), []byte(next.String())
+			render := func() (int, string) {
+				var patch bytes.Buffer
+				h := hunks(before, after)
+				for _, item := range h {
+					item.write(&patch)
+				}
+				return len(h), patch.String()
+			}
+			count, want := render()
+			wantCount := 2
+			if inserts > sparseEditLimit {
+				wantCount = 1
+			}
+			if count != wantCount {
+				t.Fatalf("got %d hunks, want %d", count, wantCount)
+			}
+			for range 3 {
+				if _, got := render(); got != want {
+					t.Fatal("same input produced a different patch at the edit limit")
+				}
+			}
+		})
+	}
+}
