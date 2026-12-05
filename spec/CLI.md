@@ -5,7 +5,7 @@ status: draft. terms are defined in [CORE.md](CORE.md).
 ## principles
 
 - **Git where the semantics match.** if a Git command does the same thing in erga, it has the same name, the same common flags, and the same behavior. if the semantics differ, the difference is listed in [divergences from Git](#divergences-from-git).
-- **agents are first-class users.** every command that reports state supports `--json`, never prompts when standard input is not a terminal, and exits with a documented code.
+- **agents are first-class users.** state reports support `--json`. `diff` produces a Git-style patch or a text summary. commands never prompt when standard input is not a terminal and exit with documented codes.
 - **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`).
 
 ## invocation
@@ -174,6 +174,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 - commits are selected in committer date order from the starting commit and the parents reached so far, as in Git's default walk. each commit appears at most once.
 - `-n` limits the number of entries. zero lists none. `--oneline` shows the abbreviated id and subject of each commit. when combined with `--json`, JSON takes precedence.
 - on an unborn branch, `log` with no revision succeeds with no entries. an explicitly supplied missing revision exits with code 1.
+- `log` and `show` check for Git only when the selected history includes a recorded code commit. if the executable is missing, they emit the same warning as `status` on standard error in both text and JSON modes. the recorded code commit remains in the output where code references are shown, with `available: false` in JSON.
 - `--json` writes an array, empty when there are no entries. each entry has the following fields:
 
 | field | value |
@@ -220,7 +221,9 @@ all array fields use `[]` when empty. agent values are recorded attribution. a m
 
 the work tree comparison includes only paths tracked by the index. before the first commit, `--staged` compares the index against an empty snapshot. an explicit revision must resolve to a commit, even if it is `HEAD`.
 
-the output is a unified diff. `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
+the default output is a Git-style unified patch. `diff` has no `--json` today. a structured JSON diff for agents is a possible future enhancement.
+
+`--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
 
 ### `erga config`
 

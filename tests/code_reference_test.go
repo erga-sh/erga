@@ -93,12 +93,19 @@ func TestCodeReferenceAgreement(t *testing.T) {
 	check("clean with commit", false, true, true)
 }
 
-// TestLogCodeReferenceAbsent requires log --json to report an absent code
-// reference as null, as show --json does.
+// TestLogCodeReferenceAbsent checks that history without a code reference
+// needs no Git executable and reports a null reference in JSON.
 func TestLogCodeReferenceAbsent(t *testing.T) {
 	f := newCommitFixture(t)
 	f.add(t, "-A")
 	f.commit(t, "no code").wantCode(t, 0)
+	f.opts.env = []string{"PATH=" + t.TempDir()}
+	for _, command := range []string{"log", "show"} {
+		r := ergaWith(t, f.opts, command)
+		r.wantCode(t, 0)
+		r.wantStdout(t, "no code")
+		r.wantStderr(t)
+	}
 	r := ergaWith(t, f.opts, "log", "--json")
 	r.wantCode(t, 0)
 	r.wantStderr(t)

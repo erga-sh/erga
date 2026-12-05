@@ -16,7 +16,9 @@ capture, version, share, and resume work across AI agents, models, and execution
 
 ## status
 
-M0 (foundation) is complete, including the storage prototype. M1 (core version control) is in progress: `init`, `config`, `status`, `add`, `commit`, `log`, `show`, and `diff` work on `main`. see the [user guide](docs/GUIDE.md) to try them, and the [roadmap](docs/ROADMAP.md) for what remains.
+the foundation milestone (M0) is complete. the core version control commands (M1) let you initialize a task, stage and commit task files, and inspect local history and diffs. see the [roadmap](docs/ROADMAP.md#m1-core-version-control) for the M1 acceptance evidence.
+
+see the [user guide](docs/GUIDE.md) to try the commands.
 
 ## documentation
 

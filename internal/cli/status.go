@@ -71,7 +71,7 @@ func runStatus(in invocation, args []string) error {
 		return err
 	}
 	if !gitAvailable {
-		if _, err := fmt.Fprintln(in.stderr, "warning: git executable not available, code features are unavailable"); err != nil {
+		if err := warnGitUnavailable(in.stderr); err != nil {
 			return err
 		}
 	}
