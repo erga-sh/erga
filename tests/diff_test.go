@@ -256,3 +256,21 @@ func checkDiffPatch(t *testing.T, f commitFixture, patch string, before, after m
 		}
 	}
 }
+
+func TestDiffBoundedHunkReconstructsTarget(t *testing.T) {
+	f := newCommitFixture(t)
+	const prefix = "header\nkeep 1\nkeep 2\nkeep 3\nkeep 4\n"
+	const suffix = "keep 5\nkeep 6\nkeep 7\nkeep 8\nfooter\n"
+	before := prefix + strings.Repeat("before\n", 3000) + suffix
+	after := prefix + strings.Repeat("after\n", 3000) + suffix
+	f.write(t, "large.txt", before)
+	f.add(t, "-A")
+	f.commit(t, "before").wantCode(t, 0)
+	f.write(t, "large.txt", after)
+
+	r := ergaWith(t, f.opts, "diff")
+	r.wantCode(t, 0)
+	r.wantStderr(t)
+	r.wantStdout(t, "@@ -3,3006 +3,3006 @@")
+	checkDiffPatch(t, f, r.stdout, map[string]string{"large.txt": before}, map[string]string{"large.txt": after})
+}

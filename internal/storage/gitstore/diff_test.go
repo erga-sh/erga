@@ -904,3 +904,104 @@ func hideWorkTreeIDs(s string) string {
 	}
 	return strings.Join(lines, "")
 }
+
+func TestDiffBoundsRenameContent(t *testing.T) {
+	_, w := newRepo(t)
+	// The contents would be a near-perfect rename without a byte budget.
+	shared := strings.Repeat("shared line\n", 3<<19)
+	writeFile(t, w, "old/file.txt", shared+"old\n")
+	base := commitAll(t, w, "base")
+	removeFile(t, w, "old/file.txt")
+	writeFile(t, w, "new/file.txt", shared+"new\n")
+	head := commitAll(t, w, "head")
+
+	got := summary(diffStates(t, w, commitState(base), commitState(head)))
+	if want := []string{"added new/file.txt", "deleted old/file.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("diff = %v, want %v", got, want)
+	}
+}
+
+func TestDiffBoundsRenamePairsAndKeepsExactMatches(t *testing.T) {
+	_, w := newRepo(t)
+	id := blobID("a shared blob")
+	entry := storage.FileEntry{ID: id, Mode: storage.ModeRegular}
+	// Neither unresolved ID exists in the object store. Exceeding the
+	// search cap should avoid attempting to load either blob.
+	const count = 1001
+	var changes []storage.FileChange
+	for i := range count {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("new/added-%04d", i), Change: storage.Added, New: storage.FileEntry{ID: blobID("added"), Mode: storage.ModeRegular}},
+			storage.FileChange{Path: fmt.Sprintf("old/deleted-%04d", i), Change: storage.Deleted, Old: storage.FileEntry{ID: blobID("deleted"), Mode: storage.ModeRegular}})
+	}
+	changes = append(changes,
+		storage.FileChange{Path: "new/exact", Change: storage.Added, New: entry},
+		storage.FileChange{Path: "old/exact", Change: storage.Deleted, Old: entry})
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2*count+1 || got[len(got)-1].Change != storage.Renamed || got[len(got)-1].Similarity != 100 {
+		t.Fatalf("want only the exact match, got %d entries with final entry %+v", len(got), got[len(got)-1])
+	}
+}
+
+func TestDiffBoundsRepeatedSimilarityScoring(t *testing.T) {
+	_, w := newRepo(t)
+	var old, unrelated strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&old, "shared item %04d\n", i)
+		fmt.Fprintf(&unrelated, "unrelated item %04d\n", i)
+	}
+	for name, content := range map[string]string{
+		"old": old.String(), "unrelated": unrelated.String(), "similar": old.String() + "edit\n",
+	} {
+		writeFile(t, w, name, content)
+	}
+	commitAll(t, w, "store candidate blobs")
+
+	entry := func(content string) storage.FileEntry {
+		return storage.FileEntry{ID: blobID(content), Mode: storage.ModeRegular}
+	}
+	src, miss, hit := entry(old.String()), entry(unrelated.String()), entry(old.String()+"edit\n")
+	var changes []storage.FileChange
+	for i := range 100 {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("old-%03d", i), Change: storage.Deleted, Old: src},
+			storage.FileChange{Path: fmt.Sprintf("unrelated-%03d", i), Change: storage.Added, New: miss})
+	}
+	// The late match is within the candidate and byte limits, but repeated
+	// comparisons against the cached chunks exhaust the scoring budget.
+	changes = append(changes, storage.FileChange{Path: "zz-similar", Change: storage.Added, New: hit})
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 201 || got[len(got)-1].Change != storage.Added {
+		t.Fatalf("want additions and deletions after the scoring budget, got %d changes", len(got))
+	}
+}
+
+func TestDiffPairsManyExactRenames(t *testing.T) {
+	_, w := newRepo(t)
+	entry := storage.FileEntry{ID: blobID("a shared blob"), Mode: storage.ModeRegular}
+	const count = 10000
+	changes := make([]storage.FileChange, 0, 2*count)
+	for i := range count {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("new/added-%05d", i), Change: storage.Added, New: entry},
+			storage.FileChange{Path: fmt.Sprintf("old/deleted-%05d", i), Change: storage.Deleted, Old: entry})
+	}
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != count {
+		t.Fatalf("got %d changes, want %d exact renames", len(got), count)
+	}
+	for i, c := range got {
+		if c.Change != storage.Renamed || c.Similarity != 100 || c.OldPath != fmt.Sprintf("old/deleted-%05d", i) {
+			t.Fatalf("change %d = %+v, want the next exact source", i, c)
+		}
+	}
+}

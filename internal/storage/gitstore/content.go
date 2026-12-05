@@ -35,6 +35,10 @@ var errLinkLeaves = errors.New("is a symbolic link that leads outside the work t
 
 // ReadFile implements storage.WorkTree.
 func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) ([]byte, error) {
+	return w.readFile(ctx, s, path, -1)
+}
+
+func (w *WorkTree) readFile(ctx context.Context, s storage.State, path string, limit int64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -52,7 +56,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		if err != nil {
 			return nil, err
 		}
-		return w.repo.readBlob(e.Hash)
+		return w.repo.readBlob(e.Hash, limit)
 	case storage.IndexState:
 		idx, err := w.git.Storer.Index()
 		if err != nil {
@@ -60,7 +64,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 		}
 		for _, e := range idx.Entries {
 			if e.Name == path && e.Stage == stageMerged {
-				data, err := w.repo.readBlob(e.Hash)
+				data, err := w.repo.readBlob(e.Hash, limit)
 				if errors.Is(err, storage.ErrNotFound) {
 					// The path is staged, but its blob is unavailable.
 					return nil, fmt.Errorf("read %s in the index: missing blob %s", path, e.Hash)
@@ -79,7 +83,7 @@ func (w *WorkTree) ReadFile(ctx context.Context, s storage.State, path string) (
 			return nil, fmt.Errorf("open work tree: %w", err)
 		}
 		defer func() { _ = root.Close() }()
-		b, _, err := readWorkFile(root, path, local, false)
+		b, _, err := readWorkFileWithLimit(root, path, local, false, limit)
 		return b, err
 	}
 	return nil, fmt.Errorf("unknown state kind %d", s.Kind)
@@ -393,7 +397,14 @@ func (r *Repo) findInTree(tree *object.Tree, path string) (object.TreeEntry, err
 	return object.TreeEntry{}, notFound
 }
 
-func (r *Repo) readBlob(h plumbing.Hash) ([]byte, error) {
+func (r *Repo) readBlob(h plumbing.Hash, limit int64) ([]byte, error) {
+	if limit >= 0 {
+		// Check the size before opening the blob. Loose objects can supply
+		// their size without decompressing the body.
+		if size, err := r.fs.EncodedObjectSize(h); err == nil && size > limit {
+			return nil, errFileReadLimit
+		}
+	}
 	blob, err := object.GetBlob(r.fs, h)
 	if err != nil {
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
@@ -406,11 +417,29 @@ func (r *Repo) readBlob(h plumbing.Hash) ([]byte, error) {
 		return nil, fmt.Errorf("read blob %s: %w", h, err)
 	}
 	defer func() { _ = rd.Close() }()
-	b, err := io.ReadAll(rd)
+	b, err := readWithLimit(rd, blob.Size, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read blob %s: %w", h, err)
 	}
 	return b, nil
+}
+
+var errFileReadLimit = errors.New("file exceeds read limit")
+
+// readWithLimit also checks bytes actually read, in case the declared size
+// is wrong or the file grows between the stat and the read.
+func readWithLimit(r io.Reader, size, limit int64) ([]byte, error) {
+	if limit < 0 {
+		return io.ReadAll(r)
+	}
+	if size > limit {
+		return nil, errFileReadLimit
+	}
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(b)) > limit {
+		return nil, errFileReadLimit
+	}
+	return b, err
 }
 
 // linkLeaves reports whether the symbolic link name in root, whose target
@@ -441,6 +470,10 @@ func linkLeaves(root *os.Root, name, target string) bool {
 // checkLocalPath. Reads go through root, which cannot leave the work tree
 // even if the files change meanwhile.
 func readWorkFile(root *os.Root, path, local string, allowExternalLinks bool) ([]byte, fs.FileInfo, error) {
+	return readWorkFileWithLimit(root, path, local, allowExternalLinks, -1)
+}
+
+func readWorkFileWithLimit(root *os.Root, path, local string, allowExternalLinks bool, limit int64) ([]byte, fs.FileInfo, error) {
 	notFound := fmt.Errorf("%w: %s in the work tree", storage.ErrNotFound, path)
 	repoParts := strings.Split(path, "/")
 	sep := "/"
@@ -482,9 +515,12 @@ func readWorkFile(root *os.Root, path, local string, allowExternalLinks bool) ([
 		if !allowExternalLinks && linkLeaves(root, local, target) {
 			return nil, nil, fmt.Errorf("%w %q: %w", storage.ErrInvalidPath, path, errLinkLeaves)
 		}
+		if limit >= 0 && int64(len(target)) > limit {
+			return nil, nil, errFileReadLimit
+		}
 		return []byte(target), fi, nil
 	case fi.Mode().IsRegular():
-		b, err := root.ReadFile(local)
+		b, err := readRegularWorkFile(root, local, fi.Size(), limit)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, notFound
 		}
@@ -495,4 +531,19 @@ func readWorkFile(root *os.Root, path, local string, allowExternalLinks bool) ([
 	}
 	// a directory, or a special file that Git does not track
 	return nil, nil, notFound
+}
+
+func readRegularWorkFile(root *os.Root, name string, size, limit int64) ([]byte, error) {
+	if limit < 0 {
+		return root.ReadFile(name)
+	}
+	if size > limit {
+		return nil, errFileReadLimit
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return readWithLimit(f, size, limit)
 }

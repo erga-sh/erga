@@ -3,6 +3,7 @@ package gitstore
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -19,6 +20,10 @@ const (
 	basenameRenameScore = 3 * maxRenameScore / 4
 	renameLimit         = 1000
 	candidatesPerTarget = 4
+	// Pair count alone does not bound the cost of loading files or
+	// comparing fingerprints. These budgets cover both inexact passes.
+	maxRenameBytes     = 32 << 20
+	maxRenameChunkWork = 8 << 20
 )
 
 func regular(mode storage.FileMode) bool {
@@ -48,36 +53,12 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 		target.Similarity = score * 100 / maxRenameScore
 		old.Change = storage.Unmodified
 	}
-	byID := make(map[storage.ID][]int)
-	for _, src := range sources {
-		id := changes[src].Old.ID
-		byID[id] = append(byID[id], src)
-	}
-	for _, dst := range targets {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		target := changes[dst]
-		best := -1
-		for _, src := range byID[target.New.ID] {
-			old := changes[src]
-			if old.Change != storage.Deleted || (old.Old.Mode != target.New.Mode && (!regular(old.Old.Mode) || !regular(target.New.Mode))) {
-				continue
-			}
-			if best < 0 {
-				best = src
-			}
-			if path.Base(old.Path) == path.Base(target.Path) {
-				best = src
-				break
-			}
-		}
-		if best >= 0 {
-			pair(best, dst, maxRenameScore)
-		}
+	if err := pairExactRenames(ctx, changes, sources, targets, pair); err != nil {
+		return nil, err
 	}
 
 	cache := make(map[storage.ID]renameContent)
+	bytesLeft, chunksLeft := int64(maxRenameBytes), maxRenameChunkWork
 	load := func(state storage.State, name string, entry storage.FileEntry) (renameContent, error) {
 		if content, ok := cache[entry.ID]; ok {
 			return content, nil
@@ -88,27 +69,45 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 		var data []byte
 		var err error
 		if state.Kind == storage.WorkTreeState {
-			data, err = w.ReadFile(ctx, state, name)
+			data, err = w.readFile(ctx, state, name, bytesLeft)
 		} else {
 			// The snapshot already recorded the blob ID, including for the index.
-			data, err = w.repo.readBlob(plumbing.NewHash(string(entry.ID)))
+			data, err = w.repo.readBlob(plumbing.NewHash(string(entry.ID)), bytesLeft)
 		}
 		if err != nil {
 			return renameContent{}, fmt.Errorf("read rename candidate %q: %w", name, err)
 		}
+		bytesLeft -= int64(len(data))
 		content := countRenameChunks(data)
 		cache[entry.ID] = content
 		return content, nil
 	}
 	score := func(src, dst int) (int, error) {
+		if bytesLeft <= 0 || chunksLeft <= 0 {
+			return 0, nil
+		}
 		old, err := load(from, changes[src].Path, changes[src].Old)
 		if err != nil {
+			if errors.Is(err, errFileReadLimit) {
+				bytesLeft = 0
+				return 0, nil
+			}
 			return 0, err
 		}
 		target, err := load(to, changes[dst].Path, changes[dst].New)
 		if err != nil {
+			if errors.Is(err, errFileReadLimit) {
+				bytesLeft = 0
+				return 0, nil
+			}
 			return 0, err
 		}
+		work := min(len(old.chunks), len(target.chunks))
+		if work > chunksLeft {
+			chunksLeft = 0
+			return 0, nil
+		}
+		chunksLeft -= work
 		return old.similarity(target), nil
 	}
 	sources = slices.DeleteFunc(sources, func(i int) bool {
@@ -150,6 +149,62 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 		}
 	}
 	return slices.DeleteFunc(changes, func(c storage.FileChange) bool { return c.Change == storage.Unmodified }), nil
+}
+
+// Each source appears in two queues. Once a rename consumes it, each
+// queue discards its index at most once, even if every file has the same ID.
+func pairExactRenames(ctx context.Context, changes []storage.FileChange, sources, targets []int, pair func(int, int, int)) error {
+	type blobKey struct {
+		id   storage.ID
+		mode storage.FileMode
+	}
+	type nameKey struct {
+		blobKey
+		base string
+	}
+	key := func(entry storage.FileEntry) blobKey {
+		mode := entry.Mode
+		if regular(mode) {
+			mode = storage.ModeRegular
+		}
+		return blobKey{entry.ID, mode}
+	}
+	byBlob := make(map[blobKey][]int)
+	byName := make(map[nameKey][]int)
+	for _, src := range sources {
+		c := changes[src]
+		blob := key(c.Old)
+		name := nameKey{blob, path.Base(c.Path)}
+		byBlob[blob] = append(byBlob[blob], src)
+		byName[name] = append(byName[name], src)
+	}
+	firstUnused := func(queue []int) []int {
+		for len(queue) > 0 && changes[queue[0]].Change != storage.Deleted {
+			queue = queue[1:]
+		}
+		return queue
+	}
+	for _, dst := range targets {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		target := changes[dst]
+		blob := key(target.New)
+		name := nameKey{blob, path.Base(target.Path)}
+		if queue := firstUnused(byName[name]); len(queue) > 0 {
+			pair(queue[0], dst, maxRenameScore)
+			byName[name] = queue[1:]
+			continue
+		}
+		delete(byName, name)
+		if queue := firstUnused(byBlob[blob]); len(queue) > 0 {
+			pair(queue[0], dst, maxRenameScore)
+			byBlob[blob] = queue[1:]
+		} else {
+			delete(byBlob, blob)
+		}
+	}
+	return nil
 }
 
 func uniqueBasenames(changes []storage.FileChange, indices []int) map[string]int {
