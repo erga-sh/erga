@@ -7,8 +7,7 @@ on:
     types: [opened, synchronize, reopened, labeled, edited]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   # Only events that validate a PR can cancel each other.
@@ -25,6 +24,8 @@ env:
 
 jobs:
   classify:
+    permissions:
+      contents: read
     if: >-
       github.event_name == 'pull_request' &&
       (github.event.action != 'labeled' || contains(fromJSON('["ci:windows", "ci:macos", "ci:full"]'), github.event.label.name)) &&
@@ -36,7 +37,7 @@ jobs:
       macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         with:
@@ -118,6 +119,8 @@ jobs:
           printf 'code=%s\nmacos=%s\nwindows=%s\n' "$code" "$macos" "$windows" | tee -a "$GITHUB_OUTPUT"
 
   linux:
+    permissions:
+      contents: read
     needs: classify
     if: &run-code >-
       ${{ !cancelled() && (github.event_name != 'pull_request' ||
@@ -129,6 +132,8 @@ jobs:
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   macos:
+    permissions:
+      contents: read
     needs: classify
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
@@ -140,6 +145,8 @@ jobs:
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   windows:
+    permissions:
+      contents: read
     needs: classify
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
@@ -151,22 +158,26 @@ jobs:
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   lint:
+    permissions:
+      contents: read
     needs: classify
     if: *run-code
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           persist-credentials: false
       - uses: ./.github/actions/go-with-cache
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
           skip-save-cache: ${{ github.ref != 'refs/heads/main' }}
 
   gate:
+    permissions:
+      pull-requests: read
     # GitHub can count a skipped job as successful. Reserve this check name
     # for runs that evaluate the PR so unrelated labels cannot satisfy it.
     name: ${{ github.event_name == 'pull_request' && needs.classify.result != 'skipped' && 'merge-gate' || 'ignored-ci-event' }}
@@ -175,9 +186,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: require every selected check
+      - name: require checks for the run and current labels
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           REQUIRE_CODE: ${{ needs.classify.result != 'success' || needs.classify.outputs.code != 'false' }}
           REQUIRE_MACOS: ${{ needs.classify.result != 'success' || needs.classify.outputs.macos != 'false' }}
           REQUIRE_WINDOWS: ${{ needs.classify.result != 'success' || needs.classify.outputs.windows != 'false' }}
@@ -186,6 +199,20 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           LINT: ${{ needs.lint.result }}
         run: |
+          # A rerun reuses its original event, including its label snapshot.
+          if ! labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name'); then
+            echo "::error::could not read current PR labels; rerun the gate"
+            exit 1
+          fi
+          shopt -s nocasematch
+          while IFS= read -r label; do
+            case "$label" in
+              ci:macos) REQUIRE_CODE=true; REQUIRE_MACOS=true ;;
+              ci:windows) REQUIRE_CODE=true; REQUIRE_WINDOWS=true ;;
+              ci:full) REQUIRE_CODE=true; REQUIRE_MACOS=true; REQUIRE_WINDOWS=true ;;
+            esac
+          done <<< "$labels"
+
           failed=0
           require_success() {
             if [[ "$1" == true && "$3" != success ]]; then
@@ -197,4 +224,7 @@ jobs:
           require_success "$REQUIRE_CODE" lint "$LINT"
           require_success "$REQUIRE_MACOS" macOS "$MACOS"
           require_success "$REQUIRE_WINDOWS" Windows "$WINDOWS"
+          if [[ "$failed" == 1 ]]; then
+            echo "::notice::if a required job was skipped, use the run triggered by the current CI label"
+          fi
           exit "$failed"

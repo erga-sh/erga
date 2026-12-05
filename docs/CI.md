@@ -15,10 +15,10 @@ apply labels after independent review and fixes, or earlier when debugging a pla
 
 ## merge signal
 
-require a successful `merge-gate` from the latest applicable PR run on the exact head SHA being merged. every check selected for that run must pass. wait for the run triggered by a new CI label even if an earlier run on the same SHA passed. an earlier head's gate result cannot authorize a newer head.
+require a successful `merge-gate` from the latest applicable PR run on the exact head SHA being merged. every check selected for that run or requested by the current CI labels must pass in the same run. the gate fails if it cannot read the current labels. wait for the run triggered by a new CI label even if an earlier run on the same SHA passed. an earlier head's gate result cannot authorize a newer head.
 
 ## main, milestone, and release validation
 
 pushes to `main` run Linux tests and lint. before completing a milestone or cutting a release, open **Actions → ci → Run workflow**, select the candidate branch or tag, and confirm Linux, macOS, Windows, and lint pass on the intended SHA. a dispatch checks the selected ref without publishing a PR merge gate.
 
-jobs restore Go and lint caches when available. only runs on `main` save caches, so intermediate PR commits do not add their own entries.
+jobs restore Go and lint caches when available. only runs on `main` save caches, so PR-specific caches cannot evict shared entries.
