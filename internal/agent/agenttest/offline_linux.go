@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -45,8 +46,8 @@ func offlineTest(t *testing.T, run func(), label string) error {
 	output, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		status, ok := exit.Sys().(unix.WaitStatus)
-		if ok && status.Signal() == unix.SIGSYS {
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if ok && status.Signal() == syscall.SIGSYS {
 			return errors.New("network violation: adapter attempted a forbidden socket syscall")
 		}
 	}
