@@ -6,7 +6,7 @@ status: draft. terms are defined in [CORE.md](CORE.md).
 
 - **Git where the semantics match.** if a Git command does the same thing in erga, it has the same name, the same common flags, and the same behavior. if the semantics differ, the difference is listed in [divergences from Git](#divergences-from-git).
 - **agents are first-class users.** state reports support `--json`. `diff` produces a Git-style patch or a text summary. commands never prompt when standard input is not a terminal and exit with documented codes.
-- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`). `erga agent setup` is the explicit exception: it writes agent instruction files and agent configuration outside the erga repository, only after showing the exact change and receiving explicit approval ([`agent setup`](#erga-agent-setup-agent), [ADR-0004](../docs/adr/0004-relationship-to-source-code.md#amendment-agent-setup)). `erga init` also adds `.erga/` to Git's exclude file.
+- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`). `erga agent setup` is the explicit exception: it writes agent instruction files and agent configuration outside the erga repository, only after showing the exact change and receiving explicit approval ([`agent setup`](#erga-agent-setup-agent), [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). `erga init` also adds `.erga/` to Git's exclude file.
 
 ## invocation
 
@@ -241,7 +241,7 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 
 ### `erga agent setup <agent>`
 
-installs an agent's integration into the project: the [work protocol](AGENT.md#work-protocol) and, where the adapter supports them, capture hooks. it is the explicit exception to the [principle](#principles) that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, [ADR-0004 amendment](../docs/adr/0004-relationship-to-source-code.md#amendment-agent-setup)). the rules that every target follows are in [AGENT.md](AGENT.md#agent-setup).
+installs an agent's integration into the project: the [work protocol](AGENT.md#work-protocol) and, where the adapter supports them, capture hooks. it is the explicit exception to the [principle](#principles) that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). the rules that every target follows are in [AGENT.md](AGENT.md#agent-setup).
 
 ```
 erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]

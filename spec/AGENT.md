@@ -73,7 +73,7 @@ rules for the text:
 
 ## agent setup
 
-`erga agent setup <agent>` installs an agent's integration: the work protocol and, where the adapter supports them, capture hooks. it is the explicit exception to the rule that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, recorded in the [ADR-0004 amendment](../docs/adr/0004-relationship-to-source-code.md#amendment-agent-setup)). the command line, the proposal, approval, exit codes, and the behavior for each file state are specified in [CLI.md](CLI.md#erga-agent-setup-agent). this section defines what an adapter contributes and the rules every target follows.
+`erga agent setup <agent>` installs an agent's integration: the work protocol and, where the adapter supports them, capture hooks. it is the explicit exception to the rule that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, recorded in the [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). the command line, the proposal, approval, exit codes, and the behavior for each file state are specified in [CLI.md](CLI.md#erga-agent-setup-agent). this section defines what an adapter contributes and the rules every target follows.
 
 ### targets
 
