@@ -119,7 +119,11 @@ generated local files must be excluded from source control without silently modi
 
 - when a generated local file is in a Git working tree and not already ignored, setup proposes adding its path, relative to the working tree root, to the exclude file that Git reports (`git rev-parse --git-path info/exclude`), as `erga init` does for `.erga/`. this change is part of the proposal and needs the same approval.
 - setup never edits `.gitignore` or any other tracked ignore file.
-- if the file is already tracked, an exclusion has no effect. setup labels the file as tracked in the proposal and does not untrack it.
+- the exclusion must be effective. setup fails with exit code 1 before writing any target, naming the file and the reason, when a generated local file would not be ignored by Git after the proposed exclusion:
+  - the file is already tracked. an exclusion does not affect tracked files, and setup does not untrack it.
+  - a pattern with higher precedence than the exclude file re-includes the path, for example a `!` pattern in a `.gitignore`. `git check-ignore -v --no-index <path>` reports the deciding pattern.
+
+  setup does not work around either case by editing a tracked ignore file or the index; the user resolves it.
 - if the project directory is in a Git working tree and `git` is not available, setup cannot ensure the exclusion. it fails without writing when a selected target is a generated local file.
 - removal leaves exclude entries in place. they are local and do not affect other users.
 

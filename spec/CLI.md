@@ -319,7 +319,7 @@ for each instruction file target, setup and `--remove` behave as follows. errors
 - **create:** the file is `S`.
 - **append:** an empty file becomes `S`. a file `F` that ends with a line ending becomes `F` + `LE` + `S`. a file `F` that does not becomes `F` + `LE` + `LE` + `S`.
 - **replace:** the bytes from the start of the begin marker line through the line ending of the end marker line are replaced by `S`. if the end marker line is the last line and has no line ending, the replaced range ends at the end of the file.
-- **remove:** the same range is deleted. if the bytes before it then end with two line endings (`LE` + `LE`), the last `LE` is deleted too. if the file is then empty, it is deleted.
+- **remove:** the same range is deleted. if the bytes before the range end with two line endings, each either `LF` or `CRLF` and not necessarily equal, the last of them is deleted too: it is the separator that append added. this recognizes the separator in a file with mixed line endings, for example `a\r\nb\n` + `\r\n` + `S`. if the file is then empty, it is deleted.
 
 #### idempotency
 
@@ -331,7 +331,7 @@ these properties are testable for every agent and scope:
 
 #### removal
 
-`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. after a setup followed by a removal, with no other change in between, an instruction file is byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. when setup creates the file or appends to a file without a section, a removal with no other change in between makes the instruction file byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. after setup replaced an existing section, removal deletes the section as a whole, so the file does not return to its state before that setup. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
 
 #### applying
 
