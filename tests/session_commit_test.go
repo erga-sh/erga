@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -46,11 +44,11 @@ func (f commitFixture) session(t *testing.T, number int, version, model string, 
 	if err := os.MkdirAll(normalDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	protectSessionFixture(t, idDir, true)
-	protectSessionFixture(t, normalDir, true)
+	protectSessionFixture(t, idDir)
+	protectSessionFixture(t, normalDir)
 	normalized := filepath.Join(normalDir, digest+".jsonl")
 	writeCommitFixtureFile(t, normalized, []byte(content))
-	protectSessionFixture(t, normalized, false)
+	protectSessionFixture(t, normalized)
 
 	catalogPath := filepath.Join(dir, "catalog.json")
 	var catalog struct {
@@ -85,28 +83,8 @@ func (f commitFixture) session(t *testing.T, number int, version, model string, 
 		t.Fatal(err)
 	}
 	writeCommitFixtureFile(t, catalogPath, data)
-	protectSessionFixture(t, catalogPath, false)
+	protectSessionFixture(t, catalogPath)
 	return sessionFixture{id, digest}
-}
-
-func protectSessionFixture(t *testing.T, path string, dir bool) {
-	t.Helper()
-	if runtime.GOOS != "windows" {
-		return
-	}
-	securityType := "FileSecurity"
-	if dir {
-		securityType = "DirectorySecurity"
-	}
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		`$ErrorActionPreference = 'Stop'; $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
-		$acl = New-Object System.Security.AccessControl.`+securityType+`;
-		$acl.SetSecurityDescriptorSddlForm("O:${sid}D:P(A;;FA;;;${sid})");
-		Set-Acl -LiteralPath $env:ERGA_FIXTURE_PATH -AclObject $acl`)
-	cmd.Env = append(os.Environ(), "ERGA_FIXTURE_PATH="+path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("protect session fixture: %v: %s", err, out)
-	}
 }
 
 func (f commitFixture) wantPending(t *testing.T, count int, missing ...string) {
@@ -320,7 +298,7 @@ func publishCatalogRepair(t *testing.T, f commitFixture, catalog string, data []
 	writeCommitFixtureFile(t, lock, nil)
 	tmp := filepath.Join(filepath.Dir(catalog), ".manual-repair")
 	writeCommitFixtureFile(t, tmp, data)
-	protectSessionFixture(t, tmp, false)
+	protectSessionFixture(t, tmp)
 	if err := os.Rename(tmp, catalog); err != nil {
 		t.Fatal(err)
 	}
