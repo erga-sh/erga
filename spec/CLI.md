@@ -174,7 +174,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 - commits are selected in committer date order from the starting commit and the parents reached so far, as in Git's default walk. each commit appears at most once.
 - `-n` limits the number of entries. zero lists none. `--oneline` shows the abbreviated id and subject of each commit. when combined with `--json`, JSON takes precedence.
 - on an unborn branch, `log` with no revision succeeds with no entries. an explicitly supplied missing revision exits with code 1.
-- when the selected history includes a recorded code commit and the Git executable is missing, `log` and `show` emit the same warning as `status` on standard error in both text and JSON modes. the recorded code commit remains in the output where code references are shown, with `available: false` in JSON.
+- `log` and `show` check for Git only when the selected history includes a recorded code commit. if the executable is missing, they emit the same warning as `status` on standard error in both text and JSON modes. the recorded code commit remains in the output where code references are shown, with `available: false` in JSON.
 - `--json` writes an array, empty when there are no entries. each entry has the following fields:
 
 | field | value |
