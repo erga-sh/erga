@@ -38,7 +38,7 @@ flowchart TB
 |---|---|---|
 | `cmd/erga` | process entry point: parses nothing itself, calls `cli.Run` | `internal/cli` |
 | `internal/cli` | commands, flags, help, human and JSON output, exit codes | every domain package |
-| `internal/repository` | discovery, `init`, configuration, the lock, and the operations that combine work tree, index, and store | `storage`, `storage/gitstore`, `task`, `session`, `code`, `lock` |
+| `internal/repository` | discovery, `init`, configuration, repository locking, local session storage, and operations that combine work tree, index, and store | `storage`, `storage/gitstore`, `task`, `session`, `code`, `lock`, and `golang.org/x/sys/windows` for session permissions and file replacement |
 | `internal/storage` | snapshots, commits with erga metadata, refs, and the index, behind an interface in erga's own terms | standard library and `lock` only |
 | `internal/storage/gitstore` | the Git implementation of the storage interface (ADR-0003) | `storage`, `lock`, the Git library |
 | `internal/diff` | unified diffs in the format of `git diff`, from file versions that `storage` lists and reads | `storage`, `github.com/sergi/go-diff` |
