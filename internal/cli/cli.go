@@ -34,6 +34,12 @@ func init() {
 			run:     runAdd,
 		},
 		{
+			name:    "capture",
+			summary: "import an agent session",
+			usage:   "erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--json]",
+			run:     runCapture,
+		},
+		{
 			name:    "commit",
 			summary: "record the index as a new commit (session links via --session arrive in M2)",
 			usage:   "erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>]",

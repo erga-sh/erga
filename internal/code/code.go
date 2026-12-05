@@ -17,6 +17,9 @@ type Repository struct {
 	path string
 }
 
+// Root returns the absolute top-level directory reported by Git.
+func (r *Repository) Root() string { return r.git.dir }
+
 // Reference describes the state and identity hints of a code repository.
 type Reference struct {
 	Commit   string // empty before the first commit
