@@ -58,6 +58,7 @@ jobs:
 
           classify_paths() {
             local base path name status
+            local bom=$'\xef\xbb\xbf'
             [[ "$CHECKOUT" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || return 1
             base=$(git merge-base "$BASE_SHA" "$HEAD_SHA") || return 1
             # Keep both sides of renames and preserve literal filenames.
@@ -84,7 +85,7 @@ jobs:
                     esac
                   else
                     # Look on both sides so deleting a build constraint also counts.
-                    if git grep -q -E '^//(go:build|[[:blank:]]+\+build)[[:blank:]]' "$base" "$HEAD_SHA" -- ":(literal)$path"; then
+                    if git grep -q -E "^(${bom})?[[:space:]]*//(go:build|[[:blank:]]+\+build)([[:space:]]|$)" "$base" "$HEAD_SHA" -- ":(literal)$path"; then
                       macos=true
                       windows=true
                     else
