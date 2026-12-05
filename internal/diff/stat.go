@@ -57,7 +57,10 @@ func statPath(c storage.FileChange) string {
 			prefix = i + 1
 		}
 	}
-	for i := 1; i <= min(len(old), len(target))-prefix && old[len(old)-i] == target[len(target)-i]; i++ {
+	// The slash at the end of the prefix can also start the suffix
+	// when one side has no directory name inside the braces.
+	suffixLimit := min(len(old), len(target)) - max(0, prefix-1)
+	for i := 1; i <= suffixLimit && old[len(old)-i] == target[len(target)-i]; i++ {
 		if old[len(old)-i] == '/' {
 			suffix = i
 		}
@@ -65,7 +68,9 @@ func statPath(c storage.FileChange) string {
 	if prefix == 0 && suffix == 0 {
 		return old + " => " + target
 	}
-	return old[:prefix] + "{" + old[prefix:len(old)-suffix] + " => " + target[prefix:len(target)-suffix] + "}" + target[len(target)-suffix:]
+	oldMiddle := old[prefix:max(prefix, len(old)-suffix)]
+	targetMiddle := target[prefix:max(prefix, len(target)-suffix)]
+	return old[:prefix] + "{" + oldMiddle + " => " + targetMiddle + "}" + target[len(target)-suffix:]
 }
 
 // WriteStat writes per-file counts followed by the totals.

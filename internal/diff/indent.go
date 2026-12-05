@@ -90,8 +90,10 @@ func lineIndent(line string) int {
 		switch line[i] {
 		case '\t':
 			indent += 8 - indent%8
-		case ' ', '\r', '\n', '\v', '\f':
+		case ' ':
 			indent++
+		case '\r', '\n':
+			// Git skips line endings without adding indentation.
 		default:
 			return indent
 		}

@@ -124,20 +124,28 @@ func TestDiffExitCodes(t *testing.T) {
 func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 	f := newCommitFixture(t)
 	const old = "\n    b\nB\n}\nB\n    b\n    a\n\nA\n    b\n"
+	const formFeedOld = "start\n\f\n    body\n\f\nend\n"
+	const formFeedNext = "start\n\f\n\f\n    body\n\f\nend\n"
 	const next = "\n    b\nB\n}\nB\n\nB\n    b\n    a\n\nA\n    b\n"
 	before := map[string]string{
-		"repeat.txt":         old,
-		"old/exact name.txt": "identical content\n",
-		"old/chunk.txt":      strings.Repeat("x", 64) + strings.Repeat("a", 64),
-		"old/edited.txt":     "sameaaa\noldbbbb\n",
-		"old/unmatched.txt":  "shared\n" + strings.Repeat("before\n", 4),
+		"repeat.txt":              old,
+		"form-feed.txt":           formFeedOld,
+		"paths/up/sub/parent.txt": "move to parent\n",
+		"paths/down/child.txt":    "move to child\n",
+		"old/exact name.txt":      "identical content\n",
+		"old/chunk.txt":           strings.Repeat("x", 64) + strings.Repeat("a", 64),
+		"old/edited.txt":          "sameaaa\noldbbbb\n",
+		"old/unmatched.txt":       "shared\n" + strings.Repeat("before\n", 4),
 	}
 	after := map[string]string{
-		"repeat.txt":         next,
-		"new/exact name.txt": "identical content\n",
-		"new/chunk.txt":      strings.Repeat("x", 64) + strings.Repeat("b", 64),
-		"new/edited.txt":     "sameaaa\nnewcccc\n",
-		"new/unmatched.txt":  "shared\n" + strings.Repeat("differ\n", 4),
+		"repeat.txt":               next,
+		"form-feed.txt":            formFeedNext,
+		"paths/up/parent.txt":      "move to parent\n",
+		"paths/down/sub/child.txt": "move to child\n",
+		"new/exact name.txt":       "identical content\n",
+		"new/chunk.txt":            strings.Repeat("x", 64) + strings.Repeat("b", 64),
+		"new/edited.txt":           "sameaaa\nnewcccc\n",
+		"new/unmatched.txt":        "shared\n" + strings.Repeat("differ\n", 4),
 	}
 	for path, content := range before {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(f.work, path)), 0o700); err != nil {
@@ -147,8 +155,13 @@ func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 	}
 	f.add(t, "-A")
 	f.commit(t, "before").wantCode(t, 0)
-	if err := os.RemoveAll(filepath.Join(f.work, "old")); err != nil {
-		t.Fatal(err)
+	for path := range before {
+		if _, retained := after[path]; retained {
+			continue
+		}
+		if err := os.Remove(filepath.Join(f.work, path)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for path, content := range after {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(f.work, path)), 0o700); err != nil {
