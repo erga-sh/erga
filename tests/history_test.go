@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +225,72 @@ func TestHistoryCodeAvailability(t *testing.T) {
 	// A different Git repository at the same path does not provide the base.
 	source("init", "--initial-branch=source")
 	check("HEAD~1", false, true, false)
+}
+
+func TestHistoryWithoutGit(t *testing.T) {
+	f := newCommitFixture(t)
+	f.gitCommand(t, exec.Command(f.git, "init", "--initial-branch=source"))
+	writeCommitFixtureFile(t, filepath.Join(f.opts.dir, ".git", "info", "exclude"), []byte(".erga/\n"))
+	f.gitCommand(t, exec.Command(f.git, "-c", "user.name=Code Author", "-c", "user.email=code@example.com", "commit", "--allow-empty", "-m", "source"))
+	f.add(t, "-A")
+	f.commit(t, "first checkpoint").wantCode(t, 0)
+	f.commit(t, "second checkpoint", "--allow-empty").wantCode(t, 0)
+
+	noGit := f.opts
+	noGit.env = append(append([]string{}, noGit.env...), "PATH="+t.TempDir())
+	status := ergaWith(t, noGit, "status", "--json")
+	status.wantCode(t, 0)
+	status.wantStderr(t, "git executable not available")
+
+	check := func(t *testing.T, args ...string) result {
+		t.Helper()
+		r := ergaWith(t, noGit, args...)
+		r.wantCode(t, 0)
+		if r.stderr != status.stderr {
+			r.errorf(t, "want the same warning as status: %q, got %q", status.stderr, r.stderr)
+		}
+		return r
+	}
+	check(t, "show").wantStdout(t, "second checkpoint", "recoverable=true, available=false")
+	check(t, "log").wantStdout(t, "second checkpoint", "first checkpoint")
+	check(t, "log", "--oneline").wantStdout(t, "second checkpoint", "first checkpoint")
+
+	for _, command := range []string{"show", "log"} {
+		t.Run(command+" --json", func(t *testing.T) {
+			withGit := ergaWith(t, f.opts, command, "--json")
+			withGit.wantCode(t, 0)
+			withGit.wantStderr(t)
+			want := historyJSONEntries(t, command, withGit)
+			withoutGit := check(t, command, "--json")
+			got := historyJSONEntries(t, command, withoutGit)
+			for _, entry := range want {
+				ref, ok := entry["code"].(map[string]any)
+				if !ok || ref["available"] != true {
+					withGit.errorf(t, "expected an available code reference")
+					return
+				}
+				ref["available"] = false
+			}
+			if !reflect.DeepEqual(got, want) {
+				withoutGit.errorf(t, "expected only code availability to change")
+			}
+		})
+	}
+	empty := ergaWith(t, noGit, "log", "-n", "0")
+	empty.wantCode(t, 0)
+	empty.wantStderr(t)
+}
+
+func historyJSONEntries(t *testing.T, command string, r result) []map[string]any {
+	t.Helper()
+	if command == "show" {
+		var entry map[string]any
+		r.wantJSON(t, &entry)
+		return []map[string]any{entry}
+	}
+	var entries []map[string]any
+	r.wantJSON(t, &entries)
+	return entries
 }
 
 func TestHistoryMergeAndProvenance(t *testing.T) {

@@ -53,6 +53,9 @@ func runShow(in invocation, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := warnHistoryWithoutGit(in.stderr, []storage.Commit{c}); err != nil {
+		return err
+	}
 
 	from := storage.State{Kind: storage.CommitState}
 	if len(c.Parents) > 0 {
