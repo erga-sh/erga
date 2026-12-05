@@ -87,7 +87,7 @@ packages are created when the first code that needs them is written, not before.
 
 1. the agent stopping work updates `handoff.md` and runs `erga handoff`.
 2. `repository` records a `handoff` commit.
-3. `capsule` reads the commit's tree, generates `HANDOFF.md`, selects history and sessions, runs `privacy` over every file, and writes the archive with its manifest.
+3. `capsule` reads the commit's tree, generates `HANDOFF.md`, selects history and, only on explicit opt-in, normalized sessions, which it previews before writing. it runs `privacy` secret scanning and redaction over every file, including those sessions, and writes the archive with its manifest. raw vendor transcripts are never exported.
 
 ## storage strategy
 

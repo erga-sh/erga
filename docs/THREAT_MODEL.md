@@ -97,7 +97,7 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 
 | threat | mitigation | where |
 |---|---|---|
-| secrets in a session are shared | M2 has no transcript sharing or export (Q2). session push is deferred and not promised (B1). from M3, capsule session export requires explicit opt-in, normalized transcripts only, redaction, an export preview, and secret scanning; raw vendor transcripts are never exported (B2) | CORE, CAPSULE; B1 and B2 wording aligned per #86 |
+| secrets in a session are shared | M2 has no transcript sharing or export (Q2). session push is deferred and not promised (B1). from M3, capsule session export requires explicit opt-in, normalized transcripts only, redaction, an export preview, and secret scanning; raw vendor transcripts are never exported (B2) | CORE, CAPSULE; B1 wording aligned by #68 |
 | transcript contents enter a Git object store | sessions live outside the work tree and the Git store; commits reference them by id only; hooks never stage or commit (Q2, Q3); code snapshots exclude `.erga/` regardless of ignore rules | ADR-0003, CORE, AGENT; #68, #67, #73 |
 | a user or an agent copies transcript text into a versioned file | residual risk, documented in [erga-controlled storage and copied content](#erga-controlled-storage-and-copied-content). reduced by the work protocol and by redaction and history scanning at M3 and M5 boundaries | AGENT; #69; CAPSULE |
 | other local users read transcripts | Unix modes `0700` and `0600`; on Windows, restrictive access control lists or equivalent, and capture fails otherwise (B4) | CORE; #68, #75 |

@@ -123,8 +123,13 @@ the encoding of `history/` depends on the storage architecture (ADR-0003) and is
 
 ## sessions
 
+session export follows the maintainer decision on [#86 B2](https://github.com/erga-sh/erga/issues/86#issuecomment-7437147078): it "requires explicit opt-in, normalized transcripts only, redaction, an export preview, and secret scanning. Raw vendor transcripts must never be exported."
+
 - excluded unless the exporter passes `--include-sessions`.
-- when included, only normalized sessions are written, as `sessions/<session-id>.jsonl`, after redaction. raw vendor transcripts are never included.
+- when included, only normalized sessions are written, as `sessions/<session-id>.jsonl`.
+- every included session is scanned for secrets and redacted before it is written, and its findings appear in the redaction report.
+- before writing, export shows a preview of the sessions it would include. the form of the preview is specified with M3 export.
+- raw vendor transcripts are never included or exported. see [THREAT_MODEL.md](../docs/THREAT_MODEL.md).
 
 ## versioning
 
@@ -139,7 +144,7 @@ the encoding of `history/` depends on the storage architecture (ADR-0003) and is
 
 - default revision: `HEAD`. default output: `<task-slug>.erga` in the current directory.
 - `--history <none|first-parent|full>`, default `none`.
-- `--include-sessions` includes normalized sessions.
+- `--include-sessions` includes normalized sessions, after a preview, secret scanning, and redaction (see [sessions](#sessions)).
 - runs redaction over every file of the snapshot and over the manifest. with `--fail-on-findings`, export fails instead of redacting, so that a user can fix the source.
 - redaction detects known secret formats and likely secrets. it cannot find every secret or sensitive value, and the report says so.
 - history is never redacted in place; see [history](#history).

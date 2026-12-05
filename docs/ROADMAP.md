@@ -116,7 +116,7 @@ acceptance criteria:
 
 - [ ] a capsule exported by erga can be extracted with `tar` and understood from `HANDOFF.md` alone.
 - [ ] import verifies digests and rejects every case listed in [spec/CAPSULE.md](../spec/CAPSULE.md#safety-on-import), with tests.
-- [ ] export never includes sessions unless asked, and always reports redaction findings.
+- [ ] export never includes sessions unless asked, and always reports redaction findings. session export includes normalized sessions only, after a preview, secret scanning, and redaction, and never exports raw vendor transcripts ([#86 B2](https://github.com/erga-sh/erga/issues/86#issuecomment-7437147078)).
 - [ ] `erga handoff --to <agent> --launch` starts Claude Code or Codex on the brief.
 - [ ] a handoff taken while the code had uncommitted changes records a code snapshot, and the receiving agent on the same machine continues from exactly that code.
 
