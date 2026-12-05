@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/sergi/go-diff/diffmatchpatch"
@@ -17,8 +16,6 @@ const (
 	maxMatchLines = 8192
 	maxMatchPairs = 4 << 20
 	maxMatchBytes = 4 << 20
-	// A nonzero timeout enables go-diff's half-match speedup.
-	matchTimeout = time.Second
 	// funcLineMax is the length at which Git cuts the line it shows after a
 	// hunk's line numbers.
 	funcLineMax = 80
@@ -53,9 +50,8 @@ func splitLines(s string) []string {
 	return out
 }
 
-// match marks the lines that differ between a and b, as found by go-diff's
-// Myers diff. With a timeout set, go-diff also uses a speedup that can
-// return a slightly larger set than the minimal one, as go-git's diffs do.
+// match marks changed lines using input and edit limits that are independent
+// of elapsed time.
 func match(a, b *side, before, after []byte) bool {
 	n, m := len(a.lines), len(b.lines)
 	if n+m > maxMatchLines || m > 0 && n > maxMatchPairs/m || len(before)+len(after) > maxMatchBytes {
@@ -66,7 +62,7 @@ func match(a, b *side, before, after []byte) bool {
 		return false
 	}
 	dmp := diffmatchpatch.New()
-	dmp.DiffTimeout = matchTimeout
+	dmp.DiffTimeout = 0
 	ra, rb, _ := dmp.DiffLinesToRunes(string(before), string(after))
 	if len(ra) != len(a.lines) || len(rb) != len(b.lines) {
 		// go-diff split the lines differently: cannot happen, but replacing

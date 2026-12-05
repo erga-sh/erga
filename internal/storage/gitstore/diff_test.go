@@ -1054,4 +1054,12 @@ func TestDiffRejectsRenameBySizeBeforeReadingBlobBodies(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].Change != storage.Added || got[1].Change != storage.Deleted {
 		t.Fatalf("want two unmatched paths using size headers alone, got %+v, %v", got, err)
 	}
+	// Windows refuses to remove loose objects while a size probe still
+	// holds their file handles.
+	for _, content := range []string{old, large} {
+		id := string(blobID(content))
+		if err := os.Remove(filepath.Join(r.StorePath(), "objects", id[:2], id[2:])); err != nil {
+			t.Fatalf("remove size-only candidate: %v", err)
+		}
+	}
 }

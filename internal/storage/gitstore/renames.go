@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 
 	"github.com/erga-sh/erga/internal/storage"
 )
@@ -59,11 +60,12 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 
 	cache := make(map[storage.ID]renameContent)
 	sizes := make(map[storage.ID]int64)
+	sizeReader := renameSizes{dir: dotgit.New(w.repo.fs.Filesystem())}
 	blobSize := func(entry storage.FileEntry) (int64, error) {
 		if size, ok := sizes[entry.ID]; ok {
 			return size, nil
 		}
-		size, err := w.repo.blobSize(plumbing.NewHash(string(entry.ID)))
+		size, err := sizeReader.blobSize(plumbing.NewHash(string(entry.ID)))
 		if err != nil {
 			return 0, err
 		}
@@ -84,6 +86,13 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 			data, err = w.readFile(ctx, state, name, bytesLeft)
 		} else {
 			// The snapshot already recorded the blob ID, including for the index.
+			size, sizeErr := blobSize(entry)
+			if sizeErr != nil {
+				return renameContent{}, fmt.Errorf("size rename candidate %q: %w", name, sizeErr)
+			}
+			if size > bytesLeft {
+				return renameContent{}, errFileReadLimit
+			}
 			data, err = w.repo.readBlob(plumbing.NewHash(string(entry.ID)), bytesLeft)
 		}
 		if err != nil {
@@ -98,8 +107,8 @@ func (w *WorkTree) detectRenames(ctx context.Context, from, to storage.State, ch
 		if bytesLeft <= 0 || chunksLeft <= 0 {
 			return 0, nil
 		}
-		// Eliminate impossible stored pairs before decompressing either
-		// body or charging the content budget.
+		// Eliminate impossible stored pairs from object headers and delta
+		// prefixes before loading full contents.
 		if from.Kind != storage.WorkTreeState && to.Kind != storage.WorkTreeState {
 			oldEntry, newEntry := changes[src].Old, changes[dst].New
 			oldSize, err := blobSize(oldEntry)
