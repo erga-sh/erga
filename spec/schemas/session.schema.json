@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "erga normalized session record",
-  "description": "one line of a normalized session written at version 0.1",
+  "description": "writer record shapes for normalized session version 0.1. readers validate the header and common event envelope, then check payload shape for known kinds only.",
   "oneOf": [
     {
       "$ref": "#/$defs/header"
