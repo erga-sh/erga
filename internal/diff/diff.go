@@ -124,6 +124,30 @@ func writeFile(buf *bytes.Buffer, c storage.FileChange, before, after []byte) {
 		fmt.Fprintf(buf, "Binary files %s and %s differ\n", oldName, newName)
 		return
 	}
+	writeTextHunks(buf, oldName, newName, before, after)
+}
+
+// WriteTextPatch writes a unified proposal for a text file. A nil side
+// represents a missing file. The patch preserves bytes even when Git
+// would normally treat an instruction file containing NUL as binary.
+func WriteTextPatch(w io.Writer, path string, mode uint32, before, after []byte) error {
+	var buf bytes.Buffer
+	oldName, newName := quote("a/"+path), quote("b/"+path)
+	fmt.Fprintf(&buf, "diff --git %s %s\n", oldName, newName)
+	switch {
+	case before == nil:
+		fmt.Fprintf(&buf, "new file mode %06o\n", mode)
+		oldName = "/dev/null"
+	case after == nil:
+		fmt.Fprintf(&buf, "deleted file mode %06o\n", mode)
+		newName = "/dev/null"
+	}
+	writeTextHunks(&buf, oldName, newName, before, after)
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func writeTextHunks(buf *bytes.Buffer, oldName, newName string, before, after []byte) {
 	hunks := hunks(before, after)
 	if len(hunks) == 0 {
 		// an empty file was added or deleted: Git writes no file names

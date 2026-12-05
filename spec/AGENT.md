@@ -139,7 +139,7 @@ without erga, the integration can be removed by hand:
 
 ### line endings
 
-a target file keeps its line endings. setup writes the protocol section with the line ending of the file's first line: `CRLF` if that line ends in `CRLF`, otherwise `LF`. a file without any line ending, and a new file, use `LF`.
+a target file keeps its line endings. setup writes the protocol section with the line ending of the file's first line: `CRLF` if that line ends in `CRLF`, otherwise `LF`. a file without any line ending, and a new file, use `LF`. if appending to an unterminated file completes its first line ending by adding `LF` after a final `CR`, follow the [append rule](CLI.md#byte-rules) and write the section with `CRLF`.
 
 ## adapter contract
 
