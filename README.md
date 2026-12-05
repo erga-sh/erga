@@ -16,10 +16,11 @@ capture, version, share, and resume work across AI agents, models, and execution
 
 ## status
 
-M0 (foundation) is complete, including the storage prototype. M1 (core version control) is in progress: the commands are being built, and nothing is usable yet beyond `erga version`. see the [roadmap](docs/ROADMAP.md).
+M0 (foundation) is complete, including the storage prototype. M1 (core version control) is in progress: `init`, `config`, `status`, `add`, `commit`, `log`, `show`, and `diff` work on `main`. see the [user guide](docs/GUIDE.md) to try them, and the [roadmap](docs/ROADMAP.md) for what remains.
 
 ## documentation
 
+- [user guide](docs/GUIDE.md): using erga today, from `init` to handing a task to another agent.
 - [vision](docs/VISION.md): why erga exists and what it is not.
 - [roadmap](docs/ROADMAP.md): milestones and acceptance criteria.
 - [architecture](docs/ARCHITECTURE.md): components and data flow.
