@@ -197,7 +197,11 @@ erga add plan.md decisions.md   # stage specific files
 erga add -A                     # stage every change, including deletions
 ```
 
-paths are relative to your current directory, so inside `.erga/work/` you can name task files directly.
+paths are relative to your current directory when it is inside the work tree (`.erga/work/`), and relative to the work tree root everywhere else. so from the project root, name task files as `plan.md`, not `.erga/work/plan.md`:
+
+```text
+erga: stage .erga/work/plan.md: not found: path did not match any files
+```
 
 ## record a commit: `erga commit`
 
@@ -213,7 +217,7 @@ erga commit -m "describe the task"
 [88c95028f5739e043692063f59dbbb5b6239608c] describe the task
 ```
 
-- `-a` stages every change first, like `erga add -A`.
+- `-a` first stages changes and deletions of files already tracked, like `git commit -a`. it does not add new files: a new `handoff.md` is left out of the commit and stays untracked. use `erga add <file>` or `erga add -A` for new files.
 - `--kind checkpoint` marks an intermediate save. the default is `manual`. `handoff` commits come with `erga handoff` in M3.
 - `--agent <name>` records which agent did the work. it is plain attribution: erga does not check it, and it needs no session.
 - without `-m`, erga opens `$VISUAL` or `$EDITOR`. when standard input is not a terminal, `-m` is required (exit code 2).
