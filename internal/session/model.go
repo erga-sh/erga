@@ -65,11 +65,6 @@ var (
 	timestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]+)?Z$`)
 )
 
-// ValidID reports whether id is a full erga session id.
-func ValidID(id string) bool {
-	return sessionID.MatchString(id)
-}
-
 func validTimestamp(value string) bool {
 	if !timestamp.MatchString(value) {
 		return false

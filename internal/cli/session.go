@@ -115,7 +115,7 @@ func runSessionShow(in invocation, args []string) error {
 		return usageError("session show requires one session id")
 	}
 	id := flags.Arg(0)
-	if !session.ValidID(id) {
+	if !repository.ValidSessionID(id) {
 		return usageError("session id must be a full erga session id")
 	}
 	ctx := context.Background()
