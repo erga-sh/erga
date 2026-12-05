@@ -37,7 +37,7 @@ acceptance criteria:
 
 ## M1: core version control
 
-status: complete.
+status: done ([#53](https://github.com/erga-sh/erga/pull/53)).
 
 **goal:** a single person can version task state locally, with Git-like commands.
 
