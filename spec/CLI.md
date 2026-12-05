@@ -471,21 +471,21 @@ contents. removal adds no second format.
    [linking to commits](AGENT.md#linking-to-commits). if that recovery cannot
    tell whether the ref was published, exit 1, leave the session in place, and
    keep writes blocked as those rules require.
-4. clean temporary and unreferenced session files, as
-   [capture](AGENT.md#identity-and-local-storage) requires before a session
-   mutation. the selected directory is still catalogued, so this cleanup leaves
-   it in place.
-5. delete `.erga/sessions/<id>/` as specified above. if that path is a
-   symbolic link, unlink it and do not delete its target. if the path is
-   already absent, continue. if a deletion fails, leave the catalog as receipt
-   recovery left it, exit 1, and name the id without transcript contents.
-   files already deleted stay deleted. the catalog entry remains, so a retry
-   is still the missing-contents case and can finish the removal.
-6. atomically replace the catalog, with the protections in
+4. delete `.erga/sessions/<id>/` as specified above, and no other session
+   directory. if that path is a symbolic link, unlink it and do not delete its
+   target. if the path is already absent, continue. if a deletion fails, leave
+   the catalog as receipt recovery left it, exit 1, and name the id without
+   transcript contents. files already deleted stay deleted. the catalog entry
+   remains, so a retry is still the missing-contents case and can finish the
+   removal.
+5. atomically replace the catalog, with the protections in
    [CORE.md](CORE.md#session). start from the catalog after receipt recovery
    and drop that id's mapping, digests, and pending links on every task. write
    the replacement through a temporary file on the same filesystem. do not
-   write a tombstone.
+   write a tombstone. remove that temporary file as part of the replacement.
+   do not delete unreferenced files under any other session directory. capture
+   does that before its next publication
+   ([identity and local storage](AGENT.md#identity-and-local-storage)).
 
 catalog replacement is the success point. text output is `removed <id>`.
 `--json` writes one object with both of these fields:
@@ -500,10 +500,10 @@ including with `--json`. output and diagnostics never include transcript
 contents. exit 0.
 
 an interruption before catalog replacement leaves the existing session record
-authoritative. a retry removes what remains and exits 0. an interruption after
-replacement has removed the session, and a retry exits 1. unreferenced files
-left after replacement are cleaned before the next session mutation by the
-rule cited above. removal does not scan history to finish that cleanup.
+authoritative. a retry removes what remains of that session and exits 0. an
+interruption after replacement has removed the session, and a retry exits 1.
+removal does not scan history, and it does not clean files left unreferenced
+under another session.
 
 a capture or commit that already holds the lock does not see the removal, and
 `session rm` exits 1 when it cannot take the lock. a capture that takes the
