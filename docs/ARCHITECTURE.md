@@ -80,7 +80,7 @@ packages are created when the first code that needs them is written, not before.
 
 1. a user command or an agent hook runs `erga capture`.
 2. the adapter locates the vendor session and normalizes it. it reads the vendor store without changing it.
-3. `repository` saves the normalized transcript in protected local storage under `.erga/sessions/`, keyed by session id. a raw copy requires explicit opt-in and preserves the vendor bytes. recapturing a vendor session updates the same record.
+3. `repository` saves the normalized transcript in protected local storage under `.erga/sessions/`, keyed by session id. a raw copy requires explicit opt-in and preserves the vendor bytes. recapturing a vendor session updates the same record while its catalog entry exists. after `session rm`, a capture of that vendor session creates a new record and a new erga id. historical commit trailers keep the removed id.
 4. under the repository lock, capture publishes a changed revision and a pending link for the current task. a separate `erga commit` consumes that task's pending links and records session ids in commit metadata. see the [capture and linking rules](../spec/AGENT.md#capture).
 
 ### handoff and capsule export (planned for M3)
