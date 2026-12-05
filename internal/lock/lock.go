@@ -24,6 +24,9 @@ type Lock struct {
 func Acquire(path string) (*Lock, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
+		f, err = retryLockCreate(path, err)
+	}
+	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, heldError(path)
 		}

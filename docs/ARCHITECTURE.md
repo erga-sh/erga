@@ -50,7 +50,7 @@ flowchart TB
 | `internal/capsule` | capsule export, import, inspection, and `HANDOFF.md` generation | `repository`, `task`, `session`, `privacy` |
 | `internal/recovery` | restore, reset, revert, and reflog semantics | `repository`, `storage` |
 | `internal/privacy` | secret detection and redaction | standard library only |
-| `internal/lock` | the repository lock file (`.erga/lock`) | standard library only |
+| `internal/lock` | the repository lock file (`.erga/lock`) | standard library and `golang.org/x/sys/windows` for native lock errors |
 | `internal/transport` | remotes, fetch, and push | `repository`, `storage`, `privacy` |
 
 `internal/cli`, `internal/session`, `internal/privacy`, `internal/code`, and `internal/lock` are additions to the initial repository sketch. they keep command handling out of the domain packages and avoid import cycles between `agent`, `capsule`, and `transport`.
