@@ -37,7 +37,7 @@ acceptance criteria:
 
 ## M1: core version control
 
-status: complete on `main` once the history warning and CLI contract clarification land ([#53](https://github.com/erga-sh/erga/pull/53)).
+status: complete.
 
 **goal:** a single person can version task state locally, with Git-like commands.
 
