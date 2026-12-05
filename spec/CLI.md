@@ -164,8 +164,8 @@ records the index as a new commit on the current branch.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
 - `--agent <name>` records the supplied name directly as an `Erga-Agent` trailer. it is user-supplied attribution and requires no linked session. an empty name or a name containing a line break or control character is a usage error. if no attribution is supplied, M1 writes no `Erga-Agent` trailer.
-- `--session <id>` (M2) adds an exact erga session id to the pending links for the task in the staged `task.json`. repeat to add more ids. each id is linked once. an invalid or unavailable explicit id exits 1 before publishing the ref. M1 rejects the flag with exit 2.
-- in M2, every successful commit links that task's pending revisions, including when `--session` is absent. an explicit id already pending for the task uses that pending revision. other explicit ids use their current revision. publication of the commit ref consumes only the pending links selected for its task. a failure before publication leaves pending links in place. capture ordering, publication, and recovery follow [session linking](AGENT.md#linking-to-commits).
+- `--session <id>` (M2) selects a full erga session id for this commit in addition to the pending links for the task identified by the staged `task.json`. repeat to select more ids. each id is linked once. explicit selection never creates a pending link. a malformed id is a usage error (exit 2). a well-formed id absent from the local catalog exits 1 before publishing the ref. M1 rejects the flag with exit 2.
+- in M2, every successful commit links that task's pending revisions, including when `--session` is absent. an explicit id already pending for the task uses that pending revision. other explicit ids use their current revision. publication of the commit ref consumes only the pending links selected for its task. a failure before publication preserves existing pending links and records no new links. capture ordering, publication, and recovery follow [session linking](AGENT.md#linking-to-commits).
 - if any selected normalized revision is missing, exit 1 before publishing the ref and preserve all pending links. this applies to both automatic pending links and explicit `--session` selections. report the erga id whose selected revision is missing.
 - the commit records one `Erga-Session` trailer per linked id and derives `Erga-Agent` and `Erga-Model` from the selected revisions under the [attribution rules](AGENT.md#linking-to-commits). the explicit `--agent` value is additive. the text success format stays the same and `commit` has no `--json`.
 - the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
@@ -192,7 +192,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 | `agents` | array of recorded `Erga-Agent` values in trailer order |
 | `message` | commit message with the erga metadata block removed |
 | `code` | the recorded [code reference object](#erga-status), or `null` when the commit records no code reference, including commits without erga metadata |
-| `session_ids` (M2) | array of linked session ids in trailer order, including ids whose contents are missing |
+| `session_ids` (M2 for `log`, M1 for `show`) | array of linked session ids in trailer order, including ids whose contents are missing |
 | `sessions` (M2) | array in the same order, with a string `id` and boolean `available` per entry. `available` reports whether the current normalized contents can be found locally |
 
 commits with no session trailers have empty session arrays. a missing session does not cause a history command to fail. availability describes the session's current local normalized contents. it does not report whether the exact revision selected when the commit was made is still available. history displays links without reading transcript events. recorded agent attribution stays available in `agents` and in text even when the session is missing.
@@ -203,7 +203,7 @@ shows a commit's metadata and its diff against its first parent. `--json` includ
 
 - defaults to `HEAD`. a missing revision, including an unborn `HEAD`, exits with code 1. a root commit is compared with an empty tree.
 - the patch follows Git's unified diff format. binary changes are reported without dumping the file contents.
-- M2 text output shows the same session lines as default `log` output, in the commit metadata before the diff. JSON includes `sessions` from the log entry and preserves the existing `session_ids` field.
+- M2 text output shows the same session lines as default `log` output, in the commit metadata before the diff.
 - `--json` writes one object with the fields of a log entry and the following additional fields:
 
 | field | value |
@@ -214,7 +214,6 @@ shows a commit's metadata and its diff against its first parent. `--json` includ
 | `metadata_version` | integer from `Erga-Version`, or `null` |
 | `task_id` | task id or `null` |
 | `models` | array of recorded model ids in trailer order |
-| `session_ids` | array of linked session ids in trailer order |
 | `handoff_to` | recorded handoff target or `null` |
 | `diff` | unified diff text, empty when the trees match; invalid UTF-8 bytes are replaced in JSON strings |
 
@@ -315,8 +314,9 @@ exits 2. an outside-repository hook invocation skips capture with empty standard
 output and standard error, including with `--json`. in-repository failures include an
 unsupported operation, invalid task or input, a limit or timeout, lock
 contention, or unsafe storage. the installed hook always returns a non-blocking
-result to the agent, even when capture fails, times out, or cannot start. it
-emits no vendor decision and relays only content-free diagnostics.
+result to the agent, even when capture fails, times out, or cannot start. the
+installed hook command must omit `--json`. it emits no vendor decision and
+relays only content-free diagnostics.
 
 ### `erga session list [--json]`
 
