@@ -6,7 +6,7 @@ status: draft. terms are defined in [CORE.md](CORE.md).
 
 - **Git where the semantics match.** if a Git command does the same thing in erga, it has the same name, the same common flags, and the same behavior. if the semantics differ, the difference is listed in [divergences from Git](#divergences-from-git).
 - **agents are first-class users.** state reports support `--json`. `diff` produces a Git-style patch or a text summary. commands never prompt when standard input is not a terminal and exit with documented codes.
-- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`).
+- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`). `erga agent setup` is the explicit exception: it writes agent instruction files and agent configuration outside the erga repository, only after showing the exact change and receiving explicit approval ([`agent setup`](#erga-agent-setup-agent), [ADR-0004](../docs/adr/0004-relationship-to-source-code.md#amendment-agent-setup)). `erga init` also adds `.erga/` to Git's exclude file.
 
 ## invocation
 
@@ -236,6 +236,109 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 - a relative `code.path` is resolved from the directory containing `.erga`. without it, Git configuration is read from that containing directory.
 - an unknown key on the command line is exit code 2. reading an unset key with no fallback is exit code 1. a valid config invocation outside a repository exits with code 3.
 - reads print the value and `--list` prints stored settings as `key=value` lines. with `--json`, a read returns an object with string fields `key` and `value`, and `--list` returns an object mapping stored keys to string values. writes produce no output.
+
+## M2 commands
+
+### `erga agent setup <agent>`
+
+installs an agent's integration into the project: the [work protocol](AGENT.md#work-protocol) and, where the adapter supports them, capture hooks. it is the explicit exception to the [principle](#principles) that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, [ADR-0004 amendment](../docs/adr/0004-relationship-to-source-code.md#amendment-agent-setup)). the rules that every target follows are in [AGENT.md](AGENT.md#agent-setup).
+
+```
+erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]
+```
+
+- `<agent>` is a built-in adapter name. an unknown name is exit code 2.
+- `--scope project` (the default) writes the project targets. `--scope user` writes user-level targets and must be given explicitly. a scope the adapter does not support is exit code 2.
+- `--remove` removes what setup installs instead of installing it.
+- `--dry-run` shows the proposed change and writes nothing.
+- `--yes` approves the proposed change without a prompt. `--dry-run` and `--yes` together are exit code 2.
+- requires an erga repository (exit code 3 otherwise). the project directory is the directory that contains the erga directory, after `-C` and `ERGA_DIR` are applied. it does not require a code repository, a task, or the repository lock, because it does not change the erga repository.
+
+#### targets
+
+the targets for each agent and scope are defined in its adapter spec:
+
+| agent | project scope | user scope | spec |
+|---|---|---|---|
+| `generic` | `AGENTS.md` | not supported | [adapters/generic.md](adapters/generic.md) |
+| `claude-code` | defined by #71 | defined by #71 | `spec/adapters/claude-code.md` |
+| `codex` | defined by #72 | defined by #72 | `spec/adapters/codex.md` |
+
+#### files written outside the erga repository
+
+`agent setup` writes only:
+
+- the targets that the adapter spec names for the selected scope, and only the protocol section or erga's hook entries in them.
+- the exclude file that Git reports (`git rev-parse --git-path info/exclude`), only to exclude a generated local file ([exclusion](AGENT.md#exclusion-from-source-control)).
+
+it never writes `.gitignore` or another tracked ignore file, never stages or commits, and never changes the code repository's index, branches, or `HEAD`. the only other command that writes outside the erga directory is `erga init`, which creates the repository and adds `.erga/` to the same exclude file.
+
+#### the proposal
+
+before any write, setup computes every change for the selected agent and scope and shows it:
+
+- standard output receives the proposed change as a Git-style unified patch, one file section per target that changes. project targets use paths relative to the project directory; user targets use absolute paths. a new file is shown against `/dev/null`, a deleted file with `/dev/null` as the new side. when nothing changes, standard output is empty.
+- standard error receives one line per target: its path, the action (`create`, `update`, `remove`, `delete`, or `unchanged`), the scope, and its Git state (`tracked`, `untracked`, `ignored`, `not in Git`, or `unknown` when `git` is not available). a tracked target is always labeled, because the change would be shared through the code repository.
+- the change that is applied is exactly the change that was shown.
+
+#### approval
+
+| invocation | nothing to change | changes pending |
+|---|---|---|
+| `--dry-run` | exit 0 | shows the proposal, writes nothing, exit 0 |
+| `--yes` | exit 0 | shows the proposal and applies it, exit 0 |
+| neither, standard input is a terminal | exit 0, no prompt | shows the proposal and asks on standard error whether to apply it. only `y` or `yes`, in any case, applies it. any other answer, or end of input, writes nothing, exit 1 |
+| neither, standard input is not a terminal | exit 0 | shows the proposal, writes nothing, and reports that `--yes` or `--dry-run` is required, exit 2 |
+
+so without authorization, a non-interactive run writes no file, for every target and scope (Q5). `--yes` and a confirmation at the terminal are the only forms of authorization; they cover tracked files and user-level files alike, which the proposal labels.
+
+#### instruction file states
+
+for each instruction file target, setup and `--remove` behave as follows. errors exit with code 1 and write no file, for any target; they are detected before anything is written, also with `--dry-run`.
+
+| file state | setup | `--remove` |
+|---|---|---|
+| missing | create the file with the section | nothing to change |
+| present, no marker lines | append the section | nothing to change |
+| one section, current | nothing to change | remove the section |
+| one section, outdated | replace the section | remove the section |
+| one section of a newer protocol version | error: never downgrade | remove the section |
+| duplicated, unbalanced, out of order, or malformed markers | error, naming the marker lines | error, naming the marker lines |
+| not a regular file (a directory, a symbolic link, or another type) | error | error |
+| not readable | error | error |
+| read-only, and a change is pending | error; with `--dry-run`, a warning and exit 0 | error; with `--dry-run`, a warning and exit 0 |
+
+- a file has one section when it has exactly two marker lines, a valid begin marker followed by the end marker ([markers](AGENT.md#markers)). any other combination of marker lines is an error, including markers inside a fenced code block.
+- a section is current when its bytes equal the section of the current protocol version in the file's [line ending](AGENT.md#line-endings). a section whose version is newer than the current one is never replaced. any other section is outdated, including a current-version section with edits inside the markers; setup replaces it, and the proposal shows the edits it discards.
+- setup never changes a file's permissions. a read-only file is left to the user.
+
+#### byte rules
+
+`LE` is the file's line ending ([line endings](AGENT.md#line-endings)) and `S` is the section of the current protocol version written with `LE`.
+
+- **create:** the file is `S`.
+- **append:** an empty file becomes `S`. a file `F` that ends with a line ending becomes `F` + `LE` + `S`. a file `F` that does not becomes `F` + `LE` + `LE` + `S`.
+- **replace:** the bytes from the start of the begin marker line through the line ending of the end marker line are replaced by `S`. if the end marker line is the last line and has no line ending, the replaced range ends at the end of the file.
+- **remove:** the same range is deleted. if the bytes before it then end with two line endings (`LE` + `LE`), the last `LE` is deleted too. if the file is then empty, it is deleted.
+
+#### idempotency
+
+these properties are testable for every agent and scope:
+
+- after a successful setup, a second run with the same erga version, agent, and scope shows an empty patch, writes nothing, and exits with code 0, with or without a terminal and with or without `--yes`. every target file stays byte-identical.
+- the same holds for a second `--remove`.
+- content outside the section is byte-identical after setup and after removal, including line endings and a byte order mark.
+
+#### removal
+
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. after a setup followed by a removal, with no other change in between, an instruction file is byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
+
+#### applying
+
+1. setup validates every target before writing any. a validation error writes nothing.
+2. after approval, setup reads every target again. if one has changed since the proposal was computed, it writes nothing and exits with code 1.
+3. each file is written to a temporary file in the same directory and renamed over the target, so a failed write leaves the original unchanged. an existing file keeps its permissions; a new file gets the user's default permissions. missing parent directories are created only where the adapter spec says so.
+4. if a write fails after other targets were written, setup reports which targets were written and exits with code 1. running setup again completes the change.
 
 ## divergences from Git
 
