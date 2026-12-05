@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// Bound both Myers' search space and the data it interns. Beyond these
-	// limits the patch keeps common edges and replaces the differing middle.
+	// Bound go-diff's search space and the data it interns. Larger inputs
+	// use an edit-budgeted search before falling back to replacement.
 	maxMatchLines = 8192
 	maxMatchPairs = 4 << 20
 	maxMatchBytes = 4 << 20
@@ -59,6 +59,9 @@ func splitLines(s string) []string {
 func match(a, b *side, before, after []byte) bool {
 	n, m := len(a.lines), len(b.lines)
 	if n+m > maxMatchLines || m > 0 && n > maxMatchPairs/m || len(before)+len(after) > maxMatchBytes {
+		if matchSparse(a, b) {
+			return true
+		}
 		markMiddle(a, b)
 		return false
 	}

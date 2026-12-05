@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -128,7 +129,33 @@ func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 	const formFeedNext = "start\n\f\n\f\n    body\n\f\nend\n"
 	const next = "\n    b\nB\n}\nB\n\nB\n    b\n    a\n\nA\n    b\n"
 	const common = "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\n"
+	var largeOld, largeNext strings.Builder
+	for i := 1; i <= 3000; i++ {
+		line := fmt.Sprintf("%d\n", i)
+		largeOld.WriteString(line)
+		switch i {
+		case 10:
+			largeNext.WriteString("edited near the start\n")
+		case 2990:
+			largeNext.WriteString("edited near the end\n")
+		default:
+			largeNext.WriteString(line)
+		}
+	}
+	var shiftOld, shiftNext strings.Builder
+	for i := 1; i <= 10000; i++ {
+		line := fmt.Sprintf("%d\n", i)
+		shiftOld.WriteString(line)
+		if i == 10 {
+			shiftNext.WriteString("inserted near the start\n")
+		}
+		if i != 9990 {
+			shiftNext.WriteString(line)
+		}
+	}
 	before := map[string]string{
+		"large-sparse.txt":        largeOld.String(),
+		"large-shift.txt":         shiftOld.String(),
 		"repeat.txt":              old,
 		"form-feed.txt":           formFeedOld,
 		"old/priority.txt":        common + "row 7\nrow 8\n",
@@ -141,6 +168,8 @@ func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
 		"old/unmatched.txt":       "shared\n" + strings.Repeat("before\n", 4),
 	}
 	after := map[string]string{
+		"large-sparse.txt":         largeNext.String(),
+		"large-shift.txt":          shiftNext.String(),
 		"repeat.txt":               next,
 		"form-feed.txt":            formFeedNext,
 		"new/priority.txt":         common + "row X\nrow Y\n",

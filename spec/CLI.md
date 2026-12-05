@@ -225,7 +225,7 @@ the default output is a Git-style unified patch with rename detection enabled. m
 
 `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
 
-similarity scoring has fixed work limits. after those limits are reached, remaining unmatched paths are shown as additions and deletions. for very large text changes, the patch may replace the changed region as a single block.
+similarity scoring has fixed work limits. after those limits are reached, remaining unmatched paths are shown as additions and deletions. large text comparisons use a bounded search that can resolve up to 64 line insertions or deletions in total. if the search reaches its limit, the patch keeps common leading and trailing lines and replaces the changed region as a single block.
 
 ### `erga config`
 
