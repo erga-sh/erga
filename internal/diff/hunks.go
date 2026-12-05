@@ -179,12 +179,9 @@ func (s *side) shiftUp(r *run) bool {
 	return true
 }
 
-// normalize chooses, among the equivalent places of each run of changed
-// lines, the one Git usually chooses: the lowest place, unless the run can
-// sit next to a change of the other side, in which case the lowest such
-// place, so that deleted and inserted lines stay together. Runs that touch
-// while moving merge. Runs of the old version are placed first, then runs
-// of the new one.
+// normalize merges adjacent runs and aligns replacements. When an insertion
+// or deletion can slide across identical lines, Git's indentation heuristic
+// favors boundaries around blank lines and between blocks.
 func normalize(a, b *side) {
 	place(a, b)
 	place(b, a)
@@ -194,12 +191,14 @@ func place(s, other *side) {
 	r, o := s.firstRun(), other.firstRun()
 	for {
 		if r.end > r.start {
-			paired := false
+			var paired bool
+			var earliestEnd int
 			for {
 				size := r.end - r.start
 				for s.shiftUp(&r) {
 					other.prevRun(&o)
 				}
+				earliestEnd = r.end
 				paired = o.end > o.start
 				for s.shiftDown(&r) {
 					other.nextRun(&o)
@@ -209,8 +208,15 @@ func place(s, other *side) {
 					break
 				}
 			}
-			for paired && o.end == o.start && s.shiftUp(&r) {
-				other.prevRun(&o)
+			if paired {
+				for o.end == o.start && s.shiftUp(&r) {
+					other.prevRun(&o)
+				}
+			} else if earliestEnd < r.end {
+				end := preferredEnd(s.lines, r, earliestEnd)
+				for r.end > end && s.shiftUp(&r) {
+					other.prevRun(&o)
+				}
 			}
 		}
 		if !s.nextRun(&r) || !other.nextRun(&o) {

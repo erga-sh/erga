@@ -5,6 +5,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/erga-sh/erga/internal/storage"
 )
 
 // WriteName writes a repository path using the same quoting as the patch.
@@ -24,8 +26,8 @@ type Stat struct {
 
 // FileStat counts the changes shown in the unified diff for a path.
 // Git omits binary sizes when both sides refer to the same stored blob.
-func FileStat(path string, before, after []byte, sameStoredBlob bool) Stat {
-	s := Stat{path: quote(path), beforeBytes: len(before), afterBytes: len(after)}
+func FileStat(change storage.FileChange, before, after []byte, sameStoredBlob bool) Stat {
+	s := Stat{path: statPath(change), beforeBytes: len(before), afterBytes: len(after)}
 	s.binary = IsBinary(before) || IsBinary(after)
 	if s.binary {
 		s.showBinarySizes = !sameStoredBlob
@@ -38,6 +40,32 @@ func FileStat(path string, before, after []byte, sameStoredBlob bool) Stat {
 		}
 	}
 	return s
+}
+
+// statPath compacts the shared directory prefix and path suffix of a rename.
+func statPath(c storage.FileChange) string {
+	if c.Change != storage.Renamed {
+		return quote(c.Path)
+	}
+	old, target := quote(c.OldPath), quote(c.Path)
+	if old[0] == '"' || target[0] == '"' {
+		return old + " => " + target
+	}
+	var prefix, suffix int
+	for i := 0; i < min(len(old), len(target)) && old[i] == target[i]; i++ {
+		if old[i] == '/' {
+			prefix = i + 1
+		}
+	}
+	for i := 1; i <= min(len(old), len(target))-prefix && old[len(old)-i] == target[len(target)-i]; i++ {
+		if old[len(old)-i] == '/' {
+			suffix = i
+		}
+	}
+	if prefix == 0 && suffix == 0 {
+		return old + " => " + target
+	}
+	return old[:prefix] + "{" + old[prefix:len(old)-suffix] + " => " + target[prefix:len(target)-suffix] + "}" + target[len(target)-suffix:]
 }
 
 // WriteStat writes per-file counts followed by the totals.

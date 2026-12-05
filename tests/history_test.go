@@ -123,7 +123,7 @@ func TestHistoryLogAndShow(t *testing.T) {
 		if rev != "HEAD" {
 			wantID = root
 		}
-		wantPatch := f.runGit(t, "-c", "core.abbrev=7", "show", "--root", "--format=", "--no-color", "--no-renames", wantID)
+		wantPatch := f.runGit(t, "-c", "core.abbrev=7", "show", "--root", "--format=", "--no-color", wantID)
 		if show.ID != wantID || show.Tree == "" || len(show.Committer) == 0 || show.Version != 1 ||
 			show.TaskID != "t_01JD6X3Q8Y9K2M4N5P6R7S8T9V" || show.Models == nil || len(show.Models) != 0 || show.SessionIDs == nil ||
 			len(show.SessionIDs) != 0 || string(show.HandoffTo) != "null" || string(show.Code) != "null" ||
@@ -137,7 +137,7 @@ func TestHistoryLogAndShow(t *testing.T) {
 	r = ergaWith(t, f.opts, "show")
 	r.wantCode(t, 0)
 	r.wantStderr(t)
-	r.wantStdout(t, "checkpoint", "Binary files", "deleted file mode", "new file mode")
+	r.wantStdout(t, "checkpoint", "Binary files", "rename from old.txt", "rename to new.txt", "new file mode")
 }
 
 func TestHistoryPlainGitCommit(t *testing.T) {

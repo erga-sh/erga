@@ -126,7 +126,7 @@ func (w *WorkTree) Diff(ctx context.Context, from, to storage.State) ([]storage.
 	}
 	// byte order of the full paths is also Git's order of the entries
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, nil
+	return w.detectRenames(ctx, from, to, out)
 }
 
 // stateFiles returns the files of state s by path, taking the index from
