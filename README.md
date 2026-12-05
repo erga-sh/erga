@@ -16,7 +16,7 @@ capture, version, share, and resume work across AI agents, models, and execution
 
 ## status
 
-the foundation milestone (M0) is complete. the core version control commands (M1) are available on `main`. you can initialize a task, stage and commit task files, and inspect local history and diffs. see the [roadmap](docs/ROADMAP.md#m1-core-version-control) for the open M1 acceptance criteria.
+the foundation milestone (M0) is complete. the core version control commands (M1) let you initialize a task, stage and commit task files, and inspect local history and diffs. see the [roadmap](docs/ROADMAP.md#m1-core-version-control) for the M1 acceptance evidence.
 
 see the [user guide](docs/GUIDE.md) to try the commands.
 

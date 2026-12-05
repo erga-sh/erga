@@ -74,6 +74,9 @@ func runLog(in invocation, args []string) error {
 			return err
 		}
 	}
+	if err := warnHistoryWithoutGit(in.stderr, commits); err != nil {
+		return err
+	}
 	switch {
 	case *asJSON:
 		entries := make([]historyEntry, 0, len(commits))

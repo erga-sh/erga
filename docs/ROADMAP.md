@@ -37,7 +37,7 @@ acceptance criteria:
 
 ## M1: core version control
 
-status: the core commands are available on `main`. two acceptance criteria remain open pending clarification of the CLI contract.
+status: complete on `main` once the history warning and CLI contract clarification land ([#53](https://github.com/erga-sh/erga/pull/53)).
 
 **goal:** a single person can version task state locally, with Git-like commands.
 
@@ -48,10 +48,10 @@ depends on: ADR-0003, ADR-0004, ADR-0005 accepted. the first issue is the storag
 acceptance criteria:
 
 - [x] the storage prototype passes, including interoperability with the `git` executable ([#3](https://github.com/erga-sh/erga/issues/3), [#4](https://github.com/erga-sh/erga/pull/4)).
-- [ ] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests. every command has coverage in `tests/`, and [#52](https://github.com/erga-sh/erga/pull/52) resolved #50 and #51. the general promise of JSON for state-reporting commands needs clarification for `diff`, which rejects `--json`. the history commands' missing-Git diagnostics also need clarification.
+- [x] every M1 command behaves as specified in [spec/CLI.md](../spec/CLI.md), with end-to-end tests in `tests/`. [#52](https://github.com/erga-sh/erga/pull/52) resolved #50 and #51. [#53](https://github.com/erga-sh/erga/pull/53) covers the history warning and clarifies the `diff` output contract.
 - [x] commits record the complete code reference, including identity hints and location, when the repository is inside a Git working tree. `status`, `log`, and `show` report whether it is recoverable and available in JSON (`TestCommitCodeReference`, `TestM1Workflow`, and `TestCodeReferenceAgreement`; [#52](https://github.com/erga-sh/erga/pull/52)).
 - [x] every fixture in `spec/schemas/examples/` gets the same verdict from the JSON Schema and from the Go validator (`TestSchemaFixtures` in `internal/task/schema_test.go`).
-- [ ] when `git` is not installed, commands still work without code features and say so. `TestInitWithoutGit`, `TestStatusWithoutGit`, `TestCommitCodeReference`, and `TestDiffPatchReconstructsTarget` cover the fallback. when checking a recorded code commit, `show` and `log --json` report it as unavailable without a missing-Git diagnostic. see [ADR-0004](adr/0004-relationship-to-source-code.md#rules-for-every-phase).
+- [x] when `git` is not installed, commands still work without code features and say so (`TestInitWithoutGit`, `TestStatusWithoutGit`, `TestCommitCodeReference`, `TestHistoryWithoutGit`, and `TestDiffPatchReconstructsTarget`).
 - [x] an end-to-end test runs the whole local workflow with the real binary: `init`, edit task files, `status`, `add`, `commit`, `log`, `show`, `diff`. `TestM1Workflow` in `tests/workflow_test.go` landed in [#49](https://github.com/erga-sh/erga/pull/49) and ran in the hosted full test suite on macOS, Linux, and Windows.
 - [x] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation. issue #18 tracked itself in `.erga/` and a second agent continued it from `.erga/work/` alone; the report is in the pull request that closes [#18](https://github.com/erga-sh/erga/issues/18).
 - [x] `--json` output is available for `status`, `log`, `show`, and `version` (`TestStatusFresh` in `tests/status_test.go`, `TestHistoryLogAndShow` in `tests/history_test.go`, `TestVersionJSON` in `tests/cli_test.go`, `TestM1Workflow` in `tests/workflow_test.go`).

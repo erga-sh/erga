@@ -2,11 +2,33 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 
 	"github.com/erga-sh/erga/internal/code"
 	"github.com/erga-sh/erga/internal/repository"
 	"github.com/erga-sh/erga/internal/storage"
 )
+
+func warnGitUnavailable(stderr io.Writer) error {
+	_, err := fmt.Fprintln(stderr, "warning: git executable not available, code features are unavailable")
+	return err
+}
+
+func warnHistoryWithoutGit(stderr io.Writer, commits []storage.Commit) error {
+	for _, commit := range commits {
+		ref := recordedCode(commit)
+		if ref == nil || ref.Commit == "" {
+			continue
+		}
+		if errors.Is(code.CheckGit(), code.ErrGitUnavailable) {
+			return warnGitUnavailable(stderr)
+		}
+		break
+	}
+	return nil
+}
 
 // codeObject is the code reference object that status, show, and log report.
 type codeObject struct {

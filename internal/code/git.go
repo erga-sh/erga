@@ -14,6 +14,12 @@ import (
 // ErrGitUnavailable reports that no Git executable could be found.
 var ErrGitUnavailable = errors.New("git executable not available")
 
+// CheckGit reports whether the Git executable can be found.
+func CheckGit() error {
+	_, err := findGit()
+	return err
+}
+
 func findGit() (string, error) {
 	binary, err := exec.LookPath("git")
 	if errors.Is(err, exec.ErrNotFound) {
