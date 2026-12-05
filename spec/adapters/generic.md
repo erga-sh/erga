@@ -15,6 +15,7 @@ status: draft. terms are defined in [CORE.md](../CORE.md); the adapter contract 
 | `Name` | returns `generic` |
 | `Detect` | never fails. reports installed, no version, no session store, and the capability list `["protocol"]` |
 | `Sessions` | returns `ErrNotSupported` |
+| `ResolveHook` | returns `ErrNotSupported`. `generic` installs no hooks |
 | `Capture` | returns `ErrNotSupported` |
 | `Launch` | returns `ErrNotSupported` |
 
@@ -40,4 +41,4 @@ it installs no hooks, so it never captures sessions. sessions of an agent that u
 
 ## conformance
 
-`generic` has no capture, so it has no session fixtures. the conformance suite checks that it reports exactly the `protocol` capability and that `Sessions`, `Capture`, and `Launch` return `ErrNotSupported`.
+`generic` has no capture, so it has no session fixtures. the conformance suite checks that it reports exactly the `protocol` capability and that `Sessions`, `ResolveHook`, `Capture`, and `Launch` return `ErrNotSupported`.
