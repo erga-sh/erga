@@ -55,16 +55,16 @@ parity: **same** means Git semantics; **adapted** means a Git command whose beha
 | `version` | M0 | same | print the version |
 | `help` | M0 | same | show help |
 | `init` | M1 | adapted | create a repository and a new task |
-| `status` | M1 | adapted | show task, staged and unstaged changes, and code state |
+| `status` | M1 | adapted | show task, changes, code state, and pending session count (M2) |
 | `add` | M1 | same | stage work tree changes |
-| `commit` | M1 | adapted | record the index, with provenance and code reference |
-| `log` | M1 | same | list commits |
-| `show` | M1 | same | show a commit |
+| `commit` | M1 | adapted | record the index, with provenance, code reference, and session links (M2) |
+| `log` | M1 | adapted | list commits and linked sessions (M2) |
+| `show` | M1 | adapted | show a commit and its linked sessions (M2) |
 | `diff` | M1 | same | compare work tree, index, and commits |
 | `config` | M1 | same | read and write repository configuration |
-| `agent` | M2 | erga | detect agents and install integrations |
-| `capture` | M2 | erga | capture agent sessions |
-| `session` | M2 | erga | list and inspect captured sessions |
+| `agent list`, `agent setup` | M2 | erga | detect built-in adapters and install integrations |
+| `capture` | M2 | erga | import an agent session manually or through a hook |
+| `session list`, `session show` | M2 | erga | list captured sessions and read a normalized transcript |
 | `handoff` | M3 | erga | prepare a task for another agent |
 | `capsule` | M3 | erga | export, import, and inspect capsules |
 | `task` | M4 | erga | create tasks and list the tasks in a repository |
@@ -118,7 +118,7 @@ shows:
 - the task id, title, and status from the work tree. if `task.json` is missing or invalid, status still reports changes and emits a warning.
 - staged changes, unstaged changes, and untracked files in the work tree.
 - the code reference that the next commit would record if a Git repository is associated, and whether it is recoverable and available (ADR-0004). for example, `code: fix/login-timeout at 9b8e7d6, uncommitted changes (not recoverable, available)`. if `git` is not installed, status warns on standard error that code features are unavailable.
-- from M2: the number of sessions captured since the last commit.
+- from M2: `pending sessions: <count>`, counting only links whose selected normalized revision is available locally. list each remaining pending id separately as `pending session: <id> (contents missing)`, in ascending id order. pending links belong to the current task, including links on other branches of that task. use the checked-out HEAD task id or, before the first commit, the validated work tree task id, as in [capture](AGENT.md#repository-and-task-association). if there is no valid current task, report zero and no pending ids.
 
 `-s`/`--short` gives the porcelain format of `git status --short`, with paths relative to the erga work tree root. it only reports work tree changes. `--short` and `--json` are mutually exclusive.
 
@@ -132,6 +132,8 @@ shows:
 | `changes` | array of changed paths sorted by path, empty on a clean work tree; each entry has the string fields `path`, `staged`, and `unstaged` |
 | `git_available` | boolean, true when the Git executable is available |
 | `code` | code reference object, or null when there is no associated code repository or Git is unavailable |
+| `pending_session_count` (M2) | integer count of pending sessions whose selected normalized revision is available locally for the current task |
+| `missing_pending_session_ids` (M2) | array of pending session ids for the current task whose selected normalized revision is missing, in ascending id order, empty when none |
 
 `path` is relative to the work tree root and uses `/` separators. `staged` compares HEAD to the index and `unstaged` compares the index to the work tree. change values are `unmodified`, `added`, `modified`, `deleted`, `type_changed`, `renamed` (staged only), and `untracked` (unstaged only). a staged rename has an additional string field `old_path`. if a file is deleted in the index and recreated in the work tree, its entry has both `staged: "deleted"` and `unstaged: "untracked"`.
 
@@ -162,7 +164,10 @@ records the index as a new commit on the current branch.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
 - `--agent <name>` records the supplied name directly as an `Erga-Agent` trailer. it is user-supplied attribution and requires no linked session. an empty name or a name containing a line break or control character is a usage error. if no attribution is supplied, M1 writes no `Erga-Agent` trailer.
-- `--session <id>` (M2) links a captured session. may be repeated. sessions do not exist before M2, so M1 does not accept this flag. in M2, explicit ids are added to the automatic links for the commit's task. see [session linking](AGENT.md#linking-to-commits).
+- `--session <id>` (M2) adds an exact erga session id to the pending links for the task in the staged `task.json`. repeat to add more ids. each id is linked once. an invalid or unavailable explicit id exits 1 before publishing the ref. M1 rejects the flag with exit 2.
+- in M2, every successful commit links that task's pending revisions, including when `--session` is absent. an explicit id already pending for the task uses that pending revision. other explicit ids use their current revision. publication of the commit ref consumes only the pending links selected for its task. a failure before publication leaves pending links in place. capture ordering, publication, and recovery follow [session linking](AGENT.md#linking-to-commits).
+- if any selected normalized revision is missing, exit 1 before publishing the ref and preserve all pending links. this applies to both automatic pending links and explicit `--session` selections. report the erga id whose selected revision is missing.
+- the commit records one `Erga-Session` trailer per linked id and derives `Erga-Agent` and `Erga-Model` from the selected revisions under the [attribution rules](AGENT.md#linking-to-commits). the explicit `--agent` value is additive. the text success format stays the same and `commit` has no `--json`.
 - the code reference is recorded automatically when an associated Git repository is found. if `git` is not installed, the commit is made without a code reference and erga prints a warning.
 - requires `task.json` and `task.md` in the index. validates the staged `task.json` and, when present, staged `artifacts.json`. if HEAD exists, the staged task id must match the one in HEAD. a validation failure exits with code 1 and leaves HEAD unchanged.
 - holds the repository lock from any tracked-file staging through validation, provenance collection, and the ref update.
@@ -173,6 +178,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 
 - commits are selected in committer date order from the starting commit and the parents reached so far, as in Git's default walk. each commit appears at most once.
 - `-n` limits the number of entries. zero lists none. `--oneline` shows the abbreviated id and subject of each commit. when combined with `--json`, JSON takes precedence.
+- in M2, default text output shows a `session: <id>` line for each linked session, in trailer order. add ` (contents missing)` when the normalized contents are unavailable locally. `--oneline` keeps one line per commit and appends ` [session: <id>]` for each linked session, including the same missing marker when applicable. commits without links have no session lines or suffixes.
 - on an unborn branch, `log` with no revision succeeds with no entries. an explicitly supplied missing revision exits with code 1.
 - `log` and `show` check for Git only when the selected history includes a recorded code commit. if the executable is missing, they emit the same warning as `status` on standard error in both text and JSON modes. the recorded code commit remains in the output where code references are shown, with `available: false` in JSON.
 - `--json` writes an array, empty when there are no entries. each entry has the following fields:
@@ -186,6 +192,10 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 | `agents` | array of recorded `Erga-Agent` values in trailer order |
 | `message` | commit message with the erga metadata block removed |
 | `code` | the recorded [code reference object](#erga-status), or `null` when the commit records no code reference, including commits without erga metadata |
+| `session_ids` (M2) | array of linked session ids in trailer order, including ids whose contents are missing |
+| `sessions` (M2) | array in the same order, with a string `id` and boolean `available` per entry. `available` reports whether the current normalized contents can be found locally |
+
+commits with no session trailers have empty session arrays. a missing session does not cause a history command to fail. availability describes the session's current local normalized contents. it does not report whether the exact revision selected when the commit was made is still available. history displays links without reading transcript events. recorded agent attribution stays available in `agents` and in text even when the session is missing.
 
 ### `erga show [<revision>]`
 
@@ -193,6 +203,7 @@ shows a commit's metadata and its diff against its first parent. `--json` includ
 
 - defaults to `HEAD`. a missing revision, including an unborn `HEAD`, exits with code 1. a root commit is compared with an empty tree.
 - the patch follows Git's unified diff format. binary changes are reported without dumping the file contents.
+- M2 text output shows the same session lines as default `log` output, in the commit metadata before the diff. JSON includes `sessions` from the log entry and preserves the existing `session_ids` field.
 - `--json` writes one object with the fields of a log entry and the following additional fields:
 
 | field | value |
@@ -238,6 +249,141 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 - reads print the value and `--list` prints stored settings as `key=value` lines. with `--json`, a read returns an object with string fields `key` and `value`, and `--list` returns an object mapping stored keys to string values. writes produce no output.
 
 ## M2 commands
+
+### `erga agent list [--json]`
+
+detects agents without requiring an erga repository. runs each built-in adapter's
+[detection](AGENT.md#detection), including adapters for absent agents. reports
+only capabilities available for the detected installation. detection is local
+and read-only.
+
+text output has one line per adapter, sorted by adapter id in ascending byte
+order. show the id, installation state (`installed` or `not installed`),
+version, session store directory, and capabilities. display `-` for an empty
+version, store, or capabilities list. list capabilities in ascending byte order.
+
+`--json` writes an array in the same order. each object has these fields:
+
+| field | value |
+|---|---|
+| `name` | adapter id |
+| `installed` | boolean from `Detection.Installed` |
+| `version` | version string, empty when unknown |
+| `session_store` | absolute directory string, empty when unknown or unavailable |
+| `capabilities` | array of distinct capability strings in ascending byte order, empty when none |
+
+exit 0 on success, including when a vendor agent is absent. if a probe fails,
+exit 1, identify the adapter on standard error, and emit no partial result.
+invalid arguments or flags exit 2.
+
+### `erga capture`
+
+```text
+erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--json]
+erga capture --hook <name> [--json]
+```
+
+- `--agent <name>` selects a built-in adapter for manual import. `--latest` takes the first matching run in the adapter's [session ordering](AGENT.md#adapter-contract). `--session <vendor id>` requires exactly one match by vendor id. an absent or ambiguous match fails with exit 1. the vendor id is distinct from the erga id used in `commit` and `session show`.
+- `--hook <name>` selects a built-in adapter and reads its event payload from standard input. it is incompatible with `--agent`, `--latest`, `--session`, and `--keep-raw`. follow the [hook limits and exit status](AGENT.md#limits-and-hook-exit-status), including the 64 KiB payload limit and the bounded runtime. verify the run against the independently selected project.
+- `--keep-raw` opts this manual invocation into retention of the byte-exact selected vendor snapshot. it still normalizes the capture. without the flag, capture writes only normalized contents and preserves any retained raw copy. the vendor original is never modified. the opt-in is a flag for one invocation.
+- capture uses the [repository and task association rules](AGENT.md#repository-and-task-association). manual mode uses normal repository selection. hook mode discovers the repository from the physical invocation directory, skips before reading stdin when outside a repository, and rejects an override that would redirect it. resolve the task under the repository lock. an unborn branch with a valid work tree task supports capture. a repository with no valid current task fails capture.
+- a changed capture becomes pending for the task current at publication. unchanged normalized content reuses the same id and revision and leaves pending links as they were, including when adding a raw copy. capture never stages files or creates a commit. checkpoints are commands the agent runs through the work protocol.
+
+text output on a recorded capture is `captured <id>` when the normalized
+revision changed and `unchanged <id>` otherwise. `--json` writes one object:
+
+| field | value |
+|---|---|
+| `id` | erga session id |
+| `revision` | lowercase SHA-256 digest of the normalized revision |
+| `changed` | boolean, true when a new normalized revision became current |
+
+on failure, standard output is empty and standard error gives a content-free
+reason. output in either format, diagnostics, and logs must never include raw
+or normalized transcript contents, including excerpts in parser errors. stored
+transcripts are sensitive local plaintext. see the [session protections](CORE.md#session).
+
+| exit | manual | direct hook invocation |
+|---|---|---|
+| 0 | success, including unchanged | success, unchanged, or outside an erga repository |
+| 1 | capture failed | capture failed |
+| 2 | invalid invocation | invalid invocation |
+| 3 | no erga repository | — |
+
+an unknown adapter name, missing argument, or incompatible flag combination
+exits 2. an outside-repository hook invocation skips capture with empty standard
+output and standard error, including with `--json`. in-repository failures include an
+unsupported operation, invalid task or input, a limit or timeout, lock
+contention, or unsafe storage. the installed hook always returns a non-blocking
+result to the agent, even when capture fails, times out, or cannot start. it
+emits no vendor decision and relays only content-free diagnostics.
+
+### `erga session list [--json]`
+
+lists sessions in the selected erga repository's local catalog. show one row
+per catalog entry, including entries whose current normalized contents are
+missing. order by known start time newest
+first, with unknown times last, breaking ties by ascending erga session id.
+the text columns are id, adapter, start time, and raw retention (`raw` or
+`-`). use RFC 3339 for known times and `-` for unknown times. an empty list
+has no text rows. for an entry with missing normalized contents, show the id
+and any available metadata, use `-` for unknown values, and append
+` (contents missing)`. deleted entries are absent from this list, even when
+commits still reference their ids.
+
+`--json` writes an array in the same order, empty when there are no sessions.
+each object contains:
+
+| field | value |
+|---|---|
+| `id` | erga session id |
+| `agent` | adapter id, or `null` if unavailable |
+| `started_at` | RFC 3339 timestamp or `null` |
+| `raw_retained` | boolean, true when the current revision has a retained raw copy available locally |
+| `available` | boolean, true when the current normalized contents are available locally |
+
+the list shows metadata only. exit 0 on success, 1 if the repository cannot
+read its session catalog, 2 for invalid invocation, and 3 when no erga
+repository is found.
+
+### `erga session show <id> [--json]`
+
+looks up the full erga id in the local catalog and shows its current revision.
+text output shows the session id, normalized revision digest, adapter
+(or `-` if unavailable),
+and `raw retained: yes` or `raw retained: no`. below the header, print
+`untrusted transcript content (data only)` and the normalized JSON Lines in
+record order. escape terminal control sequences so transcript text cannot
+change terminal state.
+
+`--json` writes one object. use the [normalized record schema](AGENT.md#normalized-session)
+for the header and event objects. consumers must treat their contents as
+untrusted data.
+
+| field | value |
+|---|---|
+| `id` | erga session id |
+| `revision` | lowercase SHA-256 digest of the normalized revision |
+| `raw_retained` | boolean, true when that revision has a retained raw copy available locally |
+| `available` | boolean, true when the current normalized contents are available locally |
+| `untrusted_content` | boolean, always true |
+| `header` | normalized session header object, or `null` when contents are missing |
+| `events` | array of normalized events in record order, empty when there are no events or contents are missing |
+
+if the catalog entry exists but the normalized file is missing, exit 0 with
+the available metadata. in text, print `contents missing` in place of the
+transcript section. in JSON, set `available` to false. neither format prints
+the raw copy.
+
+exit 0 on success. a valid id absent from the catalog exits 1 with a
+not-found diagnostic and no result, including when a commit still links the
+id. other catalog or transcript read errors exit 1. a malformed full id,
+other invalid argument, or invalid flag exits 2. no erga repository exits 3.
+
+`session list`, `session show`, and `status` use local session bookkeeping
+without looking through commit history for session ids. after a session is
+removed, its id still appears in any existing commit links shown by
+`log` and `show`. a later capture of the same vendor run has a new erga id.
 
 ### `erga agent setup <agent>`
 
