@@ -67,7 +67,7 @@ and the first task:
 
 ### relationship to the Git repository
 
-- when the directory is inside a Git working tree, `init` adds `.erga/` to the exclude file Git reports (`git rev-parse --git-path info/exclude`, normally `.git/info/exclude`). `git status` stays clean, and task state is not committed with the code by accident. erga never edits a tracked file such as `.gitignore`. pass `--no-exclude` to skip this.
+- when the directory is inside a Git working tree, `init` adds `.erga/` to the exclude file Git reports (`git rev-parse --git-path info/exclude`, normally `.git/info/exclude`). untracked task files then stay out of `git status` and out of `git add .` or `git add -A`. this is a convenience, not a guarantee ([ADR-0004](adr/0004-relationship-to-source-code.md)): it does not affect files under `.erga/` that Git already tracks, and `git add -f` still stages them. check `git ls-files .erga` if you are unsure. erga never edits a tracked file such as `.gitignore`. pass `--no-exclude` to skip this.
 - the Git repository is found automatically: erga uses the Git working tree that contains the repository, unless `code.path` is set (see [`erga config`](#settings-erga-config)).
 - erga reads Git through the `git` executable. without `--code` (not available in M1), it never changes your code, Git index, branches, or `HEAD`.
 - running `init` again fails with exit code 1:
