@@ -5,18 +5,15 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled, edited]
-  schedule:
-    - cron: '37 2 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   # Only events that validate a PR can cancel each other.
   group: >-
     ${{ github.event_name == 'pull_request' &&
-        (github.event.action != 'labeled' || github.event.label.name == 'ci:full') &&
+        (github.event.action != 'labeled' || contains(fromJSON('["ci:windows", "ci:macos", "ci:full"]'), github.event.label.name)) &&
         (github.event.action != 'edited' || github.event.changes.base.ref.from) &&
         format('ci-pr-{0}', github.event.pull_request.number) ||
         format('ci-run-{0}', github.run_id) }}
@@ -27,101 +24,160 @@ env:
 
 jobs:
   classify:
+    permissions:
+      contents: read
     if: >-
       github.event_name == 'pull_request' &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ci:full') &&
+      (github.event.action != 'labeled' || contains(fromJSON('["ci:windows", "ci:macos", "ci:full"]'), github.event.label.name)) &&
       (github.event.action != 'edited' || github.event.changes.base.ref.from)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tier: ${{ steps.paths.outputs.tier }}
+      code: ${{ steps.paths.outputs.code }}
+      macos: ${{ steps.paths.outputs.macos }}
+      windows: ${{ steps.paths.outputs.windows }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - name: classify changed paths
+      - name: select required checks
         id: paths
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ env.CANDIDATE_SHA }}
           CHECKOUT: ${{ steps.checkout.outcome }}
+          REQUEST_MACOS: ${{ contains(github.event.pull_request.labels.*.name, 'ci:macos') || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          REQUEST_WINDOWS: ${{ contains(github.event.pull_request.labels.*.name, 'ci:windows') || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
-          tier=full
           paths=$(mktemp)
           trap 'rm -f -- "$paths"' EXIT
-          # Keep both sides of renames and preserve literal filenames.
-          if [[ "$CHECKOUT" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             git diff --name-only -z --no-renames --ignore-submodules=none "$BASE_SHA...$HEAD_SHA" -- > "$paths" &&
-             [[ -s "$paths" ]]; then
-            tier=docs
+
+          classify_paths() {
+            local base path name status
+            local bom=$'\xef\xbb\xbf'
+            [[ "$CHECKOUT" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || return 1
+            base=$(git merge-base "$BASE_SHA" "$HEAD_SHA") || return 1
+            # Keep both sides of renames and preserve literal filenames.
+            git diff --name-only -z --no-renames --ignore-submodules=none "$base" "$HEAD_SHA" -- > "$paths" || return 1
+            [[ -s "$paths" ]] || return 1
+
             while IFS= read -r -d '' path; do
               case "$path" in
-                docs/*|*.md|LICENSE) ;;
-                internal/task/*|internal/diff/*|spec/*) tier=linux ;;
-                *) tier=full; break ;;
+                .github/workflows/*|.github/actions/*|docs/adr/0007-*.md|internal/lock/lock.go|internal/lock/lock_test.go)
+                  macos=true
+                  windows=true
+                  ;;
+                internal/storage/gitstore/content.go|internal/storage/gitstore/gitstore.go)
+                  windows=true
+                  ;;
+                *.go)
+                  name=${path##*/}
+                  name=${name%.go}
+                  name=${name%_test}
+                  if [[ "$name" =~ _(linux|darwin|windows|unix)(_(386|amd64|arm|arm64|loong64|mips|mipsle|mips64|mips64le|ppc64|ppc64le|riscv64|s390x|wasm))?$ ]]; then
+                    case "${BASH_REMATCH[1]}" in
+                      darwin|unix) macos=true ;;
+                      windows) windows=true ;;
+                    esac
+                  else
+                    # Look on both sides so deleting a build constraint also counts.
+                    if git grep -q -E "^(${bom})?[[:space:]]*//(go:build|[[:blank:]]+\+build)([[:space:]]|$)" "$base" "$HEAD_SHA" -- ":(literal)$path"; then
+                      macos=true
+                      windows=true
+                    else
+                      status=$?
+                      [[ "$status" == 1 ]] || return 1
+                    fi
+                  fi
+                  ;;
+                docs/*|*.md|LICENSE)
+                  continue
+                  ;;
               esac
+              code=true
             done < "$paths"
             # A partial final record means the output could not be parsed.
-            if [[ -n "$path" ]]; then tier=full; fi
-          else
-            echo "::warning::could not classify changed paths; using the full tier"
+            [[ -z "$path" ]]
+          }
+
+          code=false
+          macos=$REQUEST_MACOS
+          windows=$REQUEST_WINDOWS
+          if ! classify_paths; then
+            echo "::warning::could not classify changed paths; requiring all platforms"
+            macos=true
+            windows=true
           fi
-          echo "tier=$tier" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$macos" == true || "$windows" == true ]]; then
+            code=true
+          fi
+          printf 'code=%s\nmacos=%s\nwindows=%s\n' "$code" "$macos" "$windows" | tee -a "$GITHUB_OUTPUT"
 
   linux:
+    permissions:
+      contents: read
     needs: classify
     if: &run-code >-
       ${{ !cancelled() && (github.event_name != 'pull_request' ||
           (needs.classify.result != 'skipped' &&
-           (needs.classify.result != 'success' || needs.classify.outputs.tier != 'docs'))) }}
+           (needs.classify.result != 'success' || needs.classify.outputs.code != 'false'))) }}
     uses: ./.github/workflows/ci-test.yml
     with:
       os: ubuntu-latest
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   macos:
+    permissions:
+      contents: read
     needs: classify
-    if: &run-full >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-           (needs.classify.result != 'skipped' &&
-            github.event.action == 'labeled' && github.event.label.name == 'ci:full' &&
-            (needs.classify.result != 'success' ||
-             (needs.classify.outputs.tier != 'docs' && needs.classify.outputs.tier != 'linux')))) }}
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+          (needs.classify.result != 'skipped' &&
+           (needs.classify.result != 'success' || needs.classify.outputs.macos != 'false'))) }}
     uses: ./.github/workflows/ci-test.yml
     with:
       os: macos-latest
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   windows:
+    permissions:
+      contents: read
     needs: classify
-    if: *run-full
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+          (needs.classify.result != 'skipped' &&
+           (needs.classify.result != 'success' || needs.classify.outputs.windows != 'false'))) }}
     uses: ./.github/workflows/ci-test.yml
     with:
       os: windows-latest
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   lint:
+    permissions:
+      contents: read
     needs: classify
     if: *run-code
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           persist-credentials: false
       - uses: ./.github/actions/go-with-cache
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
           skip-save-cache: ${{ github.ref != 'refs/heads/main' }}
 
   gate:
+    permissions:
+      pull-requests: read
     # GitHub can count a skipped job as successful. Reserve this check name
     # for runs that evaluate the PR so unrelated labels cannot satisfy it.
     name: ${{ github.event_name == 'pull_request' && needs.classify.result != 'skipped' && 'merge-gate' || 'ignored-ci-event' }}
@@ -130,32 +186,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: require the checks for this tier
+      - name: require checks for the run and current labels
         shell: bash
         env:
-          TIER: ${{ needs.classify.result == 'success' && needs.classify.outputs.tier || 'full' }}
-          FULL_REQUEST: ${{ github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REQUIRE_CODE: ${{ needs.classify.result != 'success' || needs.classify.outputs.code != 'false' }}
+          REQUIRE_MACOS: ${{ needs.classify.result != 'success' || needs.classify.outputs.macos != 'false' }}
+          REQUIRE_WINDOWS: ${{ needs.classify.result != 'success' || needs.classify.outputs.windows != 'false' }}
           LINUX: ${{ needs.linux.result }}
           MACOS: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.windows.result }}
           LINT: ${{ needs.lint.result }}
         run: |
-          if [[ "$TIER" == docs ]]; then
-            echo "documentation-only changes; code checks skipped"
-            exit 0
-          fi
-          if [[ "$LINUX" != success || "$LINT" != success ]]; then
-            echo "::error::Linux and lint must pass (Linux: $LINUX, lint: $LINT)"
+          # A rerun reuses its original event, including its label snapshot.
+          if ! labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name'); then
+            echo "::error::could not read current PR labels; rerun the gate"
             exit 1
           fi
-          if [[ "$TIER" != linux ]]; then
-            if [[ "$FULL_REQUEST" != true ]]; then
-              echo "::error::full validation required: apply ci:full"
-              exit 1
+          shopt -s nocasematch
+          while IFS= read -r label; do
+            case "$label" in
+              ci:macos) REQUIRE_CODE=true; REQUIRE_MACOS=true ;;
+              ci:windows) REQUIRE_CODE=true; REQUIRE_WINDOWS=true ;;
+              ci:full) REQUIRE_CODE=true; REQUIRE_MACOS=true; REQUIRE_WINDOWS=true ;;
+            esac
+          done <<< "$labels"
+
+          failed=0
+          require_success() {
+            if [[ "$1" == true && "$3" != success ]]; then
+              echo "::error::$2 must pass (result: ${3:-missing})"
+              failed=1
             fi
-            if [[ "$MACOS" != success || "$WINDOWS" != success ]]; then
-              echo "::error::full validation requires macOS and Windows to pass (macOS: $MACOS, Windows: $WINDOWS)"
-              exit 1
-            fi
+          }
+          require_success "$REQUIRE_CODE" Linux "$LINUX"
+          require_success "$REQUIRE_CODE" lint "$LINT"
+          require_success "$REQUIRE_MACOS" macOS "$MACOS"
+          require_success "$REQUIRE_WINDOWS" Windows "$WINDOWS"
+          if [[ "$failed" == 1 ]]; then
+            echo "::notice::if a required job was skipped, use the run triggered by the current CI label"
           fi
-          echo "required checks passed for the $TIER tier"
+          exit "$failed"
