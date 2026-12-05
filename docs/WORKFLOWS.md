@@ -72,11 +72,11 @@ flowchart TD
     cli -.->|local snapshot objects and refs/erga/ · M3| gitStore
 ```
 
-the arrows to the source repository describe code-related features only; erga also works without a source repository. source code is not stored in erga's task history. in M1, a dirty code reference records that the code differed from its base commit, not how it differed. `recoverable` and `available` describe different properties, and a reference alone does not make code available elsewhere.
+erga also works without a source repository. authorized agent setup can write adapter-defined targets in the source work tree and use Git's exclude file for generated local files. source code is not stored in erga's task history. in M1, a dirty code reference records that the code differed from its base commit, not how it differed. `recoverable` and `available` describe different properties, and a reference alone does not make code available elsewhere.
 
 in M2, the normalized session is stored locally by default. a byte-exact raw copy requires explicit opt-in. neither is part of the task work tree or the Git object store, and the original vendor file is untouched. the session link in a commit is metadata, not transcript content. session deletion removes erga-owned content, not historical links. this is a boundary enforced by erga-controlled storage and operations, not a guarantee against a user or agent copying sensitive content into versioned files.
 
-see [ADR-0003](adr/0003-storage-architecture.md), [ADR-0004](adr/0004-relationship-to-source-code.md), [ADR-0005](adr/0005-work-tree-and-task-files.md), [THREAT_MODEL.md](THREAT_MODEL.md), and [M2 decisions #65](https://github.com/erga-sh/erga/issues/65).
+see [ADR-0003](adr/0003-storage-architecture.md), [ADR-0004](adr/0004-relationship-to-source-code.md), [ADR-0005](adr/0005-work-tree-and-task-files.md), [ADR-0008](adr/0008-agent-setup-trust-boundary.md), [THREAT_MODEL.md](THREAT_MODEL.md), and [M2 decisions #65](https://github.com/erga-sh/erga/issues/65).
 
 ## 3. agent integration and checkpoint timing (M2)
 
@@ -121,7 +121,7 @@ sequenceDiagram
 
 - a meaningful checkpoint is an agent-executed command following the work protocol, not a side effect of a turn-end hook. a generic protocol-only agent can checkpoint without capture.
 - the illustrated link depends on successful capture and the eligibility rules of the session specification. a checkpoint cannot assume a future hook has completed. the M2 specs define pending links, repeated capture, failed commits and task/repository association; this diagram does not prescribe their concurrency implementation.
-- capture is local, idempotent and treats vendor payloads and transcripts as untrusted input. failed hook capture must not interrupt normal agent work. manual capture remains available.
+- capture is local, idempotent and treats vendor payloads and transcripts as untrusted input. failed hook capture must not interrupt normal agent work. manual capture requires a supported transcript format. the [Claude Code adapter](../spec/adapters/claude-code.md) keeps `Stop` disabled and enables the `SessionEnd` hook only after verification.
 - M2 does not implement `erga handoff` or agent launch. the protocol ends with updating the handoff brief and checkpointing.
 
 see [AGENT.md](../spec/AGENT.md), [#65](https://github.com/erga-sh/erga/issues/65), [#68](https://github.com/erga-sh/erga/issues/68), and [#79](https://github.com/erga-sh/erga/issues/79).
@@ -179,6 +179,8 @@ the sequence is illustrative: it does not define an additional interactive confi
 historical content cannot be silently rewritten to remove secrets. raw vendor transcripts are never exported; normalized sessions are explicitly selected, previewed, scanned and redacted. secret detection cannot guarantee that every sensitive value is found. M5 remote collaboration exchanges task history. push and clone never transfer sessions.
 
 the receiving machine still needs access to referenced source code and external artifacts. local code snapshots do not automatically travel in a capsule or a push; explicit cross-machine snapshot transfer is M5 scope.
+
+if a dirty-code snapshot fails during handoff, automatic launch requires the user's explicit acknowledgment of the reduced code recovery capability. see [CODE.md](../spec/CODE.md#moving-checkouts-and-failures).
 
 see [CAPSULE.md](../spec/CAPSULE.md), [ADR-0003](adr/0003-storage-architecture.md), [ADR-0004](adr/0004-relationship-to-source-code.md), and [M2 follow-up decisions #86](https://github.com/erga-sh/erga/issues/86).
 
