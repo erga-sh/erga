@@ -67,7 +67,14 @@ and the first task:
 
 ### relationship to the Git repository
 
-- when the directory is inside a Git working tree, `init` adds `.erga/` to the exclude file Git reports (`git rev-parse --git-path info/exclude`, normally `.git/info/exclude`). untracked task files then stay out of `git status` and out of `git add .` or `git add -A`. this is a convenience, not a guarantee ([ADR-0004](adr/0004-relationship-to-source-code.md)): it does not affect files under `.erga/` that Git already tracks, and `git add -f` still stages them. check `git ls-files .erga` if you are unsure. erga never edits a tracked file such as `.gitignore`. pass `--no-exclude` to skip this.
+- when the directory is inside a Git working tree, `init` adds `.erga/` to the exclude file Git reports (`git rev-parse --git-path info/exclude`, normally `.git/info/exclude`). untracked task files then stay out of `git status` and out of `git add .` or `git add -A`. this is a convenience, not a guarantee ([ADR-0004](adr/0004-relationship-to-source-code.md)): it does not affect files under `.erga/` that Git already tracks, and `git add -f` still stages them. erga never edits a tracked file such as `.gitignore`. pass `--no-exclude` to skip this.
+- `init` needs the `git` executable to install the rule. without it, `init` still succeeds, but writes no rule and warns:
+
+  ```text
+  erga: warning: skipping Git exclusion: git executable not available
+  ```
+
+  in that case, add `.erga/` to the exclude file yourself before running `git add`. to check, `git check-ignore -v --no-index .erga/work/task.md` prints the matching rule (no output means no rule), and `git ls-files .erga` lists task files Git already tracks (no output means none).
 - the Git repository is found automatically: erga uses the Git working tree that contains the repository, unless `code.path` is set (see [`erga config`](#settings-erga-config)).
 - erga reads Git through the `git` executable. without `--code` (not available in M1), it never changes your code, Git index, branches, or `HEAD`.
 - running `init` again fails with exit code 1:
