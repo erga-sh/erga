@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "erga normalized session record",
+  "description": "one line of a normalized session written at version 0.1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/header"
+    },
+    {
+      "$ref": "#/$defs/message"
+    },
+    {
+      "$ref": "#/$defs/tool_call"
+    },
+    {
+      "$ref": "#/$defs/tool_result"
+    },
+    {
+      "$ref": "#/$defs/file_change"
+    },
+    {
+      "$ref": "#/$defs/usage"
+    },
+    {
+      "$ref": "#/$defs/note"
+    }
+  ],
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(Z|[+]00:00)$"
+    },
+    "header": {
+      "type": "object",
+      "required": [
+        "type",
+        "version",
+        "id",
+        "agent",
+        "vendor_format",
+        "project"
+      ],
+      "properties": {
+        "type": {
+          "const": "session"
+        },
+        "version": {
+          "const": "0.1"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^s_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vendor_format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vendor_session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "started_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "ended_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "type",
+        "kind",
+        "seq"
+      ],
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "time": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "system"
+          ]
+        }
+      }
+    },
+    "message": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "role",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "message"
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "tool_call": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "tool"
+          ],
+          "properties": {
+            "kind": {
+              "const": "tool_call"
+            },
+            "tool": {
+              "type": "object",
+              "required": [
+                "name",
+                "input"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "input": {}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "tool_result": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "tool"
+          ],
+          "properties": {
+            "kind": {
+              "const": "tool_result"
+            },
+            "tool": {
+              "type": "object",
+              "required": [
+                "name",
+                "output"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "output": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "truncated": {
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "file_change": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "path",
+            "change"
+          ],
+          "properties": {
+            "kind": {
+              "const": "file_change"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "change": {
+              "enum": [
+                "create",
+                "edit",
+                "delete"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "usage": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "usage"
+            },
+            "input_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output_tokens": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "input_tokens"
+              ]
+            },
+            {
+              "required": [
+                "output_tokens"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "note": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "note"
+            },
+            "text": {
+              "type": "string"
+            },
+            "data": {}
+          }
+        }
+      ]
+    }
+  }
+}

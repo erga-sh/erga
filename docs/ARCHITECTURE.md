@@ -79,9 +79,9 @@ packages are created when the first code that needs them is written, not before.
 ### capture (planned for M2)
 
 1. a user command or an agent hook runs `erga capture`.
-2. the adapter locates the vendor session and returns its raw bytes and a normalized `session.Session`.
-3. `repository` stores both under `.erga/sessions/`, keyed by session id. capturing the same vendor session again replaces it.
-4. if a hook asked for it, `repository` creates a `checkpoint` commit.
+2. the adapter locates the vendor session and normalizes it. it reads the vendor store without changing it.
+3. `repository` saves the normalized transcript in protected local storage under `.erga/sessions/`, keyed by session id. a raw copy requires explicit opt-in and preserves the vendor bytes. recapturing a vendor session updates the same record.
+4. under the repository lock, capture publishes a changed revision and a pending link for the current task. a separate `erga commit` consumes that task's pending links and records session ids in commit metadata. see the [capture and linking rules](../spec/AGENT.md#capture).
 
 ### handoff and capsule export (planned for M3)
 
@@ -114,7 +114,7 @@ on-disk layout (ADR-0003, ADR-0005):
 ├── store/          objects, refs, and HEAD (backend-specific)
 ├── index           the staging area
 ├── work/           the work tree (task files and artifacts)
-└── sessions/       captured sessions, raw and normalized (never versioned)
+└── sessions/       protected local sessions, normalized by default (never versioned)
 ```
 
 ## errors and output
