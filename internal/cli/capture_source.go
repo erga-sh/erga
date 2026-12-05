@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,10 +16,10 @@ const manualCaptureSourceLimit = 512 << 20
 var (
 	errCaptureSource        = errors.New("could not verify or read session source")
 	errCaptureSourceChanged = errors.New("session source changed during capture")
-	errCaptureSourceLimit   = errors.New("session source exceeds 512 MiB")
+	errCaptureSourceLimit   = errors.New("session source exceeds limit")
 )
 
-func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, id string, normalized, raw io.Writer) error {
+func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, id string, normalized, raw io.Writer, limit int64) error {
 	root, rel, err := captureSourcePath(ctx, adapter, ref)
 	if err != nil {
 		return err
@@ -41,8 +42,8 @@ func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.Sessi
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
 		return errCaptureSourceChanged
 	}
-	if opened.Size() > manualCaptureSourceLimit {
-		return errCaptureSourceLimit
+	if opened.Size() > limit {
+		return fmt.Errorf("%w of %d MiB", errCaptureSourceLimit, limit>>20)
 	}
 	snapshot := io.NewSectionReader(f, 0, opened.Size())
 	source := &captureSourceReader{ctx: ctx, snapshot: snapshot, raw: raw}

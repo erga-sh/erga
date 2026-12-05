@@ -60,7 +60,7 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 	if err != nil {
 		return err
 	}
-	result, err := captureSession(ctx, repo, adapter, ref, project, *keepRaw)
+	result, err := captureSession(ctx, repo, adapter, ref, project, *keepRaw, manualCaptureSourceLimit)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func selectCaptureSession(refs []agent.SessionRef, vendorID string) (agent.Sessi
 	return *match, nil
 }
 
-func captureSession(ctx context.Context, repo *repository.Repository, adapter agent.Adapter, ref agent.SessionRef, project string, keepRaw bool) (repository.CapturedSession, error) {
+func captureSession(ctx context.Context, repo *repository.Repository, adapter agent.Adapter, ref agent.SessionRef, project string, keepRaw bool, limit int64) (repository.CapturedSession, error) {
 	var sourceErr error
 	result, err := repo.CaptureSession(ctx, adapter.Name(), ref.Key, keepRaw, func(ctx context.Context, id string, normalized, raw io.Writer) error {
 		// Selection precedes the lock. Revalidate it before opening the source.
@@ -109,12 +109,20 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 			return err
 		}
 		ref.Project = origin
-		err = captureSnapshot(ctx, adapter, ref, id, normalized, raw)
+		var bounded *hookCaptureOutput
+		if limit == hookCaptureLimit {
+			bounded = &hookCaptureOutput{writer: normalized, remaining: limit}
+			normalized = bounded
+		}
+		err = captureSnapshot(ctx, adapter, ref, id, normalized, raw, limit)
+		if bounded != nil && bounded.exceeded {
+			err = errHookOutputLimit
+		}
 		switch {
-		case errors.Is(err, errCaptureSource), errors.Is(err, errCaptureSourceLimit), errors.Is(err, errCaptureSourceChanged):
+		case errors.Is(err, errCaptureSource), errors.Is(err, errCaptureSourceLimit), errors.Is(err, errCaptureSourceChanged), errors.Is(err, errHookOutputLimit):
 			sourceErr = err
 		case errors.Is(err, agent.ErrNotSupported):
-			sourceErr = errors.New("adapter does not support capture")
+			sourceErr = agent.ErrNotSupported
 		}
 		return err
 	})

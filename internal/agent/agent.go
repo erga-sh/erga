@@ -39,6 +39,13 @@ type Detection struct {
 	Capabilities []string
 }
 
+// HookResponder supplies an adapter's fixed, neutral vendor response. It must
+// be independent of the installation, payload, and capture result. Adapters
+// that leave stdout empty need not implement it.
+type HookResponder interface {
+	HookResponse() string
+}
+
 // SessionRef identifies one run within an adapter and erga repository.
 // Key is opaque. Project and Source are absolute paths.
 type SessionRef struct {
