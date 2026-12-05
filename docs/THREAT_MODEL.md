@@ -88,10 +88,11 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 
 ## deletion and retention
 
-- `erga session rm` (M2) deletes erga-owned contents of a session only: the normalized session, a retained raw copy, and erga's own bookkeeping for it. commit trailers and session references in history are kept (Q8). specified by #87, implemented by #88.
+- `erga session rm` (M2) deletes erga-owned data for one session and nothing else: the directory `.erga/sessions/<id>/` (every normalized revision and any retained raw copy) and that id's catalog record, including its identity mapping and every pending link for that id on every task ([CLI](../spec/CLI.md#erga-session-rm-id---json), [CORE](../spec/CORE.md#session)). it writes no tombstone, removed-session record, or deletion history, and it does not scan commit history. commit trailers and other session references in history are not rewritten (Q8). implemented by #88.
+- a later capture of the same vendor run creates a new erga session id. existing trailers keep the removed id.
 - it does not touch the original vendor transcript, backups, file system snapshots, or synchronized copies. an active session can be captured again by its hook after deletion. these are documented limitations (Q8).
 - erga does not promise secure erasure (Q8). on copy-on-write file systems, solid-state drives, and backed-up disks, deleted bytes may remain.
-- M2 has no automatic retention policy (Q8). sessions stay until the user deletes them.
+- M2 has no automatic retention or expiry policy (Q8). sessions stay until the user deletes them with `session rm`.
 
 ## threats and mitigations
 
@@ -113,7 +114,7 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 | `agent setup` corrupts or weakens existing configuration | setup preserves existing instructions, hooks, and configuration, never weakens vendor permissions or overwrites unrelated configuration, is idempotent, and has a documented removal procedure (Q5). the protocol is written only between marker comments | AGENT; #69, #77, #82, #84 |
 | a tracked instruction file or hook configuration that setup wrote is pushed with the code and acts on other machines | setup writes only the versioned protocol text and hook entries that call the `erga` binary with fixed arguments, never secrets or session data. tracked files are changed only with explicit authorization (Q5). generated local files are excluded from source control without silently modifying tracked ignore files (Q5) | AGENT; #69, #82, #84 |
 | a cloned repository ships a malicious instruction file or hook configuration, including text inside erga's markers | setup treats existing file content as data: it replaces only its own marked section and never executes existing content. what an agent does with a repository's other instructions or hooks is outside erga's control | AGENT; #69 |
-| a deleted session is assumed to be gone | `session rm` deletes erga-owned contents only; vendor originals, backups, and recapture of an active session are documented limitations; no promise of secure erasure; no automatic retention in M2 (Q8) | CLI, CORE; #87, #88 |
+| a deleted session is assumed to be gone | `session rm` deletes erga-owned contents only; historical trailers stay; a later capture creates a new erga id; vendor originals, backups, and recapture of an active session are documented limitations; no promise of secure erasure; no tombstone or automatic retention in M2 (Q8) | CLI, CORE; #88 |
 | a real transcript is committed as a test fixture | fixtures are sanitized and must not contain real transcripts, credentials, or personal data | AGENT; #76 |
 | a large or long-running session exhausts disk or memory during capture | transcript and payload size limits; tool outputs in the normalized form are truncated at a limit | AGENT; #68 |
 | secrets in task files are shared | redaction also runs over work files on export and push; `--fail-on-findings` lets the user fix the source instead | CAPSULE |

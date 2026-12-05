@@ -64,7 +64,7 @@ parity: **same** means Git semantics; **adapted** means a Git command whose beha
 | `config` | M1 | same | read and write repository configuration |
 | `agent list`, `agent setup` | M2 | erga | detect built-in adapters and install integrations |
 | `capture` | M2 | erga | import an agent session manually or through a hook |
-| `session list`, `session show` | M2 | erga | list captured sessions and read a normalized transcript |
+| `session list`, `session show`, `session rm` | M2 | erga | list, read, and remove captured sessions |
 | `handoff` | M3 | erga | prepare a task for another agent |
 | `capsule` | M3 | erga | export, import, and inspect capsules |
 | `task` | M4 | erga | create tasks and list the tasks in a repository |
@@ -384,6 +384,154 @@ other invalid argument, or invalid flag exits 2. no erga repository exits 3.
 without looking through commit history for session ids. after a session is
 removed, its id still appears in any existing commit links shown by
 `log` and `show`. a later capture of the same vendor run has a new erga id.
+removal is [`session rm`](#erga-session-rm-id---json).
+
+### `erga session rm <id> [--json]`
+
+removes one captured session's erga-owned local data. history is unchanged.
+
+```text
+erga session rm <id> [--json]
+```
+
+`<id>` is one full erga session id, checked the same way as
+[`session show`](#erga-session-show-id---json). a malformed id, a missing id,
+an extra argument, or an unknown flag exits 2. a valid invocation outside an
+erga repository exits 3. the command never prompts.
+
+#### what is removed
+
+under the repository lock, a successful removal deletes only:
+
+- the directory `.erga/sessions/<id>/` and every file in it, including each
+  normalized revision `normalized/<sha256>.jsonl` and each retained raw copy
+  `raw/<sha256>`.
+- that id's catalog record: the identity mapping that points at it, its latest
+  normalized digest, its raw digests by revision, and every other catalog
+  field stored for that id.
+- every pending link for that id, on every task.
+
+`catalog.json` stays, without that id. other sessions stay. removal writes no
+tombstone, removed-session entry, or deletion history, and it does not scan
+commit history to find or forget the id.
+
+a symbolic link is unlinked. its target is not deleted, and removal does not
+follow a link out of `.erga/sessions/<id>/`.
+
+#### what is kept
+
+removal does not change commit objects, refs, reflogs, messages, or trailers.
+an `Erga-Session` trailer that names the id stays. it does not change the
+index, `HEAD`, the work tree, or either Git object store. it does not modify
+or delete the original vendor transcript. backups, file system snapshots,
+synchronized copies, and any other path outside the session directory and the
+catalog update stay in place.
+
+#### missing contents
+
+each command that reads sessions already specifies how it presents missing
+contents. removal adds no second format.
+
+- [`session list`](#erga-session-list---json) is catalog-backed. it omits an id
+  with no catalog entry, including a removed id that commits still name. an
+  entry whose normalized file is missing stays listed, using that command's
+  missing marker.
+- [`session show`](#erga-session-show-id---json) exits 1 and prints no result
+  when the id is absent from the catalog. a catalogued id whose normalized
+  file is missing exits 0 with the metadata-only result that command specifies.
+- [`status`](#erga-status) reports pending links for the current task. until
+  removal, a pending id whose normalized revision is missing stays in that
+  command's missing-pending list and is left out of the available count.
+  removal deletes those links, so the id is then in neither place.
+- [`log`](#erga-log-revision) and [`show`](#erga-show-revision) preserve
+  historical ids and mark current local contents missing. a missing session
+  does not fail the command. availability means current local contents, as
+  those commands specify. neither command scans history for sessions.
+- [`commit`](#erga-commit) exits 1 before publishing the ref when a selected
+  normalized revision is missing, and it preserves pending links. after
+  removal the id has no pending link. an explicit `--session` of the removed
+  id is an absent catalog id and exits 1.
+- capture reuses an erga id only while the catalog still maps that vendor run
+  ([identity and local storage](AGENT.md#identity-and-local-storage)). after
+  removal, capturing the same vendor run creates a new erga session id.
+  existing trailers keep the old id.
+
+#### procedure
+
+1. take the [repository lock](CORE.md#concurrency). if it cannot be acquired,
+   exit 1 with a clear message and change nothing.
+2. read the catalog. if it has no entry for the id, release the lock and exit
+   1. an unknown id, an id that was already removed, and a second run of a
+   successful removal are this same state: erga keeps no removal record that
+   could distinguish them. the diagnostic names the id, says it was not found,
+   and does not assert that the id had been removed. the catalog and session
+   files are unchanged.
+3. the entry exists, so this invocation is a repository mutation. before
+   deleting files or links, recover a leftover commit receipt as specified in
+   [linking to commits](AGENT.md#linking-to-commits). if that recovery cannot
+   tell whether the ref was published, exit 1, leave the session in place, and
+   keep writes blocked as those rules require.
+4. clean temporary and unreferenced session files, as
+   [capture](AGENT.md#identity-and-local-storage) requires before a session
+   mutation. the selected directory is still catalogued, so this cleanup leaves
+   it in place.
+5. delete `.erga/sessions/<id>/` as specified above. if that path is a
+   symbolic link, unlink it and do not delete its target. if the path is
+   already absent, continue. if a deletion fails, leave the catalog as receipt
+   recovery left it, exit 1, and name the id without transcript contents.
+   files already deleted stay deleted. the catalog entry remains, so a retry
+   is still the missing-contents case and can finish the removal.
+6. atomically replace the catalog, with the protections in
+   [CORE.md](CORE.md#session). start from the catalog after receipt recovery
+   and drop that id's mapping, digests, and pending links on every task. write
+   the replacement through a temporary file on the same filesystem. do not
+   write a tombstone.
+
+catalog replacement is the success point. text output is `removed <id>`.
+`--json` writes one object with both of these fields:
+
+| field | value |
+|---|---|
+| `id` | the removed erga session id |
+| `removed` | boolean, always true |
+
+standard error is empty on success. on failure, standard output is empty,
+including with `--json`. output and diagnostics never include transcript
+contents. exit 0.
+
+an interruption before catalog replacement leaves the existing session record
+authoritative. a retry removes what remains and exits 0. an interruption after
+replacement has removed the session, and a retry exits 1. unreferenced files
+left after replacement are cleaned before the next session mutation by the
+rule cited above. removal does not scan history to finish that cleanup.
+
+a capture or commit that already holds the lock does not see the removal, and
+`session rm` exits 1 when it cannot take the lock. a capture that takes the
+lock after a successful removal generates a new id. the
+[linking table](AGENT.md#linking-to-commits) orders these cases.
+
+#### limitations
+
+deletion removes the directory entries above. it is not secure erasure, and
+erga does not promise that the deleted bytes are unrecoverable.
+
+- the original vendor transcript is left untouched. a later hook, or a later
+  manual capture, can import a session that is still active at the vendor.
+  that capture creates a new erga session id. commit trailers keep the id
+  that was removed.
+- backups, file system snapshots, synchronized copies, and copies outside the
+  removed directory are unaffected. copy-on-write file systems, solid-state
+  storage, and remaining hard links can keep bytes after the directory entry
+  is gone.
+- M2 has no automatic retention, expiry, or bulk deletion. a session remains
+  until this command removes it.
+
+| exit | meaning |
+|---|---|
+| 0 | the catalog entry was removed. its files may already have been missing |
+| 1 | the id is not in the catalog; or the lock, a deletion, a catalog read or replacement, or receipt recovery failed |
+| 2 | usage error |
+| 3 | no erga repository |
 
 ### `erga agent setup <agent>`
 
