@@ -120,7 +120,7 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 | task state is pushed with the code | the store is separate from the code repository, and `init` excludes `.erga/` locally. this reduces one risk; it is not a privacy guarantee, because exclusion does not cover files Git already tracks or `git add -f` | ADR-0003, ADR-0004 |
 | a secret committed earlier leaks through history | history is immutable, so capsules carry no history by default, and every operation that sends history scans everything it sends (blobs, commit messages and trailers, ref names, capsule metadata) and refuses on findings | ADR-0003, CAPSULE |
 | code recovery runs against the wrong repository | a matching path is not enough: identity hints or an explicit user mapping are verified before any operation that can change code | ADR-0004 |
-| code snapshots leak uncommitted code | snapshot refs live under `refs/erga/`, are never pushed implicitly, and can be listed and deleted | ADR-0004 |
+| code snapshots leak uncommitted code | snapshot construction excludes `.erga/` before writing objects, independently of ignore rules. snapshot refs live under `refs/erga/`, are never pushed implicitly, and can be listed and deleted | ADR-0004 |
 | tokens in remote URLs are recorded | credentials are stripped from URLs before they are recorded or exported | CAPSULE |
 | path traversal or links in a capsule overwrite files | reject absolute paths, `..`, links, and device files before writing | CAPSULE |
 | archive bombs exhaust disk or memory | limits on total size and file count, verified while streaming | CAPSULE |

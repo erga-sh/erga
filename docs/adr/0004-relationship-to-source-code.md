@@ -51,9 +51,9 @@ the two are independent: recoverable depends only on what erga recorded, not on 
 
 ### M2: prototype of option 4
 
-a design issue produces `spec/CODE.md` and a prototype that answers:
+the prototype informs `spec/CODE.md` by answering:
 
-- how staged, unstaged, and untracked changes are each preserved, while respecting `.gitignore`, and whether the difference between staged and unstaged must survive recovery.
+- how staged, unstaged, and untracked changes are each preserved, while respecting `.gitignore` and excluding `.erga/`, and whether the difference between staged and unstaged must survive recovery.
 - how snapshots are protected from Git's garbage collection, and when erga deletes them.
 - how the code repository is identified (see [identity](#identity)).
 - how it behaves in linked worktrees, shallow clones, with Git LFS, and with submodules.
@@ -77,7 +77,7 @@ moving snapshots to another machine is a separate, explicit operation: pushing t
 - **code-side operations use the `git` executable.** the user's code repository may use features go-git does not support, such as linked worktrees, sparse checkout, LFS, or SHA-256. the erga store keeps using go-git (ADR-0003), so erga without a code repository needs no Git installation.
 - **Git availability is detected, not assumed.** a Git repository can exist on a machine without a usable `git` executable, for example in a container. when a command needs code-side functionality, erga checks for `git`. if it is missing, the command reports that, and erga continues without code features where that is safe: `commit`, for example, records no code reference and warns.
 - **what erga may change in the code repository.** without `--code`, erga never changes the code repository's working tree, index, branches, or `HEAD`. from M3, it may add objects and refs under `refs/erga/` for snapshots.
-- **exclusion.** `erga init` adds `.erga/` to the exclude file that Git itself reports (`git rev-parse --git-path info/exclude`), which also works in linked worktrees. this is a convenience, not a guarantee: it does not affect files Git already tracks, and `git add -f` overrides it. erga does not edit tracked files such as `.gitignore`.
+- **exclusion.** `erga init` adds `.erga/` to the exclude file that Git itself reports (`git rev-parse --git-path info/exclude`), which also works in linked worktrees. this is a convenience, not a guarantee: it does not affect files Git already tracks, and `git add -f` overrides it. erga does not edit tracked files such as `.gitignore`. snapshot construction excludes every `.erga/` directory before writing objects, including files already staged or tracked there. this protection applies with any ignore rules and with `erga init --no-exclude` (see [#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) and [#86](https://github.com/erga-sh/erga/issues/86)).
 
 ### identity
 
