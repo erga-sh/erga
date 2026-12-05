@@ -484,8 +484,8 @@ contents. removal adds no second format.
    the replacement through a temporary file on the same filesystem. do not
    write a tombstone. remove that temporary file as part of the replacement.
    do not delete unreferenced files under any other session directory. capture
-   does that before its next publication
-   ([identity and local storage](AGENT.md#identity-and-local-storage)).
+   keeps that cleanup, as
+   [identity and local storage](AGENT.md#identity-and-local-storage) specifies.
 
 catalog replacement is the success point. text output is `removed <id>`.
 `--json` writes one object with both of these fields:
