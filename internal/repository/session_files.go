@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/erga-sh/erga/internal/lock"
 )
 
 var (
@@ -39,7 +41,7 @@ func ensureSessionDir(path string) error {
 		}
 		return errSessionIO
 	}
-	if err := syncSessionDir(filepath.Dir(path)); err != nil {
+	if err := lock.SyncDir(filepath.Dir(path)); err != nil {
 		return errSessionIO
 	}
 	return nil

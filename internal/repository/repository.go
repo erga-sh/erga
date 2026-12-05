@@ -20,7 +20,7 @@ type Repository struct {
 	dir      string
 	root     string
 	store    *gitstore.Repo
-	workTree storage.WorkTree
+	workTree *gitstore.WorkTree
 }
 
 // Dir returns the absolute path to the erga directory.
@@ -110,7 +110,9 @@ func openRepository(dir, root string, store *gitstore.Repo) (*Repository, error)
 	if err != nil {
 		return nil, err
 	}
-	return &Repository{dir: dir, root: root, store: store, workTree: workTree}, nil
+	repo := &Repository{dir: dir, root: root, store: store, workTree: workTree}
+	store.BeforeWrites(repo.recoverCommitReceipt)
+	return repo, nil
 }
 
 func canonicalPath(path string) (string, error) {

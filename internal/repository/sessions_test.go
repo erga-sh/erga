@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/erga-sh/erga/internal/lock"
 	"github.com/erga-sh/erga/internal/session"
 	"github.com/erga-sh/erga/internal/storage"
 	"github.com/erga-sh/erga/internal/task"
@@ -107,14 +108,12 @@ func TestSessionRevisionsAndRemoval(t *testing.T) {
 	if err := repo.ReadSession(ctx, first.ID, first.Revision, checkText); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ConsumePendingSessions(ctx, secondTask.ID, map[string]string{second.ID: first.Revision}); err != nil {
+	if err := repo.WorkTree().StageAll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if pending, err := repo.PendingSessions(ctx, secondTask.ID); err != nil || len(pending) != 1 {
-		t.Fatalf("a stale selection consumed the newer pending link: %+v, %v", pending, err)
-	}
-	if err := repo.ConsumePendingSessions(ctx, secondTask.ID, map[string]string{second.ID: second.Revision}); err != nil {
-		t.Fatal(err)
+	commit, err := repo.Commit(ctx, sessionCommitRequest(secondTask.ID), nil)
+	if err != nil || len(commit.Metadata.Sessions) != 1 || commit.Metadata.Sessions[0] != second.ID {
+		t.Fatalf("commit second task: %+v, %v", commit, err)
 	}
 	capture(t, repo, "a newer revision")
 	if pending, err := repo.PendingSessions(ctx, secondTask.ID); err != nil || len(pending) != 0 {
@@ -240,13 +239,13 @@ func TestSessionPublicationSurvivesProcessExit(t *testing.T) {
 			func(from, to string) error {
 				if filepath.Base(to) == sessionCatalogName {
 					if os.Getenv("ERGA_TEST_SESSION_AFTER_CATALOG") == "1" {
-						if err := replaceSessionFile(from, to); err != nil {
+						if err := lock.ReplaceFile(from, to); err != nil {
 							return err
 						}
 					}
 					os.Exit(code) // simulate termination before deferred cleanup
 				}
-				return replaceSessionFile(from, to)
+				return lock.ReplaceFile(from, to)
 			})
 		t.Fatalf("capture did not reach publication: %v", err)
 	}
@@ -301,7 +300,12 @@ func TestSessionPublicationSurvivesProcessExit(t *testing.T) {
 			if err != nil || len(pending) != 1 || pending[0].Revision != current {
 				t.Fatalf("pending after process exit = %+v, %v", pending, err)
 			}
-			if err := repo.ConsumePendingSessions(t.Context(), taskID, nil); err != nil {
+			text := privateText
+			if after {
+				text = "replacement after interruption"
+			}
+			if _, err := repo.CaptureSession(t.Context(), "codex", "../opaque-key", false,
+				normalize(repo.Root(), text, nil)); err != nil {
 				t.Fatal(err)
 			}
 			dir := filepath.Join(repo.Dir(), "sessions")
@@ -387,7 +391,7 @@ func TestSessionStorageProtection(t *testing.T) {
 		normalize(repo.Root(), "unpublished replacement", strings.NewReader("new raw")),
 		func(from, to string) error {
 			if filepath.Base(filepath.Dir(to)) == "normalized" {
-				return replaceSessionFile(from, to)
+				return lock.ReplaceFile(from, to)
 			}
 			return fs.ErrPermission
 		})

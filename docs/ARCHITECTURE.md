@@ -74,7 +74,8 @@ packages are created when the first code that needs them is written, not before.
 1. `cli` parses flags and opens the repository.
 2. inside `repository.Locked`, `cli` stages tracked changes if requested and validates the staged task files.
 3. `cli` builds the commit metadata from the task id, commit kind, any user-supplied agent name, and the code reference from `code` when available.
-4. `storage` writes the commit object and updates `HEAD` or the branch it names. `cli` prints the result after the locked operation ends.
+4. `repository` selects the exact pending and explicit session revisions and derives attribution from their headers. `storage` writes the commit object, then atomically publishes the branch ref or detached `HEAD`.
+5. `repository` saves a receipt in the protected session catalog before the ref update and clears it with the consumed links afterward. the next repository write recovers a leftover receipt under the same lock. `cli` prints the result after the locked operation ends.
 
 ### capture (planned for M2)
 

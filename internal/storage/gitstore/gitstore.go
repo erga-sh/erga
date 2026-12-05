@@ -43,6 +43,7 @@ const DefaultBranch = "main"
 
 // Repo is an erga repository backed by a bare Git store.
 type Repo struct {
+	beforeWrite func(context.Context) error
 	// dir is the absolute path of the erga directory. Every other path of
 	// the repository is built from it.
 	dir string
@@ -213,22 +214,40 @@ func (r *Repo) Locked(ctx context.Context, fn func(ctx context.Context) error) e
 	return r.hold(ctx, fn)
 }
 
+// BeforeWrites installs a guard for repository-owned state. Set it before
+// sharing the store. The guard may read the store but must not take its lock.
+func (r *Repo) BeforeWrites(guard func(context.Context) error) {
+	r.beforeWrite = guard
+}
+
 // WithWriteLock runs fn exclusively under the repository lock, even inside
-// a Locked section shared by multiple handles. The callback must not reenter
-// repository locking or call store or work-tree writes.
+// a Locked section shared by multiple handles. The callback must not reenter it.
 func (r *Repo) WithWriteLock(ctx context.Context, fn func() error) error {
-	return r.withLock(ctx, func() error {
-		if err := ctx.Err(); err != nil {
-			return err
+	return r.withLock(ctx, fn)
+}
+
+// WithReadLock keeps repository-owned reads consistent with store writes.
+// The callback must not reenter repository locking.
+func (r *Repo) WithReadLock(ctx context.Context, fn func() error) error {
+	return r.exclusive(ctx, fn)
+}
+
+func (r *Repo) withLock(ctx context.Context, fn func() error) error {
+	return r.exclusive(ctx, func() error {
+		if r.beforeWrite != nil {
+			if err := r.beforeWrite(ctx); err != nil {
+				return err
+			}
 		}
 		return fn()
 	})
 }
 
-// withLock runs fn, a write, under the repository lock. If ctx comes from a
-// Locked section, fn uses that section's lock; otherwise withLock takes the
-// lock for the duration of fn. fn must not call withLock itself.
-func (r *Repo) withLock(ctx context.Context, fn func() error) error {
+// exclusive also serializes calls sharing one enclosing Locked context.
+func (r *Repo) exclusive(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	h, ok := heldFrom(ctx)
 	if !ok {
 		return r.hold(ctx, func(context.Context) error { return fn() })

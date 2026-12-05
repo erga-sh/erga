@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/erga-sh/erga/internal/lock"
 	"github.com/erga-sh/erga/internal/session"
 )
 
@@ -25,7 +26,8 @@ type SessionInfo struct {
 // withSessionCatalog holds the repository lock even for reads so that a
 // revision cannot be removed while it is being opened or read.
 func (r *Repository) withSessionCatalog(ctx context.Context, fn func(context.Context, string, sessionCatalog) error) error {
-	return r.withSessionStorage(ctx, func(dir string) error {
+	return r.store.WithReadLock(ctx, func() error {
+		dir := filepath.Join(r.dir, "sessions")
 		catalog, err := loadSessionCatalog(dir)
 		if err != nil {
 			return err
@@ -34,7 +36,7 @@ func (r *Repository) withSessionCatalog(ctx context.Context, fn func(context.Con
 	})
 }
 
-func (r *Repository) withSessionStorage(ctx context.Context, fn func(string) error) error {
+func (r *Repository) withSessionWrite(ctx context.Context, fn func(string) error) error {
 	return r.store.WithWriteLock(ctx, func() error {
 		return fn(filepath.Join(r.dir, "sessions"))
 	})
@@ -91,38 +93,85 @@ func (r *Repository) ReadSession(ctx context.Context, id, revision string, read 
 		if !info.Available {
 			return read(info, nil)
 		}
-		f, err := os.Open(sessionRevisionPath(dir, id, revision, false))
-		if err != nil {
-			return errSessionIO
-		}
-		defer func() { _ = f.Close() }()
-		decoder := session.NewDecoder(f)
-		header, err := decoder.ReadHeader()
+		f, decoder, header, err := openSessionHeader(dir, id, revision, entry.Agent)
 		if err != nil {
 			return err
 		}
-		if header.ID != id || header.Agent != entry.Agent {
-			return errSessionIdentity
-		}
+		defer func() { _ = f.Close() }()
 		info.Header = &header
 		info.StartedAt = header.StartedAt
 		return read(info, decoder)
 	})
 }
 
+// openSessionHeader reads only structured metadata. Callers must verify the
+// protected revision path first and close the file on success.
+func openSessionHeader(dir, id, revision, agent string) (*os.File, *session.Decoder, session.Header, error) {
+	f, err := os.Open(sessionRevisionPath(dir, id, revision, false))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, session.Header{}, ErrSessionNotFound
+		}
+		return nil, nil, session.Header{}, errSessionIO
+	}
+	decoder := session.NewDecoder(f)
+	header, err := decoder.ReadHeader()
+	if err == nil && (header.ID != id || header.Agent != agent) {
+		err = errSessionIdentity
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, session.Header{}, err
+	}
+	return f, decoder, header, nil
+}
+
 // PendingSessions returns the exact revisions queued for taskID, sorted by id.
 func (r *Repository) PendingSessions(ctx context.Context, taskID string) ([]SessionInfo, error) {
+	return r.pendingSessions(ctx, func(context.Context) (string, error) { return taskID, nil })
+}
+
+// CurrentPendingSessions uses HEAD's task, or the work tree task before the
+// first commit, just like capture.
+func (r *Repository) CurrentPendingSessions(ctx context.Context) ([]SessionInfo, error) {
+	return r.pendingSessions(ctx, r.captureTask)
+}
+
+func (r *Repository) pendingSessions(ctx context.Context, task func(context.Context) (string, error)) ([]SessionInfo, error) {
 	infos := []SessionInfo{}
-	err := r.withSessionCatalog(ctx, func(ctx context.Context, dir string, catalog sessionCatalog) error {
+	err := r.store.WithReadLock(ctx, func() error {
+		taskID, err := task(ctx)
+		if errors.Is(err, errSessionTask) {
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(r.dir, "sessions")
+		catalog, err := loadCommitCatalog(dir)
+		if err != nil {
+			return err
+		}
+		// Publication consumes the matching links even if cleanup has not run.
+		if receipt := catalog.Receipt; receipt != nil {
+			tip, err := r.store.CommitRefTip(ctx, receipt.Ref)
+			if err != nil {
+				return err
+			}
+			if tip == receipt.Intended {
+				catalog.consumePending(receipt.Task, receipt.Pending)
+			}
+		}
 		for id, revision := range catalog.Pending[taskID] {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			info, err := catalog.Sessions[id].info(dir, id, revision)
+			entry := catalog.Sessions[id]
+			available, err := sessionRevisionExists(dir, id, revision, false)
 			if err != nil {
 				return err
 			}
-			infos = append(infos, info)
+			infos = append(infos, SessionInfo{ID: id, Revision: revision, Agent: entry.Agent, Available: available})
 		}
 		sort.Slice(infos, func(i, j int) bool { return infos[i].ID < infos[j].ID })
 		return nil
@@ -130,37 +179,15 @@ func (r *Repository) PendingSessions(ctx context.Context, taskID string) ([]Sess
 	return infos, err
 }
 
-// ConsumePendingSessions clears matching links for a successful publication.
-// Callers coordinating a commit are responsible for its ref and durable receipt.
-func (r *Repository) ConsumePendingSessions(ctx context.Context, taskID string, published map[string]string) error {
-	return r.withSessionCatalog(ctx, func(ctx context.Context, dir string, catalog sessionCatalog) error {
-		if err := sweepSessions(ctx, dir, catalog); err != nil {
-			return err
-		}
-		links := catalog.Pending[taskID]
-		changed := false
-		for id, revision := range published {
-			if actual, ok := links[id]; ok && actual == revision {
-				delete(links, id)
-				changed = true
-			}
-		}
-		if !changed {
-			return nil
-		}
-		if len(links) == 0 {
-			delete(catalog.Pending, taskID)
-		}
-		_, err := publishSessionCatalog(ctx, dir, catalog, replaceSessionFile)
-		return err
-	})
-}
-
 // RemoveSession removes the catalog entry, all its pending links, and local
 // files. Catalog replacement precedes file cleanup so an interruption cannot
 // leave an authoritative record pointing to partially removed contents.
 func (r *Repository) RemoveSession(ctx context.Context, id string) error {
-	return r.withSessionCatalog(ctx, func(ctx context.Context, dir string, catalog sessionCatalog) error {
+	return r.withSessionWrite(ctx, func(dir string) error {
+		catalog, err := loadSessionCatalog(dir)
+		if err != nil {
+			return err
+		}
 		if err := sweepSessions(ctx, dir, catalog); err != nil {
 			return err
 		}
@@ -174,14 +201,14 @@ func (r *Repository) RemoveSession(ctx context.Context, id string) error {
 				delete(catalog.Pending, taskID)
 			}
 		}
-		published, err := publishSessionCatalog(ctx, dir, catalog, replaceSessionFile)
+		published, err := publishSessionCatalog(ctx, dir, catalog, lock.ReplaceFile)
 		if !published || err != nil {
 			return err
 		}
 		if err := removeSessionPath(filepath.Join(dir, id), true); err != nil {
 			return err
 		}
-		if err := syncSessionDir(dir); err != nil {
+		if err := lock.SyncDir(dir); err != nil {
 			return errSessionIO
 		}
 		return nil

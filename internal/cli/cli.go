@@ -36,7 +36,7 @@ func init() {
 		{
 			name:    "commit",
 			summary: "record the index as a new commit (session links via --session arrive in M2)",
-			usage:   "erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>]",
+			usage:   "erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>] [--session <id>]…",
 			run:     runCommit,
 		},
 		{
