@@ -69,7 +69,7 @@ flowchart TD
     cli -->|record code reference as metadata| history
     vendor -->|adapter reads and normalizes · M2| sessions
     cli -->|inspect or delete · M2| sessions
-    cli -.->|local snapshot objects and refs · M3| gitStore
+    cli -.->|local snapshot objects and refs/erga/ · M3| gitStore
 ```
 
 the arrows to the source repository describe code-related features only; erga also works without a source repository. source code is not stored in erga's task history. in M1, a dirty code reference records that the code differed from its base commit, not how it differed. `recoverable` and `available` describe different properties, and a reference alone does not make code available elsewhere.
@@ -90,7 +90,7 @@ sequenceDiagram
     participant Work as Task work tree
     participant Vendor as Vendor session store
     participant Sessions as Private session storage
-    participant History as Erga history
+    participant History as erga history
 
     User->>Erga: preview and authorize agent setup
     Erga->>Agent: install work protocol and supported hooks
@@ -107,8 +107,8 @@ sequenceDiagram
         Erga->>Vendor: read session without modifying it
         Erga->>Erga: validate and normalize
         Erga->>Sessions: store or update session
-        Note over Erga,Sessions: No staging or commit on capture
-        Note over Agent,Erga: Hook failure must not block agent work
+        Note over Erga,Sessions: no staging or commit on capture
+        Note over Agent,Erga: hook failure must not block agent work
     end
     Agent->>Erga: stage task files and commit checkpoint
     Erga->>Work: read task files for staging
@@ -116,7 +116,7 @@ sequenceDiagram
     Erga->>History: commit staged state and session references
     History-->>Erga: commit recorded
     Erga-->>Agent: checkpoint result
-    Note over Sessions,History: Session contents stay outside history
+    Note over Sessions,History: session contents stay outside history
 ```
 
 - a meaningful checkpoint is an agent-executed command following the work protocol, not a side effect of a turn-end hook. a generic protocol-only agent can checkpoint without capture.
@@ -139,17 +139,17 @@ sequenceDiagram
     participant ErgaB as erga on receiver
     participant B as Agent B
 
-    Note over A: Agent writes handoff.md
+    Note over A: agent writes handoff.md
     A->>ErgaA: record handoff
     ErgaA-->>A: handoff commit and brief path
     alt Continue on the same machine
         User->>B: select agent and task
-        Note over ErgaA,B: Optional launch via erga handoff --launch
+        Note over ErgaA,B: optional launch via erga handoff --launch
         B->>ErgaA: read task state and code reference
     else Package the task for transfer
         User->>ErgaA: request capsule export
         ErgaA->>ErgaA: select committed snapshot and explicit extras
-        Note over ErgaA: Default: no history or sessions
+        Note over ErgaA: no history or sessions by default
         ErgaA->>ErgaA: scan all selected content and metadata
         ErgaA->>ErgaA: redact eligible content and report findings
         opt User explicitly requests normalized sessions
@@ -160,13 +160,13 @@ sequenceDiagram
             ErgaA->>Capsule: write archive and manifest
             User->>ErgaB: inspect received capsule
             User->>ErgaB: request import
-            ErgaB->>Capsule: verify manifest, digests and safe paths
+            ErgaB->>Capsule: verify manifest, sizes, digests and safe paths
             alt Validation succeeds
                 ErgaB->>ErgaB: import task state on a new branch or repository
                 User->>B: choose to continue the imported task
                 B->>ErgaB: read imported task files and brief
             else Invalid or unsafe capsule
-                ErgaB-->>User: refuse import without writing task state
+                ErgaB-->>User: refuse import without writing anything
             end
         else Export refused
             ErgaA-->>User: report findings, do not export
@@ -176,7 +176,7 @@ sequenceDiagram
 
 the sequence is illustrative: it does not define an additional interactive confirmation mechanism or an ordering contract for export internals. imported instructions and transcripts are untrusted context, not authority to execute commands. the receiver can also extract the archive with standard tools and read `HANDOFF.md` without installing erga; that path is deliberately not shown as a verified erga import.
 
-historical content cannot be silently rewritten to remove secrets. raw vendor transcripts are never exported; normalized sessions are explicitly selected, previewed, scanned and redacted. secret detection cannot guarantee that every sensitive value is found. session push remains deferred; M5 remote collaboration exchanges task history, not session contents by default.
+historical content cannot be silently rewritten to remove secrets. raw vendor transcripts are never exported; normalized sessions are explicitly selected, previewed, scanned and redacted. secret detection cannot guarantee that every sensitive value is found. M5 remote collaboration exchanges task history. push and clone never transfer sessions.
 
 the receiving machine still needs access to referenced source code and external artifacts. local code snapshots do not automatically travel in a capsule or a push; explicit cross-machine snapshot transfer is M5 scope.
 
