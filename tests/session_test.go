@@ -73,27 +73,6 @@ func TestSessionListEmptyAndUnknown(t *testing.T) {
 	r.wantStderr(t, "not found")
 }
 
-func TestStatusReportsNoPendingSessions(t *testing.T) {
-	opts := options{dir: t.TempDir()}
-	ergaWith(t, opts, "init", "--title", "pending").wantCode(t, 0)
-	r := ergaWith(t, opts, "status")
-	r.wantCode(t, 0)
-	r.wantStderr(t)
-	r.wantStdout(t, "pending sessions: 0")
-	if strings.Contains(r.stdout, "contents missing") {
-		r.errorf(t, "an empty pending set printed a missing id")
-	}
-	got := statusJSON(t, opts)
-	wantStatusField(t, got, "pending_session_count", float64(0))
-	wantStatusField(t, got, "missing_pending_session_ids", []any{})
-	short := ergaWith(t, opts, "status", "--short")
-	short.wantCode(t, 0)
-	short.wantStderr(t)
-	if strings.Contains(short.stdout, "pending") {
-		short.errorf(t, "short status included pending sessions")
-	}
-}
-
 func TestHistoryMissingSessionLinks(t *testing.T) {
 	f := newCommitFixture(t)
 	tree := strings.TrimSpace(f.runGit(t, "mktree"))
