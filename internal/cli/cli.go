@@ -82,6 +82,12 @@ func init() {
 			run:     runInit,
 		},
 		{
+			name:    "agent",
+			summary: "list agents or set up their integration",
+			usage:   agentUsage,
+			run:     runAgent,
+		},
+		{
 			name:    "config",
 			summary: "read, write, or list repository settings",
 			usage:   "erga config {<key> [--json] | <key> <value> | --list [--json]}",
