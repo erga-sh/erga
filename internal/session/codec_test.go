@@ -19,7 +19,8 @@ func examples(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, found := strings.Cut(string(doc), "## normalized session\n")
+	markdown := strings.ReplaceAll(string(doc), "\r\n", "\n")
+	_, section, found := strings.Cut(markdown, "## normalized session\n")
 	_, block, fenced := strings.Cut(section, "```json\n")
 	example, _, closed := strings.Cut(block, "\n```")
 	if !found || !fenced || !closed {
