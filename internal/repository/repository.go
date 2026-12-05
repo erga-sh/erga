@@ -19,7 +19,7 @@ const ergaDirName = ".erga"
 type Repository struct {
 	dir      string
 	root     string
-	store    storage.Store
+	store    *gitstore.Repo
 	workTree storage.WorkTree
 }
 

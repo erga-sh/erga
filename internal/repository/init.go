@@ -75,7 +75,7 @@ func Init(ctx context.Context, path string, opts InitOptions) (_ *Repository, er
 		return nil, err
 	}
 	err = repo.Locked(ctx, func(ctx context.Context) error {
-		if err := os.Mkdir(filepath.Join(dir, "sessions"), 0o700); err != nil {
+		if err := makeSessionDir(filepath.Join(dir, "sessions")); err != nil {
 			return fmt.Errorf("create sessions directory: %w", err)
 		}
 		work := repo.WorkTree().Path()

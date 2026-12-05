@@ -213,6 +213,18 @@ func (r *Repo) Locked(ctx context.Context, fn func(ctx context.Context) error) e
 	return r.hold(ctx, fn)
 }
 
+// WithWriteLock runs fn exclusively under the repository lock, even inside
+// a Locked section shared by multiple handles. The callback must not reenter
+// repository locking or call store or work-tree writes.
+func (r *Repo) WithWriteLock(ctx context.Context, fn func() error) error {
+	return r.withLock(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fn()
+	})
+}
+
 // withLock runs fn, a write, under the repository lock. If ctx comes from a
 // Locked section, fn uses that section's lock; otherwise withLock takes the
 // lock for the duration of fn. fn must not call withLock itself.
