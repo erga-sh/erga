@@ -37,7 +37,7 @@ acceptance criteria:
 
 ## M1: core version control
 
-status: done ([#53](https://github.com/erga-sh/erga/pull/53)).
+status: done ([#53](https://github.com/erga-sh/erga/pull/53), [#61](https://github.com/erga-sh/erga/pull/61)).
 
 **goal:** a single person can version task state locally, with Git-like commands.
 
@@ -55,8 +55,8 @@ acceptance criteria:
 - [x] an end-to-end test runs the whole local workflow with the real binary: `init`, edit task files, `status`, `add`, `commit`, `log`, `show`, `diff`. `TestM1Workflow` in `tests/workflow_test.go` landed in [#49](https://github.com/erga-sh/erga/pull/49) and ran in the hosted full test suite on macOS, Linux, and Windows.
 - [x] erga's own development is tracked with erga, and a second agent continues a task from the versioned task files alone, without the first agent's conversation. issue #18 tracked itself in `.erga/` and a second agent continued it from `.erga/work/` alone; the report is in the pull request that closes [#18](https://github.com/erga-sh/erga/issues/18).
 - [x] `--json` output is available for `status`, `log`, `show`, and `version` (`TestStatusFresh` in `tests/status_test.go`, `TestHistoryLogAndShow` in `tests/history_test.go`, `TestVersionJSON` in `tests/cli_test.go`, `TestM1Workflow` in `tests/workflow_test.go`).
-- [x] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message (`TestCommitLockContention` in `tests/commit_test.go`).
-- [x] works on macOS, Linux, and Windows in CI. the [hosted full run](https://github.com/erga-sh/erga/actions/runs/47437904058) passed the uncached end-to-end suite on all three platforms at `09625f7`.
+- [x] two concurrent `erga commit` processes never corrupt the repository; one of them fails with a clear message (`TestCommitLockContention` in `tests/commit_test.go`). [#61](https://github.com/erga-sh/erga/pull/61) fixes the Windows delete-pending lock for #57.
+- [x] works on macOS, Linux, and Windows in CI. the [hosted full run](https://github.com/erga-sh/erga/actions/runs/47437904058) passed the uncached end-to-end suite on all three platforms at `09625f7`. the [M1 milestone full run](https://github.com/erga-sh/erga/actions/runs/47492949132) on main `520e7fa` passed Linux, macOS, Windows, and lint.
 
 demo: from an existing project directory, run the built `erga` binary. edit the task files under `.erga/work/` and record two versions.
 
