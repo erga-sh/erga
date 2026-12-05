@@ -61,7 +61,7 @@ erga guarantees, for every operation it performs:
 - transcript contents, raw or normalized, are never staged or committed into the erga store or into the code repository's object database (Q2, B1). this includes future code snapshots, which exclude `.erga/` regardless of ignore rules (#86 A7). commits reference sessions by id only: the `Erga-Session`, `Erga-Agent`, and `Erga-Model` trailers hold ids, names, and versions, never transcript contents ([CORE](../spec/CORE.md#commit)).
 - `.erga/sessions/` is never versioned by commits. it is not part of the work tree, so `erga add -A` never stages it ([CORE](../spec/CORE.md#session)).
 - M2 introduces no transcript sharing or export (Q2). no M2 command sends a transcript off the machine, and adapters never send data over the network ([AGENT](../spec/AGENT.md#adapter-contract)).
-- session push is deferred. any future session transport would be a non-Git transport, considered in M5 without a commitment to implement it (B1). older text in [ROADMAP M5](ROADMAP.md#m5-remote-collaboration) and [spec/CLI.md](../spec/CLI.md) still allows `push` to transfer sessions when explicitly requested; B1 supersedes that text until #68 aligns it, and no flag sends sessions with a push.
+- session push is deferred. any future session transport would be a non-Git transport, considered in M5 without a commitment to implement it (B1). `push` transfers no sessions, as specified in [ROADMAP M5](ROADMAP.md#m5-remote-collaboration) and [spec/CLI.md](../spec/CLI.md).
 - from M3, a capsule contains sessions only with explicit opt-in, as normalized transcripts, after redaction, an export preview, and secret scanning (B2).
 - raw vendor transcripts are never exported, in a capsule or otherwise (B2).
 - test fixtures never contain real transcripts, credentials, or personal data ([AGENT](../spec/AGENT.md#conformance)).
@@ -97,7 +97,7 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 
 | threat | mitigation | where |
 |---|---|---|
-| secrets in a session are shared | M2 has no transcript sharing or export (Q2). session push is deferred and not promised (B1); B1 supersedes the older ROADMAP M5 and CLI push wording until #68 aligns it. from M3, capsule session export requires explicit opt-in, normalized transcripts only, redaction, an export preview, and secret scanning; raw vendor transcripts are never exported (B2) | CORE, CAPSULE; B1 wording aligned by #68 |
+| secrets in a session are shared | M2 has no transcript sharing or export (Q2). `push` does not transfer sessions (B1). from M3, capsule session export requires explicit opt-in, normalized transcripts only, redaction, an export preview, and secret scanning; raw vendor transcripts are never exported (B2) | CORE, CLI, CAPSULE |
 | transcript contents enter a Git object store | sessions live outside the work tree and the Git store; commits reference them by id only; hooks never stage or commit (Q2, Q3); code snapshots exclude `.erga/` regardless of ignore rules | ADR-0003, CORE, AGENT; #68, #67, #73 |
 | a user or an agent copies transcript text into a versioned file | residual risk, documented in [erga-controlled storage and copied content](#erga-controlled-storage-and-copied-content). reduced by the work protocol and by redaction and history scanning at M3 and M5 boundaries | AGENT; #69; CAPSULE |
 | other local users read transcripts | Unix modes `0700` and `0600`; on Windows, restrictive access control lists or equivalent, and capture fails otherwise (B4) | CORE; #68, #75 |
