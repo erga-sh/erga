@@ -18,6 +18,7 @@ func runCommit(in invocation, args []string) error {
 	all := flags.BoolP("all", "a", false, "")
 	allowEmpty := flags.Bool("allow-empty", false, "")
 	agent := flags.String("agent", "", "")
+	sessions := flags.StringArray("session", nil, "")
 	kind := flags.String("kind", string(storage.KindManual), "")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return err
@@ -37,6 +38,12 @@ func runCommit(in invocation, args []string) error {
 			return usageError(fmt.Sprintf("--agent: %v", err))
 		}
 		agents = []string{*agent}
+	}
+
+	for _, id := range *sessions {
+		if !repository.ValidSessionID(id) {
+			return usageError("--session requires a full erga session id")
+		}
 	}
 
 	if !flags.Changed("message") && !in.stdinIsTerminal() {
@@ -77,17 +84,22 @@ func runCommit(in invocation, args []string) error {
 		if err := recordCodeReference(ctx, in, repo, &metadata); err != nil {
 			return err
 		}
-		committed, err = work.Commit(ctx, storage.CommitRequest{
+		committed, err = repo.Commit(ctx, storage.CommitRequest{
 			Message: *message, Author: author, Metadata: &metadata, AllowEmpty: *allowEmpty,
-		})
+		}, *sessions)
 		return err
 	})
-	if err != nil {
+	if committed.ID == "" {
 		return err
 	}
+	if err != nil {
+		_, _ = fmt.Fprintf(in.stderr, "warning: commit %s was published: %v\n", committed.ID, err)
+	}
 	subject, _, _ := strings.Cut(committed.Message, "\n")
-	_, err = fmt.Fprintf(in.stdout, "[%s] %s\n", committed.ID, subject)
-	return err
+	if _, err := fmt.Fprintf(in.stdout, "[%s] %s\n", committed.ID, subject); err != nil {
+		_, _ = fmt.Fprintf(in.stderr, "warning: commit %s was published: %v\n", committed.ID, err)
+	}
+	return nil
 }
 
 func validateSnapshot(ctx context.Context, work storage.WorkTree) (string, error) {

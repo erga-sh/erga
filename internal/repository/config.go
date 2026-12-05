@@ -90,7 +90,7 @@ func (r *Repository) SetConfig(ctx context.Context, key, value string) error {
 	if !utf8.ValidString(value) {
 		return fmt.Errorf("%q must be UTF-8", key)
 	}
-	return r.Locked(ctx, func(ctx context.Context) error {
+	return r.store.WithWriteLock(ctx, func() error {
 		config, err := r.Config(ctx)
 		if err != nil {
 			return err

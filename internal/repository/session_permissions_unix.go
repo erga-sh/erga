@@ -35,19 +35,6 @@ func verifySessionProtection(_ string, info fs.FileInfo, dir bool) error {
 	return nil
 }
 
-func replaceSessionFile(from, to string) error {
-	return os.Rename(from, to)
-}
-
-func syncSessionDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
-}
-
 func verifyCreatedSessionFile(file *os.File) error {
 	info, err := file.Stat()
 	if err != nil {

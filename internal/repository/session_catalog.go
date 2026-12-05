@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/erga-sh/erga/internal/lock"
 	"io"
 	"io/fs"
 	"os"
@@ -40,6 +41,7 @@ type sessionRecord struct {
 }
 
 type sessionCatalog struct {
+	Receipt  *commitReceipt               `json:"receipt,omitempty"`
 	Sessions map[string]*sessionRecord    `json:"sessions"`
 	Pending  map[string]map[string]string `json:"pending"` // task id -> session id -> normalized digest
 }
@@ -79,7 +81,7 @@ func (c sessionCatalog) valid() bool {
 			}
 		}
 	}
-	return true
+	return c.Receipt == nil || c.Receipt.valid(c)
 }
 
 func loadSessionCatalog(dir string) (sessionCatalog, error) {
@@ -136,7 +138,7 @@ func publishSessionCatalog(ctx context.Context, dir string, catalog sessionCatal
 	if err := replace(f.Name(), filepath.Join(dir, sessionCatalogName)); err != nil {
 		return false, errSessionIO
 	}
-	if err := syncSessionDir(dir); err != nil {
+	if err := lock.SyncDir(dir); err != nil {
 		return true, errSessionIO
 	}
 	return true, nil

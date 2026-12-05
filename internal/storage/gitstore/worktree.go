@@ -33,6 +33,7 @@ type WorkTree struct {
 	path  string
 	git   *git.Repository
 	files *git.Worktree
+	index *indexStorage
 }
 
 var _ storage.WorkTree = (*WorkTree)(nil)
@@ -65,7 +66,7 @@ func (r *Repo) WorkTree(path, indexPath string) (*WorkTree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open work tree: %w", err)
 	}
-	return &WorkTree{repo: r, path: abs, git: g, files: files}, nil
+	return &WorkTree{repo: r, path: abs, git: g, files: files, index: st}, nil
 }
 
 // literalLinkFS is the work tree filesystem handed to go-git.
@@ -304,13 +305,14 @@ func (w *WorkTree) StageTracked(ctx context.Context) error {
 
 // Commit implements storage.WorkTree.
 func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (storage.Commit, error) {
-	if err := ctx.Err(); err != nil {
-		return storage.Commit{}, err
-	}
-	msg, err := encodeMessage(req.Message, req.Metadata)
-	if err != nil {
-		return storage.Commit{}, err
-	}
+	return w.CommitWithPublication(ctx, req, nil, nil)
+}
+
+// CommitWithPublication lets the repository select metadata and coordinate
+// ref publication with its own local state, under the same exclusive lock.
+// publish wraps the single ref update and may return an error after it runs.
+// A nonzero commit ID means the ref was published even if an error followed.
+func (w *WorkTree) CommitWithPublication(ctx context.Context, req storage.CommitRequest, prepare func() error, publish func(CommitRefUpdate, func() error) error) (storage.Commit, error) {
 	author := req.Author
 	if author.When.IsZero() {
 		author.When = time.Now()
@@ -323,37 +325,86 @@ func (w *WorkTree) Commit(ctx context.Context, req storage.CommitRequest) (stora
 		committer.When = author.When
 	}
 
-	var id storage.ID
-	err = w.repo.withLock(ctx, func() error {
-		// the first commit on a branch creates its ref
-		head, err := w.repo.fs.Reference(plumbing.HEAD)
-		if err != nil {
-			return fmt.Errorf("read HEAD: %w", err)
-		}
-		if head.Type() == plumbing.SymbolicReference {
-			if err := w.repo.checkUnbornBranch(storage.RefName(head.Target())); err != nil {
+	var committed storage.Commit
+	err := w.repo.withLock(ctx, func() error {
+		// Once the storage write starts, report its result even if the
+		// caller cancels. Repository publication can still decline to advance.
+		writeCtx := context.WithoutCancel(ctx)
+		if prepare != nil {
+			if err := prepare(); err != nil {
 				return err
 			}
 		}
-		h, err := w.files.Commit(msg, &git.CommitOptions{
+		msg, err := encodeMessage(req.Message, req.Metadata)
+		if err != nil {
+			return err
+		}
+		head, err := w.Head(writeCtx)
+		if err != nil {
+			return err
+		}
+		ref := head.Branch
+		if ref == "" {
+			ref = "HEAD"
+		} else if err := w.repo.checkUnbornBranch(ref); err != nil {
+			return err
+		}
+		// go-git builds the tree and commit object before calling SetReference.
+		// Interpose only that last write, on a private handle for this commit.
+		st := &commitStorage{indexStorage: w.index}
+		st.publish = func(newRef *plumbing.Reference) error {
+			if storage.RefName(newRef.Name()) != ref || newRef.Type() != plumbing.HashReference {
+				return errors.New("unexpected commit ref update")
+			}
+			target := storage.ID(newRef.Hash().String())
+			commit, err := w.repo.Commit(writeCtx, target)
+			if err != nil {
+				return err
+			}
+			update := CommitRefUpdate{Ref: ref, Old: head.Commit, Intended: target}
+			advance := func() error {
+				ok, err := w.repo.replaceCommitRef(writeCtx, update)
+				if ok {
+					committed = commit
+				}
+				return err
+			}
+			if publish != nil {
+				return publish(update, advance)
+			}
+			return advance()
+		}
+		g, err := git.Open(st, w.files.Filesystem)
+		if err != nil {
+			return err
+		}
+		files, err := g.Worktree()
+		if err != nil {
+			return err
+		}
+		_, err = files.Commit(msg, &git.CommitOptions{
 			Author:            toSignature(author),
 			Committer:         toSignature(committer),
 			AllowEmptyCommits: req.AllowEmpty,
 		})
+		if errors.Is(err, git.ErrEmptyCommit) {
+			return storage.ErrEmptyCommit
+		}
 		if err != nil {
-			if errors.Is(err, git.ErrEmptyCommit) {
-				return storage.ErrEmptyCommit
-			}
 			return fmt.Errorf("commit: %w", err)
 		}
-		id = storage.ID(h.String())
 		return nil
 	})
-	if err != nil {
-		return storage.Commit{}, err
-	}
-	// the commit is written: cancelling now must not report a failure
-	return w.repo.Commit(context.WithoutCancel(ctx), id)
+	return committed, err
+}
+
+type commitStorage struct {
+	*indexStorage
+	publish func(*plumbing.Reference) error
+}
+
+func (s *commitStorage) SetReference(ref *plumbing.Reference) error {
+	return s.publish(ref)
 }
 
 // indexStorage stores the index in its own file instead of inside the

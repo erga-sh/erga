@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/erga-sh/erga/internal/lock"
 	"hash"
 	"io"
 	"io/fs"
@@ -40,14 +41,14 @@ type CapturedSession struct {
 // CaptureSession stores one revision and, if changed, links it to the current
 // task. Only the catalog replacement publishes the capture.
 func (r *Repository) CaptureSession(ctx context.Context, agent, key string, keepRaw bool, capture CaptureSessionFunc) (CapturedSession, error) {
-	return r.captureSession(ctx, sessionIdentity{Agent: agent, Key: key}, keepRaw, capture, replaceSessionFile)
+	return r.captureSession(ctx, sessionIdentity{Agent: agent, Key: key}, keepRaw, capture, lock.ReplaceFile)
 }
 
 func (r *Repository) captureSession(ctx context.Context, identity sessionIdentity, keepRaw bool, capture CaptureSessionFunc, replace func(string, string) error) (result CapturedSession, err error) {
 	if !identity.valid() || capture == nil {
 		return result, errSessionIdentity
 	}
-	err = r.withSessionStorage(ctx, func(dir string) error {
+	err = r.withSessionWrite(ctx, func(dir string) error {
 		taskID, err := r.captureTask(ctx)
 		if err != nil {
 			return err
@@ -246,7 +247,7 @@ func (d *sessionDraft) install(output *sessionOutput, path string) (bool, error)
 		return false, errSessionIO
 	}
 	d.installed = append(d.installed, path)
-	if err := syncSessionDir(dir); err != nil {
+	if err := lock.SyncDir(dir); err != nil {
 		return false, errSessionIO
 	}
 	return true, nil

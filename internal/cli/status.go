@@ -13,12 +13,14 @@ import (
 )
 
 type statusResult struct {
-	Branch       *string        `json:"branch"`
-	Commit       *string        `json:"commit"`
-	Task         *statusTask    `json:"task"`
-	Changes      []statusChange `json:"changes"`
-	GitAvailable bool           `json:"git_available"`
-	Code         *codeObject    `json:"code"`
+	PendingSessionCount      int            `json:"pending_session_count"`
+	MissingPendingSessionIDs []string       `json:"missing_pending_session_ids"`
+	Branch                   *string        `json:"branch"`
+	Commit                   *string        `json:"commit"`
+	Task                     *statusTask    `json:"task"`
+	Changes                  []statusChange `json:"changes"`
+	GitAvailable             bool           `json:"git_available"`
+	Code                     *codeObject    `json:"code"`
 }
 
 type statusTask struct {
@@ -92,6 +94,18 @@ func runStatus(in invocation, args []string) error {
 	} else {
 		result.Task = &statusTask{ID: currentTask.ID, Title: currentTask.Title, Status: string(currentTask.Status)}
 	}
+	pending, err := repo.CurrentPendingSessions(ctx)
+	if err != nil {
+		return err
+	}
+	result.MissingPendingSessionIDs = []string{}
+	for _, link := range pending {
+		if link.Available {
+			result.PendingSessionCount++
+		} else {
+			result.MissingPendingSessionIDs = append(result.MissingPendingSessionIDs, link.ID)
+		}
+	}
 	for _, change := range changes {
 		result.Changes = append(result.Changes, statusChange{
 			Path: change.Path, OldPath: change.OldPath, Staged: change.Staged.String(), Unstaged: change.Unstaged.String(),
@@ -119,6 +133,10 @@ func writeHumanStatus(w io.Writer, result statusResult) error {
 	}
 	if result.Task != nil {
 		fmt.Fprintf(&text, "task: %s %s (%s)\n", result.Task.ID, result.Task.Title, result.Task.Status)
+	}
+	fmt.Fprintf(&text, "pending sessions: %d\n", result.PendingSessionCount)
+	for _, id := range result.MissingPendingSessionIDs {
+		fmt.Fprintf(&text, "pending session: %s (contents missing)\n", id)
 	}
 	switch {
 	case result.Code != nil:
