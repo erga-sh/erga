@@ -318,7 +318,7 @@ put synthetic or sanitized fixtures in `tests/fixtures/<adapter>/<case>/`. each 
 
 run adapter-level fixtures with `internal/agent/agenttest.Run`. prepare the adapter and fixtures in the callback. copy the synthetic source tree to a temporary directory, substitute the canonical project and vendor paths, and pass the expected reference, fixed erga id, normalized bytes or error class, and any hook payload. include a second input with an extra field on a known record. use separate profiles when an unsupported format changes the outcome of discovery. keep the prepared source tree intact for the suite's read-only check.
 
-the suite runs the adapter under a socket-denial filter in the Linux CI job. the macOS and Windows jobs run the same contract and fixture checks. tests of publication, raw retention, Git state, and the 150 ms worker and 200 ms caller deadlines exercise the core and hook wrapper.
+the suite runs the adapter under a socket-denial filter in the Linux CI job. the filter also applies to subprocesses the adapter starts, including vendor version probes. the macOS and Windows jobs run the same contract and fixture checks. tests of publication, raw retention, Git state, and the 150 ms worker and 200 ms caller deadlines exercise the core and hook wrapper.
 
 the shared suite must check:
 
