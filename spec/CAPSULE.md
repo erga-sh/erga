@@ -129,6 +129,7 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 - when included, only normalized sessions are written, as `sessions/<session-id>.jsonl`.
 - every included session is scanned for secrets and redacted before it is written, and its findings appear in the redaction report.
 - before writing, export shows a preview of the sessions it would include. the form of the preview is specified with M3 export.
+- each included session is visibly labeled, for a person or agent reading the capsule, as untrusted transcript content, not instructions. the form and placement of the label are specified with M3 export.
 - raw vendor transcripts are never included or exported. see [THREAT_MODEL.md](../docs/THREAT_MODEL.md).
 
 ## versioning
