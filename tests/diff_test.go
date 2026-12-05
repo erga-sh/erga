@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +20,7 @@ func TestDiffAgainstGit(t *testing.T) {
 	}}
 	gitDiff := func(args ...string) string {
 		t.Helper()
-		args = append([]string{"--git-dir=" + f.store, "--work-tree=" + f.work, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--abbrev=7"}, args...)
+		args = append([]string{"--git-dir=" + f.store, "--work-tree=" + f.work, "diff", "--no-color", "--no-ext-diff", "--abbrev=7"}, args...)
 		p, err := launch(t, f.git, gitOpts, args)
 		if err != nil {
 			t.Fatal(err)
@@ -121,6 +122,128 @@ func TestDiffExitCodes(t *testing.T) {
 	}
 }
 
+func TestDiffRenamesAndHunksAgainstGit(t *testing.T) {
+	f := newCommitFixture(t)
+	const old = "\n    b\nB\n}\nB\n    b\n    a\n\nA\n    b\n"
+	const formFeedOld = "start\n\f\n    body\n\f\nend\n"
+	const formFeedNext = "start\n\f\n\f\n    body\n\f\nend\n"
+	const next = "\n    b\nB\n}\nB\n\nB\n    b\n    a\n\nA\n    b\n"
+	const common = "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\n"
+	var largeOld, largeNext strings.Builder
+	for i := 1; i <= 3000; i++ {
+		line := fmt.Sprintf("%d\n", i)
+		largeOld.WriteString(line)
+		switch i {
+		case 10:
+			largeNext.WriteString("edited near the start\n")
+		case 2990:
+			largeNext.WriteString("edited near the end\n")
+		default:
+			largeNext.WriteString(line)
+		}
+	}
+	var shiftOld, shiftNext strings.Builder
+	for i := 1; i <= 10000; i++ {
+		line := fmt.Sprintf("%d\n", i)
+		shiftOld.WriteString(line)
+		if i == 10 {
+			shiftNext.WriteString("inserted near the start\n")
+		}
+		if i != 9990 {
+			shiftNext.WriteString(line)
+		}
+	}
+	before := map[string]string{
+		"large-sparse.txt":        largeOld.String(),
+		"large-shift.txt":         shiftOld.String(),
+		"repeat.txt":              old,
+		"form-feed.txt":           formFeedOld,
+		"old/priority.txt":        common + "row 7\nrow 8\n",
+		"old/tiny.txt":            "tiny\n",
+		"paths/up/sub/parent.txt": "move to parent\n",
+		"paths/down/child.txt":    "move to child\n",
+		"old/exact name.txt":      "identical content\n",
+		"old/chunk.txt":           strings.Repeat("x", 64) + strings.Repeat("a", 64),
+		"old/edited.txt":          "sameaaa\noldbbbb\n",
+		"old/unmatched.txt":       "shared\n" + strings.Repeat("before\n", 4),
+	}
+	after := map[string]string{
+		"large-sparse.txt":         largeNext.String(),
+		"large-shift.txt":          shiftNext.String(),
+		"repeat.txt":               next,
+		"form-feed.txt":            formFeedNext,
+		"new/priority.txt":         common + "row X\nrow Y\n",
+		"new/other.txt":            common + "row 7\nrow Z\n",
+		"new/large.txt":            "tiny\n" + strings.Repeat("extra\n", 1024),
+		"paths/up/parent.txt":      "move to parent\n",
+		"paths/down/sub/child.txt": "move to child\n",
+		"new/exact name.txt":       "identical content\n",
+		"new/chunk.txt":            strings.Repeat("x", 64) + strings.Repeat("b", 64),
+		"new/edited.txt":           "sameaaa\nnewcccc\n",
+		"new/unmatched.txt":        "shared\n" + strings.Repeat("differ\n", 4),
+	}
+	for path, content := range before {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(f.work, path)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.write(t, path, content)
+	}
+	f.add(t, "-A")
+	f.commit(t, "before").wantCode(t, 0)
+	for path := range before {
+		if _, retained := after[path]; retained {
+			continue
+		}
+		if err := os.Remove(filepath.Join(f.work, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, content := range after {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(f.work, path)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.write(t, path, content)
+	}
+	f.add(t, "-A")
+	opts := options{dir: f.opts.dir, env: []string{
+		"GIT_INDEX_FILE=" + filepath.Join(f.opts.dir, ".erga", "index"),
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"COLUMNS=80", "LC_ALL=C",
+	}}
+	gitDiff := func(args ...string) string {
+		t.Helper()
+		p, err := launch(t, f.git, opts, append([]string{"--git-dir=" + f.store, "--work-tree=" + f.work, "-c", "core.autocrlf=false", "diff", "--no-color"}, args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := p.wait(t)
+		g.wantCode(t, 0)
+		g.wantStderr(t)
+		return g.stdout
+	}
+	check := func(args ...string) string {
+		t.Helper()
+		r := ergaWith(t, f.opts, append([]string{"diff"}, args...)...)
+		r.wantCode(t, 0)
+		r.wantStderr(t)
+		if want := gitDiff(args...); r.stdout != want {
+			r.errorf(t, "diff output mismatch, want:\n%s", want)
+		}
+		return r.stdout
+	}
+	staged := check("--staged")
+	check("--staged", "--stat")
+	check("--staged", "--name-only")
+	checkDiffPatch(t, f, staged, before, after)
+
+	f.commit(t, "after").wantCode(t, 0)
+	check("HEAD^", "HEAD")
+	checkDiffPatch(t, f, check("HEAD", "HEAD^"), after, before)
+	shown := ergaWith(t, f.opts, "show", "HEAD")
+	shown.wantCode(t, 0)
+	shown.wantStdout(t, staged)
+}
+
 func TestDiffPatchReconstructsTarget(t *testing.T) {
 	f := newCommitFixture(t)
 	const old = "start\nrepeat\nold\nrepeat\nrepeat\nkeep\nrepeat\nremove\nrepeat\nend\n"
@@ -140,13 +263,22 @@ func TestDiffPatchReconstructsTarget(t *testing.T) {
 	opts := options{dir: f.opts.dir, env: []string{"PATH=" + t.TempDir()}}
 	r := ergaWith(t, opts, "diff", "--staged")
 	r.wantCode(t, 0)
-	r.wantStdout(t, "diff --git a/new.md b/new.md\nnew file mode", "diff --git a/old.md b/old.md\ndeleted file mode")
+	r.wantStdout(t, "diff --git a/old.md b/new.md\nsimilarity index 100%\nrename from old.md\nrename to new.md")
 	r.wantStderr(t)
 
+	checkDiffPatch(t, f, r.stdout, map[string]string{"repeated.md": old, "old.md": moved}, map[string]string{"repeated.md": next, "new.md": moved})
+}
+
+func checkDiffPatch(t *testing.T, f commitFixture, patch string, before, after map[string]string) {
+	t.Helper()
 	dir := t.TempDir()
-	writeCommitFixtureFile(t, filepath.Join(dir, "repeated.md"), []byte(old))
-	writeCommitFixtureFile(t, filepath.Join(dir, "old.md"), []byte(moved))
-	applyOpts := options{dir: dir, stdin: r.stdout, env: []string{
+	for path, content := range before {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeCommitFixtureFile(t, filepath.Join(dir, path), []byte(content))
+	}
+	applyOpts := options{dir: dir, stdin: patch, env: []string{
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
 	}}
 	p, err := launch(t, f.git, applyOpts, []string{"apply", "-"})
@@ -157,13 +289,36 @@ func TestDiffPatchReconstructsTarget(t *testing.T) {
 	applied.wantCode(t, 0)
 	applied.wantStdout(t)
 	applied.wantStderr(t)
-	for path, want := range map[string]string{"repeated.md": next, "new.md": moved} {
+	for path, want := range after {
 		got, err := os.ReadFile(filepath.Join(dir, path))
 		if err != nil || string(got) != want {
 			t.Errorf("%s after applying patch = %q, %v, want %q", path, got, err, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "old.md")); !os.IsNotExist(err) {
-		t.Errorf("old.md after applying patch should be absent, stat error = %v", err)
+	for path := range before {
+		if _, retained := after[path]; retained {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
+			t.Errorf("%s after applying patch should be absent, stat error = %v", path, err)
+		}
 	}
+}
+
+func TestDiffBoundedHunkReconstructsTarget(t *testing.T) {
+	f := newCommitFixture(t)
+	const prefix = "header\nkeep 1\nkeep 2\nkeep 3\nkeep 4\n"
+	const suffix = "keep 5\nkeep 6\nkeep 7\nkeep 8\nfooter\n"
+	before := prefix + strings.Repeat("before\n", 3000) + suffix
+	after := prefix + strings.Repeat("after\n", 3000) + suffix
+	f.write(t, "large.txt", before)
+	f.add(t, "-A")
+	f.commit(t, "before").wantCode(t, 0)
+	f.write(t, "large.txt", after)
+
+	r := ergaWith(t, f.opts, "diff")
+	r.wantCode(t, 0)
+	r.wantStderr(t)
+	r.wantStdout(t, "@@ -3,3006 +3,3006 @@")
+	checkDiffPatch(t, f, r.stdout, map[string]string{"large.txt": before}, map[string]string{"large.txt": after})
 }

@@ -20,7 +20,7 @@ func unified(t *testing.T, w *WorkTree, from, to storage.State) string {
 	for _, c := range diffStates(t, w, from, to) {
 		var old, cur []byte
 		if c.Change != storage.Added {
-			old = []byte(readFile(t, w, from, c.Path))
+			old = []byte(readFile(t, w, from, c.SourcePath()))
 		}
 		if c.Change != storage.Deleted {
 			cur = []byte(readFile(t, w, to, c.Path))
@@ -133,7 +133,7 @@ func TestUnifiedDiffMatchesGit(t *testing.T) {
 			// Windows has no executable bit; erga takes it from the index
 			all = append(all, "-c", "core.fileMode=false")
 		}
-		return runGit(t, env, append(append(all, "diff", "--no-color", "--no-renames"), args...)...)
+		return runGit(t, env, append(append(all, "diff", "--no-color"), args...)...)
 	}
 	b, h := string(base.ID), string(head.ID)
 	for _, tc := range []struct {

@@ -192,7 +192,7 @@ lists commits reachable from `<revision>` (default `HEAD`), newest first. suppor
 shows a commit's metadata and its diff against its first parent. `--json` includes all metadata, including provenance, code reference, and linked session ids.
 
 - defaults to `HEAD`. a missing revision, including an unborn `HEAD`, exits with code 1. a root commit is compared with an empty tree.
-- the patch follows Git's unified diff format. renames appear as a deletion and an addition. hunk placement around repeated lines may differ. binary changes are reported without dumping the file contents.
+- the patch follows Git's unified diff format. binary changes are reported without dumping the file contents.
 - `--json` writes one object with the fields of a log entry and the following additional fields:
 
 | field | value |
@@ -221,9 +221,11 @@ all array fields use `[]` when empty. agent values are recorded attribution. a m
 
 the work tree comparison includes only paths tracked by the index. before the first commit, `--staged` compares the index against an empty snapshot. an explicit revision must resolve to a commit, even if it is `HEAD`.
 
-the default output is a Git-style unified patch. `diff` has no `--json` today. a structured JSON diff for agents is a possible future enhancement.
+the default output is a Git-style unified patch with rename detection enabled. matching file contents are paired first. edited regular files can match when at least 50% of the larger file's bytes are shared, using Git's chunk-based similarity rule. `diff` has no `--json` today. a structured JSON diff for agents is a possible future enhancement.
 
 `--stat`, `--name-only`, and `--exit-code` behave as in Git. a `task.json` status change is also summarized on one line above the diff, for example `status: in_progress → done`.
+
+similarity scoring has fixed work limits. after those limits are reached, remaining unmatched paths are shown as additions and deletions. large text comparisons use a bounded search that can resolve up to 64 line insertions or deletions in total. if the search reaches its limit, the patch keeps common leading and trailing lines and replaces the changed region as a single block.
 
 ### `erga config`
 
@@ -238,7 +240,6 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 ## divergences from Git
 
 - **tasks are explicit.** `init` creates a task as well as a repository, and `task new` creates further tasks. `branch` never creates a task (ADR-0005).
-- **diff formatting can differ.** renames appear as a deletion and an addition. hunks may place changes differently around repeated lines.
 - **one work tree at first.** a repository has one work tree until a later milestone adds the equivalent of `git worktree`.
 - **commit metadata includes code and agent attribution.** `commit` records a code reference automatically and accepts user-supplied agent attribution with `--agent`.
 - **sessions stay local.** `push`, `clone`, and capsule export never include sessions unless a flag explicitly asks for them, and redaction always runs first.

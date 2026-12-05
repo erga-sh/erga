@@ -66,8 +66,9 @@ type FileEntry struct {
 // FileChange describes how one file differs between two states.
 type FileChange struct {
 	// Path is relative to the work tree root and uses "/" as separator.
+	// For a rename, it is the destination.
 	Path string
-	// Change is Added, Modified, or Deleted. A file whose mode or kind
+	// Change is Added, Modified, Deleted, or Renamed. A file whose mode or kind
 	// changed, such as a regular file that became a symbolic link, is
 	// Modified.
 	Change Change
@@ -77,4 +78,15 @@ type FileChange struct {
 	// New is the version in the second state. It is zero when Change is
 	// Deleted.
 	New FileEntry
+	// OldPath and Similarity are set for renames. Similarity is a percentage.
+	OldPath    string
+	Similarity int
+}
+
+// SourcePath is the path in the first state.
+func (c FileChange) SourcePath() string {
+	if c.Change == Renamed {
+		return c.OldPath
+	}
+	return c.Path
 }

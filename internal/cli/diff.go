@@ -135,7 +135,7 @@ func writeDiff(ctx context.Context, out io.Writer, work storage.WorkTree, from, 
 		}
 		if format == statFormat {
 			sameStoredBlob := bothStored && change.Old.ID != "" && change.Old.ID == change.New.ID
-			stats = append(stats, diff.FileStat(change.Path, before, after, sameStoredBlob))
+			stats = append(stats, diff.FileStat(change, before, after, sameStoredBlob))
 		} else if err := diff.Write(out, change, before, after); err != nil {
 			return err
 		}
@@ -145,9 +145,9 @@ func writeDiff(ctx context.Context, out io.Writer, work storage.WorkTree, from, 
 
 func readDiffFile(ctx context.Context, work storage.WorkTree, from, to storage.State, change storage.FileChange) (before, after []byte, err error) {
 	if change.Change != storage.Added {
-		before, err = work.ReadFile(ctx, from, change.Path)
+		before, err = work.ReadFile(ctx, from, change.SourcePath())
 		if err != nil {
-			return nil, nil, fmt.Errorf("read %q from %s: %w", change.Path, from.Kind, err)
+			return nil, nil, fmt.Errorf("read %q from %s: %w", change.SourcePath(), from.Kind, err)
 		}
 	}
 	if change.Change != storage.Deleted {

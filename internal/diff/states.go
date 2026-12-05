@@ -17,9 +17,9 @@ func WriteStates(ctx context.Context, w io.Writer, tree storage.WorkTree, from, 
 	for _, c := range changes {
 		var before, after []byte
 		if c.Old.ID != "" {
-			before, err = tree.ReadFile(ctx, from, c.Path)
+			before, err = tree.ReadFile(ctx, from, c.SourcePath())
 			if err != nil {
-				return fmt.Errorf("read old version of %q: %w", c.Path, err)
+				return fmt.Errorf("read old version of %q: %w", c.SourcePath(), err)
 			}
 		}
 		if c.New.ID != "" {

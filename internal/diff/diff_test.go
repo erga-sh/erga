@@ -694,3 +694,72 @@ func TestWriteRejectsMismatchedChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestHunksBoundMatchingWork(t *testing.T) {
+	// Matching every line in these two disjoint middles has quadratic cost.
+	// Keep the shared edges and use a single replacement for the middle.
+	const count = 3000
+	var old, next strings.Builder
+	for _, b := range []*strings.Builder{&old, &next} {
+		b.WriteString("header\nkeep 1\nkeep 2\nkeep 3\nkeep 4\n")
+	}
+	for i := range count {
+		fmt.Fprintf(&old, "old %d\n", i)
+		fmt.Fprintf(&next, "new %d\n", i)
+		if i == count/2 {
+			old.WriteString("shared middle\n")
+			next.WriteString("shared middle\n")
+		}
+	}
+	for _, b := range []*strings.Builder{&old, &next} {
+		b.WriteString("keep 5\nkeep 6\nkeep 7\nkeep 8\nfooter\n")
+	}
+	got := hunks([]byte(old.String()), []byte(next.String()))
+	if len(got) != 1 || len(got[0].changes) != 1 {
+		t.Fatalf("want a single bounded-work replacement, got %d hunks", len(got))
+	}
+	if want := (change{i1: 5, n1: count + 1, i2: 5, n2: count + 1}); got[0].changes[0] != want {
+		t.Fatalf("replacement = %+v, want %+v", got[0].changes[0], want)
+	}
+}
+
+func TestHunksRepeatAtSparseEditLimit(t *testing.T) {
+	for _, inserts := range []int{sparseEditLimit, sparseEditLimit + 1} {
+		t.Run(fmt.Sprint(inserts), func(t *testing.T) {
+			var old, next strings.Builder
+			for i := range 3000 {
+				line := fmt.Sprintf("%d\n", i)
+				old.WriteString(line)
+				if i == 10 || i == 2990 {
+					next.WriteString(strings.Repeat("inserted\n", inserts/2))
+					if i == 2990 && inserts%2 != 0 {
+						next.WriteString("one more\n")
+					}
+				}
+				next.WriteString(line)
+			}
+			before, after := []byte(old.String()), []byte(next.String())
+			render := func() (int, string) {
+				var patch bytes.Buffer
+				h := hunks(before, after)
+				for _, item := range h {
+					item.write(&patch)
+				}
+				return len(h), patch.String()
+			}
+			count, want := render()
+			wantCount := 2
+			if inserts > sparseEditLimit {
+				wantCount = 1
+			}
+			if count != wantCount {
+				t.Fatalf("got %d hunks, want %d", count, wantCount)
+			}
+			for range 3 {
+				if _, got := render(); got != want {
+					t.Fatal("same input produced a different patch at the edit limit")
+				}
+			}
+		})
+	}
+}

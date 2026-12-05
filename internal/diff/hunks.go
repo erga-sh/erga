@@ -5,22 +5,17 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
 const (
-	// maxLines bounds the lines of both versions together that are matched
-	// line by line. go-diff encodes each distinct line as one Unicode code
-	// point, so it cannot handle much more; larger files are shown as
-	// replaced entirely.
-	maxLines = 1 << 20
-	// matchTimeout bounds the time go-diff spends on one file. It is
-	// go-git's setting: long enough never to matter in practice, which
-	// keeps the result deterministic.
-	matchTimeout = time.Hour
+	// Bound go-diff's search space and the data it interns. Larger inputs
+	// use an edit-budgeted search before falling back to replacement.
+	maxMatchLines = 8192
+	maxMatchPairs = 4 << 20
+	maxMatchBytes = 4 << 20
 	// funcLineMax is the length at which Git cuts the line it shows after a
 	// hunk's line numbers.
 	funcLineMax = 80
@@ -55,24 +50,25 @@ func splitLines(s string) []string {
 	return out
 }
 
-// match marks the lines that differ between a and b, as found by go-diff's
-// Myers diff. With a timeout set, go-diff also uses a speedup that can
-// return a slightly larger set than the minimal one, as go-git's diffs do.
-func match(a, b *side, textA, textB string) {
-	if len(a.lines)+len(b.lines) > maxLines {
-		markAll(a)
-		markAll(b)
-		return
+// match marks changed lines using input and edit limits that are independent
+// of elapsed time.
+func match(a, b *side, before, after []byte) bool {
+	n, m := len(a.lines), len(b.lines)
+	if n+m > maxMatchLines || m > 0 && n > maxMatchPairs/m || len(before)+len(after) > maxMatchBytes {
+		if matchSparse(a, b) {
+			return true
+		}
+		markMiddle(a, b)
+		return false
 	}
 	dmp := diffmatchpatch.New()
-	dmp.DiffTimeout = matchTimeout
-	ra, rb, _ := dmp.DiffLinesToRunes(textA, textB)
+	dmp.DiffTimeout = 0
+	ra, rb, _ := dmp.DiffLinesToRunes(string(before), string(after))
 	if len(ra) != len(a.lines) || len(rb) != len(b.lines) {
 		// go-diff split the lines differently: cannot happen, but replacing
 		// everything is still a correct diff
-		markAll(a)
-		markAll(b)
-		return
+		markMiddle(a, b)
+		return false
 	}
 	i, j := 0, 0
 	for _, d := range dmp.DiffMainRunes(ra, rb, false) {
@@ -93,11 +89,23 @@ func match(a, b *side, textA, textB string) {
 			}
 		}
 	}
+	return true
 }
 
-func markAll(s *side) {
-	for i := range s.changed {
-		s.changed[i] = true
+func markMiddle(a, b *side) {
+	start, endA, endB := 0, len(a.lines), len(b.lines)
+	for start < min(endA, endB) && a.lines[start] == b.lines[start] {
+		start++
+	}
+	for endA > start && endB > start && a.lines[endA-1] == b.lines[endB-1] {
+		endA--
+		endB--
+	}
+	for i := start; i < endA; i++ {
+		a.changed[i] = true
+	}
+	for i := start; i < endB; i++ {
+		b.changed[i] = true
 	}
 }
 
@@ -179,12 +187,9 @@ func (s *side) shiftUp(r *run) bool {
 	return true
 }
 
-// normalize chooses, among the equivalent places of each run of changed
-// lines, the one Git usually chooses: the lowest place, unless the run can
-// sit next to a change of the other side, in which case the lowest such
-// place, so that deleted and inserted lines stay together. Runs that touch
-// while moving merge. Runs of the old version are placed first, then runs
-// of the new one.
+// normalize merges adjacent runs and aligns replacements. When an insertion
+// or deletion can slide across identical lines, Git's indentation heuristic
+// favors boundaries around blank lines and between blocks.
 func normalize(a, b *side) {
 	place(a, b)
 	place(b, a)
@@ -194,12 +199,14 @@ func place(s, other *side) {
 	r, o := s.firstRun(), other.firstRun()
 	for {
 		if r.end > r.start {
-			paired := false
+			var paired bool
+			var earliestEnd int
 			for {
 				size := r.end - r.start
 				for s.shiftUp(&r) {
 					other.prevRun(&o)
 				}
+				earliestEnd = r.end
 				paired = o.end > o.start
 				for s.shiftDown(&r) {
 					other.nextRun(&o)
@@ -209,8 +216,15 @@ func place(s, other *side) {
 					break
 				}
 			}
-			for paired && o.end == o.start && s.shiftUp(&r) {
-				other.prevRun(&o)
+			if paired {
+				for o.end == o.start && s.shiftUp(&r) {
+					other.prevRun(&o)
+				}
+			} else if earliestEnd < r.end {
+				end := preferredEnd(s.lines, r, earliestEnd)
+				for r.end > end && s.shiftUp(&r) {
+					other.prevRun(&o)
+				}
 			}
 		}
 		if !s.nextRun(&r) || !other.nextRun(&o) {
@@ -260,11 +274,17 @@ type hunk struct {
 
 // hunks returns the hunks of the diff from before to after.
 func hunks(before, after []byte) []hunk {
+	if bytes.Equal(before, after) {
+		return nil
+	}
 	a, b := newSide(before), newSide(after)
-	match(a, b, string(before), string(after))
-	normalize(a, b)
+	if match(a, b, before, after) {
+		normalize(a, b)
+	}
 	cs := changes(a, b)
 	var out []hunk
+	var scanned int
+	var label string
 	for k := 0; k < len(cs); {
 		// changes at most twice the context apart share a hunk
 		e := k
@@ -279,23 +299,22 @@ func hunks(before, after []byte) []hunk {
 			e2:      min(cs[e].i2+cs[e].n2+contextLines, len(b.lines)),
 			changes: cs[k : e+1],
 		}
-		h.funcLine = funcLine(a.lines, h.s1)
+		for ; scanned < h.s1; scanned++ {
+			if found := funcLine(a.lines[scanned]); found != "" {
+				label = found
+			}
+		}
+		h.funcLine = label
 		out = append(out, h)
 		k = e + 1
 	}
 	return out
 }
 
-// funcLine returns the line Git shows after a hunk's line numbers: the last
-// line of the old version before the hunk that starts with an ASCII letter,
-// "_", or "$", cut to 80 bytes and without trailing spaces, tabs, and line
-// endings. Git's notion of white space does not include \v and \f.
-func funcLine(lines []string, before int) string {
-	for i := before - 1; i >= 0; i-- {
-		l := lines[i]
-		if c := l[0]; 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '$' {
-			return strings.TrimRight(l[:min(len(l), funcLineMax)], " \t\n\r")
-		}
+// funcLine recognizes a line suitable for the label after the hunk range.
+func funcLine(line string) string {
+	if c := line[0]; 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '$' {
+		return strings.TrimRight(line[:min(len(line), funcLineMax)], " \t\n\r")
 	}
 	return ""
 }

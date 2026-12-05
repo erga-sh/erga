@@ -4,9 +4,8 @@
 //
 // Lines are matched with github.com/sergi/go-diff, a Myers diff that go-git
 // also uses. When several minimal diffs exist, Git and go-diff may choose
-// differently; the result is normalized as Git does in common cases (see
-// normalize), but Git's indent heuristic is not reproduced, so the output
-// can still differ from Git's for ambiguous changes.
+// differently. The result is normalized using Git's change grouping and
+// indentation heuristic.
 package diff
 
 import (
@@ -73,11 +72,15 @@ func check(c storage.FileChange) error {
 		if c.Old.Mode == 0 || c.Old.ID == "" {
 			return fmt.Errorf("diff %s: deleted file without an old version", c.Path)
 		}
-	case storage.Modified:
+	case storage.Modified, storage.Renamed:
 		if c.Old.Mode == 0 || c.Old.ID == "" || c.New.Mode == 0 || c.New.ID == "" {
 			return fmt.Errorf("diff %s: modified file without both versions", c.Path)
 		}
-		if c.Old == c.New {
+		if c.Change == storage.Renamed {
+			if c.OldPath == "" || c.OldPath == c.Path || c.Similarity < 50 || c.Similarity > 100 || c.Old.Mode&fileKindMask != c.New.Mode&fileKindMask {
+				return fmt.Errorf("diff %s: invalid rename", c.Path)
+			}
+		} else if c.Old == c.New {
 			return fmt.Errorf("diff %s: modified file without a difference", c.Path)
 		}
 	default:
@@ -89,7 +92,7 @@ func check(c storage.FileChange) error {
 // writeFile writes the diff of a change that check accepted and that does
 // not change the kind of the file.
 func writeFile(buf *bytes.Buffer, c storage.FileChange, before, after []byte) {
-	oldName, newName := quote("a/"+c.Path), quote("b/"+c.Path)
+	oldName, newName := quote("a/"+c.SourcePath()), quote("b/"+c.Path)
 	fmt.Fprintf(buf, "diff --git %s %s\n", oldName, newName)
 	switch c.Change {
 	case storage.Added:
@@ -103,15 +106,19 @@ func writeFile(buf *bytes.Buffer, c storage.FileChange, before, after []byte) {
 	default:
 		if c.Old.Mode != c.New.Mode {
 			fmt.Fprintf(buf, "old mode %06o\nnew mode %06o\n", c.Old.Mode, c.New.Mode)
-			if c.Old.ID != c.New.ID {
-				fmt.Fprintf(buf, "index %s..%s\n", abbrev(c.Old.ID), abbrev(c.New.ID))
-			}
-		} else {
-			fmt.Fprintf(buf, "index %s..%s %06o\n", abbrev(c.Old.ID), abbrev(c.New.ID), c.New.Mode)
+		}
+		if c.Change == storage.Renamed {
+			fmt.Fprintf(buf, "similarity index %d%%\nrename from %s\nrename to %s\n",
+				c.Similarity, quote(c.OldPath), quote(c.Path))
 		}
 		if c.Old.ID == c.New.ID {
 			return
 		}
+		fmt.Fprintf(buf, "index %s..%s", abbrev(c.Old.ID), abbrev(c.New.ID))
+		if c.Old.Mode == c.New.Mode {
+			fmt.Fprintf(buf, " %06o", c.New.Mode)
+		}
+		buf.WriteByte('\n')
 	}
 	if IsBinary(before) || IsBinary(after) {
 		fmt.Fprintf(buf, "Binary files %s and %s differ\n", oldName, newName)

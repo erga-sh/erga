@@ -1,6 +1,8 @@
 package gitstore
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
 	"fmt"
 	"os"
@@ -903,4 +905,161 @@ func hideWorkTreeIDs(s string) string {
 		}
 	}
 	return strings.Join(lines, "")
+}
+
+func TestDiffBoundsRenameContent(t *testing.T) {
+	_, w := newRepo(t)
+	// The contents would be a near-perfect rename without a byte budget.
+	shared := strings.Repeat("shared line\n", 3<<19)
+	writeFile(t, w, "old/file.txt", shared+"old\n")
+	base := commitAll(t, w, "base")
+	removeFile(t, w, "old/file.txt")
+	writeFile(t, w, "new/file.txt", shared+"new\n")
+	head := commitAll(t, w, "head")
+
+	got := summary(diffStates(t, w, commitState(base), commitState(head)))
+	if want := []string{"added new/file.txt", "deleted old/file.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("diff = %v, want %v", got, want)
+	}
+}
+
+func TestDiffRenameLimitKeepsExactAndBasenameMatches(t *testing.T) {
+	_, w := newRepo(t)
+	id := blobID("a shared blob")
+	entry := storage.FileEntry{ID: id, Mode: storage.ModeRegular}
+	const old = "shared 1\nshared 2\nshared 3\nold text\n"
+	const edited = "shared 1\nshared 2\nshared 3\nnew text\n"
+	writeFile(t, w, "old.txt", old)
+	writeFile(t, w, "new.txt", edited)
+	commitAll(t, w, "store basename candidates")
+	// Neither unresolved ID exists in the object store. Exceeding the
+	// search cap should avoid attempting to load either blob.
+	const count = 1001
+	var changes []storage.FileChange
+	for i := range count {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("new/added-%04d", i), Change: storage.Added, New: storage.FileEntry{ID: blobID("added"), Mode: storage.ModeRegular}},
+			storage.FileChange{Path: fmt.Sprintf("old/deleted-%04d", i), Change: storage.Deleted, Old: storage.FileEntry{ID: blobID("deleted"), Mode: storage.ModeRegular}})
+	}
+	changes = append(changes,
+		storage.FileChange{Path: "new/exact", Change: storage.Added, New: entry},
+		storage.FileChange{Path: "old/exact", Change: storage.Deleted, Old: entry},
+		storage.FileChange{Path: "new/moved", Change: storage.Added, New: storage.FileEntry{ID: blobID(edited), Mode: storage.ModeRegular}},
+		storage.FileChange{Path: "old/moved", Change: storage.Deleted, Old: storage.FileEntry{ID: blobID(old), Mode: storage.ModeRegular}})
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2*count+2 {
+		t.Fatalf("want two matches outside the exhaustive pass, got %d entries", len(got))
+	}
+	exact, basename := got[len(got)-2], got[len(got)-1]
+	if exact.Change != storage.Renamed || exact.OldPath != "old/exact" || exact.Similarity != 100 {
+		t.Errorf("exact match = %+v", exact)
+	}
+	if basename.Change != storage.Renamed || basename.OldPath != "old/moved" || basename.Similarity != 75 {
+		t.Errorf("basename match = %+v", basename)
+	}
+}
+
+func TestDiffBoundsRepeatedSimilarityScoring(t *testing.T) {
+	_, w := newRepo(t)
+	var old, unrelated strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&old, "shared item %04d\n", i)
+		fmt.Fprintf(&unrelated, "unrelated item %04d\n", i)
+	}
+	for name, content := range map[string]string{
+		"old": old.String(), "unrelated": unrelated.String(), "similar": old.String() + "edit\n",
+	} {
+		writeFile(t, w, name, content)
+	}
+	commitAll(t, w, "store candidate blobs")
+
+	entry := func(content string) storage.FileEntry {
+		return storage.FileEntry{ID: blobID(content), Mode: storage.ModeRegular}
+	}
+	src, miss, hit := entry(old.String()), entry(unrelated.String()), entry(old.String()+"edit\n")
+	var changes []storage.FileChange
+	for i := range 100 {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("old-%03d", i), Change: storage.Deleted, Old: src},
+			storage.FileChange{Path: fmt.Sprintf("unrelated-%03d", i), Change: storage.Added, New: miss})
+	}
+	// The late match is within the candidate and byte limits, but repeated
+	// comparisons against the cached chunks exhaust the scoring budget.
+	changes = append(changes, storage.FileChange{Path: "zz-similar", Change: storage.Added, New: hit})
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 201 || got[len(got)-1].Change != storage.Added {
+		t.Fatalf("want additions and deletions after the scoring budget, got %d changes", len(got))
+	}
+}
+
+func TestDiffPairsManyExactRenames(t *testing.T) {
+	_, w := newRepo(t)
+	entry := storage.FileEntry{ID: blobID("a shared blob"), Mode: storage.ModeRegular}
+	const count = 10000
+	changes := make([]storage.FileChange, 0, 2*count)
+	for i := range count {
+		changes = append(changes,
+			storage.FileChange{Path: fmt.Sprintf("new/added-%05d", i), Change: storage.Added, New: entry},
+			storage.FileChange{Path: fmt.Sprintf("old/deleted-%05d", i), Change: storage.Deleted, Old: entry})
+	}
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != count {
+		t.Fatalf("got %d changes, want %d exact renames", len(got), count)
+	}
+	for i, c := range got {
+		if c.Change != storage.Renamed || c.Similarity != 100 || c.OldPath != fmt.Sprintf("old/deleted-%05d", i) {
+			t.Fatalf("change %d = %+v, want the next exact source", i, c)
+		}
+	}
+}
+
+func TestDiffRejectsRenameBySizeBeforeReadingBlobBodies(t *testing.T) {
+	r, w := newRepo(t)
+	old := strings.Repeat("shared\n", 2048)
+	large := old + strings.Repeat("extra\n", 8192)
+	// Write readable loose object headers with corrupt body checksums.
+	// The bodies are larger than the header reader’s buffer.
+	for _, content := range []string{old, large} {
+		id := string(blobID(content))
+		dir := filepath.Join(r.StorePath(), "objects", id[:2])
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var data bytes.Buffer
+		writer := zlib.NewWriter(&data)
+		_, writeErr := fmt.Fprintf(writer, "blob %d\x00%s", len(content), content)
+		if err := errors.Join(writeErr, writer.Close()); err != nil {
+			t.Fatal(err)
+		}
+		raw := data.Bytes()
+		raw[len(raw)-1] ^= 0xff // Header is readable, but reading through EOF fails.
+		if err := os.WriteFile(filepath.Join(dir, id[2:]), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changes := []storage.FileChange{
+		{Path: "new/file", Change: storage.Added, New: storage.FileEntry{ID: blobID(large), Mode: storage.ModeRegular}},
+		{Path: "old/file", Change: storage.Deleted, Old: storage.FileEntry{ID: blobID(old), Mode: storage.ModeRegular}},
+	}
+	got, err := w.detectRenames(ctx, indexState, indexState, changes)
+	if err != nil || len(got) != 2 || got[0].Change != storage.Added || got[1].Change != storage.Deleted {
+		t.Fatalf("want two unmatched paths using size headers alone, got %+v, %v", got, err)
+	}
+	// Windows refuses to remove loose objects while a size probe still
+	// holds their file handles.
+	for _, content := range []string{old, large} {
+		id := string(blobID(content))
+		if err := os.Remove(filepath.Join(r.StorePath(), "objects", id[:2], id[2:])); err != nil {
+			t.Fatalf("remove size-only candidate: %v", err)
+		}
+	}
 }
