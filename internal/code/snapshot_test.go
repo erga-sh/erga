@@ -31,6 +31,11 @@ func (r *Repository) snapshot(ctx context.Context) (string, error) {
 		{"gc.auto", "0"},
 		{"maintenance.auto", "false"},
 	}
+	pathEnv, pathConfig, err := r.snapshotPathConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	config = append(config, pathConfig...)
 	filters, err := r.git.config(ctx, `^filter\..*\.(clean|process|required)$`, true)
 	if err != nil {
 		return "", err
@@ -44,7 +49,9 @@ func (r *Repository) snapshot(ctx context.Context) (string, error) {
 		}
 		config = append(config, configValue{key, value})
 	}
-	env := append(gitConfigEnv(config),
+	env := gitConfigEnv(config)
+	env = append(env, pathEnv...)
+	env = append(env,
 		"GIT_AUTHOR_NAME=erga", "GIT_AUTHOR_EMAIL=snapshot@erga.invalid",
 		"GIT_COMMITTER_NAME=erga", "GIT_COMMITTER_EMAIL=snapshot@erga.invalid",
 	)
@@ -139,6 +146,37 @@ func (r *Repository) snapshot(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return ref, nil
+}
+
+// snapshotPathConfig lets Git resolve the user's ignore and attribute files
+// without loading unrelated user config into commands that write objects.
+func (r *Repository) snapshotPathConfig(ctx context.Context) ([]string, []configValue, error) {
+	var pathEnv []string
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"} {
+		if value, ok := os.LookupEnv(key); ok {
+			pathEnv = append(pathEnv, key+"="+value)
+		}
+	}
+	queryEnv := slices.Clone(pathEnv)
+	for _, key := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
+		if value, ok := os.LookupEnv(key); ok {
+			queryEnv = append(queryEnv, key+"="+value)
+		}
+	}
+
+	var config []configValue
+	for _, key := range []string{"core.excludesFile", "core.attributesFile"} {
+		out, err := r.git.runWithEnv(ctx, queryEnv, "config", "--null", "--type=path", "--get", key)
+		if gitNoResult(err) {
+			// With the same home directories Git uses its normal default.
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		config = append(config, configValue{key, strings.TrimSuffix(string(out), "\x00")})
+	}
+	return pathEnv, config, nil
 }
 
 func snapshotReservedPath(path string) bool {

@@ -194,6 +194,66 @@ func TestSnapshotNeverWritesErgaContents(t *testing.T) {
 	}
 }
 
+func TestSnapshotUsesUserIgnoreAndAttributes(t *testing.T) {
+	for _, source := range []string{"global", "system", "XDG defaults"} {
+		t.Run(source, func(t *testing.T) {
+			root := initCode(t)
+			commitFile(t, root)
+			git(t, root, "config", "core.autocrlf", "false")
+			home := t.TempDir()
+			xdg := filepath.Join(home, "xdg config")
+			global := filepath.Join(home, ".gitconfig")
+			system := filepath.Join(home, "system.gitconfig")
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("GIT_CONFIG_GLOBAL", global)
+			t.Setenv("GIT_CONFIG_SYSTEM", system)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+
+			ignoreFile := filepath.Join(xdg, "git", "ignore")
+			attributesFile := filepath.Join(xdg, "git", "attributes")
+			if source != "XDG defaults" {
+				configFile := global
+				if source == "system" {
+					configFile = system
+				}
+				ignoreFile = filepath.Join(home, "custom ignore")
+				attributesFile = filepath.Join(home, "custom attributes")
+				git(t, root, "config", "--file", configFile, "core.excludesFile", "~/custom ignore")
+				git(t, root, "config", "--file", configFile, "core.attributesFile", "~/custom attributes")
+				git(t, root, "config", "--file", configFile, "filter.probe.required", "true")
+				git(t, root, "config", "--file", configFile, "filter.probe.clean", "exit 17")
+			}
+			makeFile(t, ignoreFile, "secret.env\n")
+			makeFile(t, attributesFile, "tracked text eol=lf filter=probe\n")
+			makeFile(t, filepath.Join(root, "secret.env"), "API_TOKEN=fixture")
+			makeFile(t, filepath.Join(root, "tracked"), "new\r\n")
+
+			repo := discover(t, root, "")
+			userEnv := []string{
+				"HOME=" + home, "XDG_CONFIG_HOME=" + xdg, "GIT_CONFIG_GLOBAL=" + global,
+				"GIT_CONFIG_SYSTEM=" + system, "GIT_CONFIG_NOSYSTEM=0",
+			}
+			if _, err := repo.git.runWithEnv(t.Context(), userEnv, "check-ignore", "--quiet", "secret.env"); err != nil {
+				t.Fatalf("ordinary Git must ignore the fixture: %v", err)
+			}
+			oid := git(t, root, "hash-object", "--no-filters", "secret.env")
+			ref := takeSnapshot(t, root)
+			if got := git(t, root, "ls-tree", "-r", "--name-only", ref); got != "tracked" {
+				t.Errorf("snapshot working paths = %q, want tracked", got)
+			}
+			all := strings.Fields(git(t, root, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
+			if slices.Contains(all, oid) {
+				t.Error("globally ignored file was written to the object store")
+			}
+			content, err := repo.git.run(t.Context(), "cat-file", "blob", ref+":tracked")
+			if err != nil || string(content) != "new\n" {
+				t.Errorf("snapshot blob = %q (%v), want LF-normalized content", content, err)
+			}
+		})
+	}
+}
+
 func TestSnapshotRefRetainsObjectsUntilDeleted(t *testing.T) {
 	root := initCode(t)
 	commitFile(t, root)
