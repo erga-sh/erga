@@ -37,6 +37,18 @@ func TestCaptureHookCLI(t *testing.T) {
 	}
 }
 
+func TestCaptureHookEmptyErgaDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".erga"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := ergaWith(t, options{dir: dir, stdin: "{}"}, "capture", "--hook", "generic")
+	r.wantCode(t, 0)
+	r.wantStdout(t)
+	r.wantStderr(t)
+}
+
 func TestCaptureHookRepositoryOverride(t *testing.T) {
 	one := options{dir: t.TempDir(), stdin: "{}"}
 	two := options{dir: t.TempDir()}

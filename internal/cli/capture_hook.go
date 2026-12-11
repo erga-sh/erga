@@ -171,6 +171,12 @@ func doCaptureHook(ctx context.Context, args []string, stdin io.Reader, adapters
 	updates <- state
 
 	repo, err := repository.Open(ctx, dir)
+	if errors.Is(err, storage.ErrRepositoryNotFound) {
+		// DiscoverDir accepts an empty .erga entry. Opening it proves there
+		// is no repository, so drop the provisional reply and stay silent.
+		updates <- hookUpdate{}
+		return update
+	}
 	if err != nil {
 		update.result = captureHookResult(ctx, err, hookRepository)
 		return update

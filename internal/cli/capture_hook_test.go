@@ -239,3 +239,22 @@ func TestHookUnopenableRepositoryKeepsAdapterResponse(t *testing.T) {
 		t.Fatalf("unopenable repository: stdout %q, stderr %q", stdout, stderr)
 	}
 }
+
+func TestHookEmptyErgaDirectoryStaysSilent(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.Mkdir(filepath.Join(project, ".erga"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := agent.NewRegistry(agenttest.Fake{ID: "fake", Response: "{}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, _ := invokeHookTest(registry, "{}", func(context.Context, string, string, []byte) hookResult {
+		t.Error("empty .erga directory started the worker")
+		return hookWorkerFailed
+	})
+	if stdout != "" || stderr != "" {
+		t.Fatalf("empty .erga: stdout %q, stderr %q", stdout, stderr)
+	}
+}
