@@ -105,6 +105,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return int(runCaptureHookWorker(args[1:], stdin, builtinAdapters))
 	}
 	if _, found := findCaptureHook(args); found {
+		ignoreHookBrokenPipe()
 		adapters, err := builtinAdapters()
 		if err != nil {
 			return ExitOK

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/erga-sh/erga/internal/agent"
+	"github.com/erga-sh/erga/internal/agent/agenttest"
 )
 
 func TestHookCaptureDeadline(t *testing.T) {
@@ -215,4 +217,25 @@ func invokeHookTest(registry agent.Registry, payload string, worker func(context
 	runCaptureHook(started, []string{"capture", "--hook", "fake"},
 		strings.NewReader(payload), &stdout, &stderr, registry, worker)
 	return stdout.String(), stderr.String(), time.Since(started)
+}
+
+func TestHookUnopenableRepositoryKeepsAdapterResponse(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+	// A marker whose store cannot open gives a deterministic error even
+	// when the test user can bypass filesystem permissions.
+	if err := os.WriteFile(filepath.Join(project, ".erga"), []byte(privateCaptureText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := agent.NewRegistry(agenttest.Fake{ID: "fake", Response: "{}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, _ := invokeHookTest(registry, "{}", func(context.Context, string, string, []byte) hookResult {
+		t.Error("unopenable repository started the worker")
+		return hookWorkerFailed
+	})
+	if stdout != "{}\n" || stderr != "erga: could not verify the hook repository\n" {
+		t.Fatalf("unopenable repository: stdout %q, stderr %q", stdout, stderr)
+	}
 }

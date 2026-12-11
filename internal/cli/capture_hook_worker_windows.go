@@ -12,3 +12,5 @@ func detachCaptureWorker(cmd *exec.Cmd) {
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
 	}
 }
+
+func ignoreHookBrokenPipe() {}

@@ -153,7 +153,7 @@ func doCaptureHook(ctx context.Context, args []string, stdin io.Reader, adapters
 		update.result = hookRepository
 		return update
 	}
-	repo, err := repository.Discover(ctx, physical, "", false)
+	dir, err := repository.DiscoverDir(ctx, physical)
 	if errors.Is(err, storage.ErrRepositoryNotFound) || ctx.Err() != nil {
 		return update
 	}
@@ -170,6 +170,11 @@ func doCaptureHook(ctx context.Context, args []string, stdin io.Reader, adapters
 	}
 	updates <- state
 
+	repo, err := repository.Open(ctx, dir)
+	if err != nil {
+		update.result = captureHookResult(ctx, err, hookRepository)
+		return update
+	}
 	in, _, err := parseInvocation(args, func() (string, error) { return physical, nil })
 	switch {
 	case ctx.Err() != nil:
