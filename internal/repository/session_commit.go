@@ -135,7 +135,7 @@ func selectSessionAttribution(ctx context.Context, dir string, catalog sessionCa
 		if !ok {
 			return fmt.Errorf("session %s: selected revision contents missing", id)
 		}
-		f, _, header, err := openSessionHeader(dir, id, revision, catalog.Sessions[id].Agent)
+		f, header, err := openSessionHeader(dir, id, revision, catalog.Sessions[id].Agent)
 		if errors.Is(err, ErrSessionNotFound) {
 			return fmt.Errorf("session %s: selected revision contents missing", id)
 		}

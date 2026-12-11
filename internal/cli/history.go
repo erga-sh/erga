@@ -18,13 +18,22 @@ type historyAuthor struct {
 }
 
 type historyEntry struct {
-	ID      storage.ID    `json:"id"`
-	Kind    *storage.Kind `json:"kind"`
-	Author  historyAuthor `json:"author"`
-	Date    time.Time     `json:"date"`
-	Agents  []string      `json:"agents"`
-	Message string        `json:"message"`
-	Code    *codeObject   `json:"code"`
+	ID         storage.ID       `json:"id"`
+	Kind       *storage.Kind    `json:"kind"`
+	Author     historyAuthor    `json:"author"`
+	Date       time.Time        `json:"date"`
+	Agents     []string         `json:"agents"`
+	Message    string           `json:"message"`
+	Code       *codeObject      `json:"code"`
+	SessionIDs []string         `json:"session_ids"`
+	Sessions   []historySession `json:"sessions"`
+}
+
+// historySession is one linked session and whether its current local
+// normalized contents are available.
+type historySession struct {
+	ID        string `json:"id"`
+	Available bool   `json:"available"`
 }
 
 func summarizeCommit(c storage.Commit) historyEntry {
@@ -77,11 +86,15 @@ func runLog(in invocation, args []string) error {
 	if err := warnHistoryWithoutGit(in.stderr, commits); err != nil {
 		return err
 	}
+	available, err := linkedSessionAvailability(ctx, repo, commits)
+	if err != nil {
+		return err
+	}
 	switch {
 	case *asJSON:
 		entries := make([]historyEntry, 0, len(commits))
 		for _, c := range commits {
-			entry, err := describeLogEntry(ctx, repo, c)
+			entry, err := describeLogEntry(ctx, repo, c, available)
 			if err != nil {
 				return err
 			}
@@ -89,7 +102,7 @@ func runLog(in invocation, args []string) error {
 		}
 		return writeJSON(in.stdout, entries)
 	case *oneline:
-		return writeOneline(ctx, in.stdout, repo.Store(), commits)
+		return writeOneline(ctx, in.stdout, repo.Store(), commits, available)
 	default:
 		for i, c := range commits {
 			if i > 0 {
@@ -97,11 +110,63 @@ func runLog(in invocation, args []string) error {
 					return err
 				}
 			}
-			if err := writeHistoryEntry(in.stdout, summarizeCommit(c), ""); err != nil {
+			entry := applySessions(summarizeCommit(c), sessionIDs(c), available)
+			var details strings.Builder
+			writeSessionLines(&details, entry.Sessions)
+			if err := writeHistoryEntry(in.stdout, entry, details.String()); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+}
+
+func sessionIDs(c storage.Commit) []string {
+	if c.Metadata == nil {
+		return nil
+	}
+	return c.Metadata.Sessions
+}
+
+func applySessions(entry historyEntry, ids []string, available map[string]bool) historyEntry {
+	entry.SessionIDs = []string{}
+	entry.Sessions = []historySession{}
+	for _, id := range ids {
+		entry.SessionIDs = append(entry.SessionIDs, id)
+		entry.Sessions = append(entry.Sessions, historySession{ID: id, Available: available[id]})
+	}
+	return entry
+}
+
+// linkedSessionAvailability checks the links from the selected commits only.
+func linkedSessionAvailability(ctx context.Context, repo *repository.Repository, commits []storage.Commit) (map[string]bool, error) {
+	var ids []string
+	for _, c := range commits {
+		ids = append(ids, sessionIDs(c)...)
+	}
+	return repo.CurrentSessionAvailability(ctx, ids)
+}
+
+func onelineSessions(c storage.Commit, available map[string]bool) string {
+	var b strings.Builder
+	for _, id := range sessionIDs(c) {
+		b.WriteString(" [session: ")
+		b.WriteString(escapeControls(id))
+		if !available[id] {
+			b.WriteString(" (contents missing)")
+		}
+		b.WriteByte(']')
+	}
+	return b.String()
+}
+
+func writeSessionLines(b *strings.Builder, sessions []historySession) {
+	for _, session := range sessions {
+		fmt.Fprintf(b, "session: %s", escapeControls(session.ID))
+		if !session.Available {
+			b.WriteString(" (contents missing)")
+		}
+		b.WriteByte('\n')
 	}
 }
 
@@ -121,7 +186,7 @@ func historyRevision(ctx context.Context, repo *repository.Repository, args []st
 	return storage.ResolveRevision(ctx, repo.Store(), repo.WorkTree(), "HEAD")
 }
 
-func writeOneline(ctx context.Context, w io.Writer, store storage.Store, commits []storage.Commit) error {
+func writeOneline(ctx context.Context, w io.Writer, store storage.Store, commits []storage.Commit, available map[string]bool) error {
 	for _, c := range commits {
 		id, err := abbreviatedID(ctx, store, c.ID)
 		if err != nil {
@@ -130,7 +195,7 @@ func writeOneline(ctx context.Context, w io.Writer, store storage.Store, commits
 		message := strings.TrimSpace(c.Message)
 		subject, _, _ := strings.Cut(message, "\n\n")
 		subject = strings.Join(strings.Split(subject, "\n"), " ")
-		if _, err := fmt.Fprintf(w, "%s %s\n", id, subject); err != nil {
+		if _, err := fmt.Fprintf(w, "%s %s%s\n", id, subject, onelineSessions(c, available)); err != nil {
 			return err
 		}
 	}

@@ -25,7 +25,6 @@ type showResult struct {
 	MetadataVersion *int             `json:"metadata_version"`
 	TaskID          *string          `json:"task_id"`
 	Models          []string         `json:"models"`
-	SessionIDs      []string         `json:"session_ids"`
 	HandoffTo       *string          `json:"handoff_to"`
 	Diff            string           `json:"diff"`
 }
@@ -67,7 +66,11 @@ func runShow(in invocation, args []string) error {
 		return err
 	}
 
-	result, err := describeCommit(ctx, repo, c)
+	available, err := linkedSessionAvailability(ctx, repo, []storage.Commit{c})
+	if err != nil {
+		return err
+	}
+	result, err := describeCommit(ctx, repo, c, available)
 	if err != nil {
 		return err
 	}
@@ -78,8 +81,8 @@ func runShow(in invocation, args []string) error {
 	return writeShow(in.stdout, result)
 }
 
-func describeCommit(ctx context.Context, repo *repository.Repository, c storage.Commit) (showResult, error) {
-	entry, err := describeLogEntry(ctx, repo, c)
+func describeCommit(ctx context.Context, repo *repository.Repository, c storage.Commit, available map[string]bool) (showResult, error) {
+	entry, err := describeLogEntry(ctx, repo, c, available)
 	if err != nil {
 		return showResult{}, err
 	}
@@ -89,7 +92,6 @@ func describeCommit(ctx context.Context, repo *repository.Repository, c storage.
 		Parents:      append([]storage.ID{}, c.Parents...),
 		Committer:    historyCommitter{historyAuthor{c.Committer.Name, c.Committer.Email}, c.Committer.When},
 		Models:       []string{},
-		SessionIDs:   []string{},
 	}
 	m := c.Metadata
 	if m == nil {
@@ -98,7 +100,6 @@ func describeCommit(ctx context.Context, repo *repository.Repository, c storage.
 	out.MetadataVersion = &m.Version
 	out.TaskID = &m.Task
 	out.Models = append(out.Models, m.Models...)
-	out.SessionIDs = append(out.SessionIDs, m.Sessions...)
 	out.HandoffTo = optionalString(m.HandoffTo)
 	return out, nil
 }
@@ -119,9 +120,7 @@ func writeShow(w io.Writer, result showResult) error {
 	for _, model := range result.Models {
 		fmt.Fprintf(&details, "model: %s\n", model)
 	}
-	for _, session := range result.SessionIDs {
-		fmt.Fprintf(&details, "session: %s\n", session)
-	}
+	writeSessionLines(&details, result.Sessions)
 	writeOptional(&details, "handoff to", result.HandoffTo)
 	if c := result.Code; c != nil {
 		fmt.Fprintf(&details, "code: dirty=%t, recoverable=%t, available=%t\n", c.Dirty, c.Recoverable, c.Available)
