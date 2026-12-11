@@ -26,7 +26,18 @@ func IdentityConfig(ctx context.Context, ergaRoot, codePath, key string) (string
 		dir = filepath.Join(ergaRoot, dir)
 	}
 	g := gitCommand{binary: binary, dir: dir}
-	// Allow Git's normal config locations for this read-only identity query,
+	out, err := g.runWithEnv(ctx, gitUserConfigEnv(), "config", "--includes", "--null", "--get", key)
+	if gitNoResult(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.TrimSuffix(string(out), "\x00"), true, nil
+}
+
+func gitUserConfigEnv() []string {
+	// Allow Git's normal config locations for read-only configuration queries,
 	// while still excluding ambient repository paths and config injection.
 	var env []string
 	for _, name := range []string{
@@ -37,12 +48,5 @@ func IdentityConfig(ctx context.Context, ergaRoot, codePath, key string) (string
 			env = append(env, name+"="+value)
 		}
 	}
-	out, err := g.runWithEnv(ctx, env, "config", "--includes", "--null", "--get", key)
-	if gitNoResult(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return strings.TrimSuffix(string(out), "\x00"), true, nil
+	return env
 }
