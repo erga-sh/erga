@@ -25,6 +25,8 @@ func runSession(in invocation, args []string) error {
 		return runSessionList(in, args[1:])
 	case "show":
 		return runSessionShow(in, args[1:])
+	case "rm":
+		return runSessionRemove(in, args[1:])
 	case "-h", "--help":
 		return pflag.ErrHelp
 	default:

@@ -10,7 +10,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/erga-sh/erga/internal/lock"
 	"github.com/erga-sh/erga/internal/session"
 )
 
@@ -242,42 +241,6 @@ func (r *Repository) pendingSessions(ctx context.Context, task func(context.Cont
 		return nil
 	})
 	return infos, err
-}
-
-// RemoveSession removes the catalog entry, all its pending links, and local
-// files. Catalog replacement precedes file cleanup so an interruption cannot
-// leave an authoritative record pointing to partially removed contents.
-func (r *Repository) RemoveSession(ctx context.Context, id string) error {
-	return r.withSessionWrite(ctx, func(dir string) error {
-		catalog, err := loadSessionCatalog(dir)
-		if err != nil {
-			return err
-		}
-		if err := sweepSessions(ctx, dir, catalog); err != nil {
-			return err
-		}
-		if catalog.Sessions[id] == nil {
-			return ErrSessionNotFound
-		}
-		delete(catalog.Sessions, id)
-		for taskID, links := range catalog.Pending {
-			delete(links, id)
-			if len(links) == 0 {
-				delete(catalog.Pending, taskID)
-			}
-		}
-		published, err := publishSessionCatalog(ctx, dir, catalog, lock.ReplaceFile)
-		if !published || err != nil {
-			return err
-		}
-		if err := removeSessionPath(filepath.Join(dir, id), true); err != nil {
-			return err
-		}
-		if err := lock.SyncDir(dir); err != nil {
-			return errSessionIO
-		}
-		return nil
-	})
 }
 
 func (e *sessionRecord) info(dir, id, revision string) (SessionInfo, error) {

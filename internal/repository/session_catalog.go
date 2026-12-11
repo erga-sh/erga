@@ -121,6 +121,10 @@ func loadSessionCatalog(dir string) (sessionCatalog, error) {
 // publishSessionCatalog reports whether the catalog replacement succeeded,
 // including when syncing the containing directory fails afterwards.
 func publishSessionCatalog(ctx context.Context, dir string, catalog sessionCatalog, replace func(string, string) error) (bool, error) {
+	return publishSessionCatalogWithSync(ctx, dir, catalog, replace, lock.SyncDir)
+}
+
+func publishSessionCatalogWithSync(ctx context.Context, dir string, catalog sessionCatalog, replace func(string, string) error, syncDir func(string) error) (bool, error) {
 	f, err := tempSessionFile(dir)
 	if err != nil {
 		return false, err
@@ -138,7 +142,7 @@ func publishSessionCatalog(ctx context.Context, dir string, catalog sessionCatal
 	if err := replace(f.Name(), filepath.Join(dir, sessionCatalogName)); err != nil {
 		return false, errSessionIO
 	}
-	if err := lock.SyncDir(dir); err != nil {
+	if err := syncDir(dir); err != nil {
 		return true, errSessionIO
 	}
 	return true, nil

@@ -93,6 +93,11 @@ func TestSessionObjectsDoNotInheritWindowsParentDACL(t *testing.T) {
 		t.Fatalf("legacy directory unexpectedly private: %v", err)
 	}
 
+	const absentID = "s_00000000000000000000000000"
+	if removed, err := repo.RemoveSession(t.Context(), absentID); removed || !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("removing from the legacy empty catalog: removed=%v, err=%v", removed, err)
+	}
+
 	_, err = repo.CaptureSession(t.Context(), "codex", "private", true, func(ctx context.Context, id string, normalized, raw io.Writer) error {
 		for _, writer := range []io.Writer{normalized, raw} {
 			file := writer.(*sessionOutput).file

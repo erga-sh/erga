@@ -183,10 +183,19 @@ func loadCommitCatalog(dir string) (sessionCatalog, error) {
 func (r *Repository) recoverCommitReceipt(ctx context.Context) error {
 	dir := filepath.Join(r.dir, "sessions")
 	catalog, err := loadCommitCatalog(dir)
-	if err != nil || catalog.Receipt == nil {
+	if err != nil {
 		return err
 	}
+	return r.recoverSessionCatalogReceipt(ctx, dir, &catalog)
+}
+
+// recoverSessionCatalogReceipt persists recovery and updates the caller's
+// catalog. The caller must hold the repository lock.
+func (r *Repository) recoverSessionCatalogReceipt(ctx context.Context, dir string, catalog *sessionCatalog) error {
 	receipt := catalog.Receipt
+	if receipt == nil {
+		return nil
+	}
 	tip, err := r.store.CommitRefTip(ctx, receipt.Ref)
 	if err != nil {
 		return fmt.Errorf("recover commit receipt for %s (old %q, intended %q): %w", receipt.Ref, receipt.Old, receipt.Intended, err)
@@ -203,6 +212,6 @@ func (r *Repository) recoverCommitReceipt(ctx context.Context) error {
 			receipt.Ref, receipt.Old, receipt.Intended, tip)
 	}
 	catalog.Receipt = nil
-	_, err = publishSessionCatalog(ctx, dir, catalog, lock.ReplaceFile)
+	_, err = publishSessionCatalog(ctx, dir, *catalog, lock.ReplaceFile)
 	return err
 }

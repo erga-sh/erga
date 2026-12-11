@@ -60,8 +60,8 @@ func init() {
 		},
 		{
 			name:    "session",
-			summary: "list captured sessions and show a normalized transcript",
-			usage:   "erga session list [--json] | erga session show <id> [--json]",
+			summary: "list, show, and remove captured sessions",
+			usage:   "erga session list [--json] | erga session show <id> [--json] | erga session rm <id> [--json]",
 			run:     runSession,
 		},
 		{
