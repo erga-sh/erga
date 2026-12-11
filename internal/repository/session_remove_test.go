@@ -44,13 +44,13 @@ func TestRemoveSessionPreservesInterruptedCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := readFile(t, catalogPath)
-	if err := repo.RemoveSession(ctx, otherID); !errors.Is(err, ErrSessionNotFound) {
+	if _, err := repo.RemoveSession(ctx, otherID); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("unknown removal = %v", err)
 	}
 	if !bytes.Equal(readFile(t, catalogPath), before) {
 		t.Fatal("unknown removal changed the catalog")
 	}
-	if err := repo.RemoveSession(ctx, stored.ID); err != nil {
+	if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, stored.ID)); !errors.Is(err, fs.ErrNotExist) {
@@ -77,7 +77,7 @@ func TestRemoveSessionSurvivesProcessExit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = repo.removeSession(t.Context(), os.Getenv("ERGA_TEST_RM_CRASH_ID"), func(from, to string) error {
+		_, err = repo.removeSession(t.Context(), os.Getenv("ERGA_TEST_RM_CRASH_ID"), func(from, to string) error {
 			if os.Getenv("ERGA_TEST_RM_AFTER_RENAME") == "true" {
 				if err := lock.ReplaceFile(from, to); err != nil {
 					return err
@@ -85,7 +85,7 @@ func TestRemoveSessionSurvivesProcessExit(t *testing.T) {
 			}
 			os.Exit(code)
 			return nil
-		})
+		}, lock.SyncDir)
 		t.Fatalf("removal did not reach crash point: %v", err)
 	}
 
@@ -125,7 +125,7 @@ func TestRemoveSessionSurvivesProcessExit(t *testing.T) {
 				if !bytes.Equal(readFile(t, catalogPath), before) {
 					t.Fatal("catalog changed before rename")
 				}
-				if err := repo.RemoveSession(ctx, stored.ID); err != nil {
+				if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
 					t.Fatalf("retry: %v", err)
 				}
 				stale, err := filepath.Glob(filepath.Join(dir, ".tmp-*"))
@@ -135,7 +135,7 @@ func TestRemoveSessionSurvivesProcessExit(t *testing.T) {
 			} else if catalog.Sessions[stored.ID] != nil || len(catalog.Pending) != 0 {
 				t.Fatal("renamed catalog retained the session or its pending links")
 			}
-			if err := repo.RemoveSession(ctx, stored.ID); !errors.Is(err, ErrSessionNotFound) {
+			if _, err := repo.RemoveSession(ctx, stored.ID); !errors.Is(err, ErrSessionNotFound) {
 				t.Fatalf("repeat: %v", err)
 			}
 		})
@@ -166,25 +166,27 @@ func TestRemoveSessionLockContention(t *testing.T) {
 			switch holder {
 			case "capture":
 				_, err = repo.CaptureSession(ctx, "codex", "other", false, func(inner context.Context, id string, w, raw io.Writer) error {
-					checkLocked(repo.RemoveSession(ctx, stored.ID))
+					_, err := repo.RemoveSession(ctx, stored.ID)
+					checkLocked(err)
 					return normalizeOther(inner, id, w, raw)
 				})
 			case "commit":
 				committed, commitErr := repo.commit(ctx, req, nil, func(from, to string) error {
-					checkLocked(repo.RemoveSession(ctx, stored.ID))
+					_, err := repo.RemoveSession(ctx, stored.ID)
+					checkLocked(err)
 					return lock.ReplaceFile(from, to)
 				})
 				if commitErr != nil || !slices.Equal(committed.Metadata.Sessions, []string{stored.ID}) {
 					t.Fatalf("commit holding the lock: %+v, %v", committed, commitErr)
 				}
 			case "remove":
-				err = repo.removeSession(ctx, stored.ID, func(from, to string) error {
+				_, err = repo.removeSession(ctx, stored.ID, func(from, to string) error {
 					_, err := repo.CaptureSession(ctx, "codex", "other", false, normalizeOther)
 					checkLocked(err)
 					_, err = repo.Commit(ctx, req, nil)
 					checkLocked(err)
 					return lock.ReplaceFile(from, to)
-				})
+				}, lock.SyncDir)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -206,9 +208,9 @@ func TestRemoveSessionFailedReplacement(t *testing.T) {
 	dir := filepath.Join(repo.Dir(), "sessions")
 	catalogPath := filepath.Join(dir, sessionCatalogName)
 	before := readFile(t, catalogPath)
-	err := repo.removeSession(ctx, stored.ID, func(_, _ string) error {
+	_, err := repo.removeSession(ctx, stored.ID, func(_, _ string) error {
 		return errors.New("injected replacement failure")
-	})
+	}, lock.SyncDir)
 	if !errors.Is(err, errSessionIO) || !bytes.Equal(readFile(t, catalogPath), before) {
 		t.Fatalf("replacement failure changed the catalog: %v", err)
 	}
@@ -216,7 +218,7 @@ func TestRemoveSessionFailedReplacement(t *testing.T) {
 	if err != nil || len(stale) != 0 {
 		t.Fatalf("failed removal leaked temporary files: %v, %v", stale, err)
 	}
-	if err := repo.RemoveSession(ctx, stored.ID); err != nil {
+	if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 }
@@ -270,14 +272,14 @@ func TestRemoveSessionRecoversCommitReceipt(t *testing.T) {
 			}
 			catalogPath := filepath.Join(dir, sessionCatalogName)
 			before := readFile(t, catalogPath)
-			if err := repo.RemoveSession(ctx, "s_00000000000000000000000000"); !errors.Is(err, ErrSessionNotFound) {
+			if _, err := repo.RemoveSession(ctx, "s_00000000000000000000000000"); !errors.Is(err, ErrSessionNotFound) {
 				t.Fatalf("unknown removal with receipt: %v", err)
 			}
 			if !bytes.Equal(readFile(t, catalogPath), before) {
 				t.Fatal("unknown removal recovered a receipt")
 			}
 
-			err = repo.RemoveSession(ctx, stored.ID)
+			_, err = repo.RemoveSession(ctx, stored.ID)
 			if ref == "inconclusive" {
 				if err == nil || !bytes.Equal(readFile(t, catalogPath), before) {
 					t.Fatalf("removal proceeded with an inconclusive receipt: %v", err)
@@ -324,11 +326,26 @@ func TestRemoveSessionUnlinksSymlinks(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		if err := repo.RemoveSession(t.Context(), stored.ID); err != nil {
+		if _, err := repo.RemoveSession(t.Context(), stored.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || string(readFile(t, outside)) != privateText {
 			t.Fatalf("removal did not keep the symlink target intact: %v", err)
 		}
+	}
+}
+
+func TestRemoveSessionReportsPublicationAfterCatalogSyncFailure(t *testing.T) {
+	repo := sessionRepo(t)
+	ctx := t.Context()
+	stored := capture(t, repo, privateText)
+	removed, err := repo.removeSession(ctx, stored.ID, lock.ReplaceFile, func(string) error {
+		return errors.New("injected final directory sync failure")
+	})
+	if !removed || !errors.Is(err, errSessionIO) {
+		t.Fatalf("removal after rename: removed=%v, err=%v", removed, err)
+	}
+	if removed, err := repo.RemoveSession(ctx, stored.ID); removed || !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("retry after rename: removed=%v, err=%v", removed, err)
 	}
 }

@@ -8,12 +8,19 @@ import (
 )
 
 // RemoveSession deletes local session files and all catalog links to the ID.
-func (r *Repository) RemoveSession(ctx context.Context, id string) error {
-	return r.removeSession(ctx, id, lock.ReplaceFile)
+// It reports whether the catalog replacement succeeded even if a later sync fails.
+func (r *Repository) RemoveSession(ctx context.Context, id string) (bool, error) {
+	return r.removeSession(ctx, id, lock.ReplaceFile, lock.SyncDir)
 }
 
-func (r *Repository) removeSession(ctx context.Context, id string, replace func(string, string) error) error {
-	return r.withSessionCatalog(ctx, func(ctx context.Context, dir string, catalog sessionCatalog) error {
+func (r *Repository) removeSession(ctx context.Context, id string, replace func(string, string) error, syncDir func(string) error) (bool, error) {
+	var removed bool
+	err := r.store.WithReadLock(ctx, func() error {
+		dir := filepath.Join(r.dir, "sessions")
+		catalog, err := loadCommitCatalog(dir)
+		if err != nil {
+			return err
+		}
 		// An absent ID is a read. Leave any outstanding receipt alone.
 		if catalog.Sessions[id] == nil {
 			return ErrSessionNotFound
@@ -44,7 +51,8 @@ func (r *Repository) removeSession(ctx context.Context, id string, replace func(
 				delete(catalog.Pending, taskID)
 			}
 		}
-		_, err := publishSessionCatalog(ctx, dir, catalog, replace)
+		removed, err = publishSessionCatalogWithSync(ctx, dir, catalog, replace, syncDir)
 		return err
 	})
+	return removed, err
 }

@@ -135,7 +135,7 @@ func TestSessionRevisionsAndRemoval(t *testing.T) {
 			t.Fatalf("session not queued on %s: %+v, %v", taskID, pending, err)
 		}
 	}
-	if err := repo.RemoveSession(ctx, first.ID); err != nil {
+	if _, err := repo.RemoveSession(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(repo.Dir(), "sessions", first.ID)); !errors.Is(err, fs.ErrNotExist) {
@@ -194,7 +194,7 @@ func TestSessionRawOptIn(t *testing.T) {
 	if got := readFile(t, filepath.Join(sessionDir, "raw", entries[0].Name())); !bytes.Equal(got, raw) {
 		t.Fatal("raw bytes changed")
 	}
-	if err := repo.RemoveSession(t.Context(), first.ID); err != nil {
+	if _, err := repo.RemoveSession(t.Context(), first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(sessionDir); !errors.Is(err, fs.ErrNotExist) {
@@ -395,7 +395,7 @@ func TestSessionContentsStayOutsideWorkTreeAndCommit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.RemoveSession(ctx, stored.ID); err != nil {
+	if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -38,7 +38,9 @@ func runSessionRemove(in invocation, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := repo.RemoveSession(ctx, id); err != nil {
+	// Catalog replacement is the success point, including if its final
+	// directory sync fails.
+	if removed, err := repo.RemoveSession(ctx, id); !removed {
 		return fmt.Errorf("remove session %s: %w", id, err)
 	}
 	if *jsonOut {

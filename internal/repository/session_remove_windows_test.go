@@ -20,14 +20,14 @@ func TestRemoveSessionRetriesAfterWindowsSharingViolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = repo.RemoveSession(ctx, stored.ID)
+	_, err = repo.RemoveSession(ctx, stored.ID)
 	if closeErr := f.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
 	if !errors.Is(err, errSessionIO) || !bytes.Equal(readFile(t, catalogPath), before) {
 		t.Fatalf("sharing violation changed the catalog: %v", err)
 	}
-	if err := repo.RemoveSession(ctx, stored.ID); err != nil {
+	if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
 		t.Fatalf("retry after closing file: %v", err)
 	}
 	if err := verifySessionPath(catalogPath, false); err != nil {
