@@ -172,10 +172,14 @@ func doCaptureHook(ctx context.Context, args []string, stdin io.Reader, adapters
 
 	repo, err := repository.Open(ctx, dir)
 	if errors.Is(err, storage.ErrRepositoryNotFound) {
-		// DiscoverDir accepts an empty .erga entry. Opening it proves there
-		// is no repository, so drop the provisional reply and stay silent.
-		updates <- hookUpdate{}
-		return update
+		// DiscoverDir accepts any .erga entry. An empty directory has no
+		// store, so there is no repository and the provisional reply must
+		// be dropped. A file named .erga is a failed open: on Windows that
+		// also returns ErrRepositoryNotFound, and it keeps the reply.
+		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+			updates <- hookUpdate{}
+			return update
+		}
 	}
 	if err != nil {
 		update.result = captureHookResult(ctx, err, hookRepository)
