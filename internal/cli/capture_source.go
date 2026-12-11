@@ -87,7 +87,14 @@ func verifyCaptureDirectory(path string) (captureDirectory, error) {
 	if err != nil {
 		return captureDirectory{}, errCaptureSource
 	}
-	info, err := os.Lstat(physical)
+	root, err := os.OpenRoot(physical)
+	if err != nil {
+		return captureDirectory{}, errCaptureSource
+	}
+	defer func() { _ = root.Close() }()
+	// Record the identity now. On Windows a path-based stat can defer
+	// looking up the file ID until SameFile, after the path has changed.
+	info, err := root.Stat(".")
 	if err != nil || !info.IsDir() {
 		return captureDirectory{}, errCaptureSource
 	}
