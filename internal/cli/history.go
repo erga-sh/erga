@@ -138,26 +138,13 @@ func applySessions(entry historyEntry, ids []string, available map[string]bool) 
 	return entry
 }
 
-// linkedSessionAvailability reports current local normalized contents for
-// every linked id. History does not read transcript events, and a missing
-// catalog entry is unavailable rather than a failure. The catalog is read
-// only when a selected commit has a session trailer.
+// linkedSessionAvailability checks the links from the selected commits only.
 func linkedSessionAvailability(ctx context.Context, repo *repository.Repository, commits []storage.Commit) (map[string]bool, error) {
+	var ids []string
 	for _, c := range commits {
-		if len(sessionIDs(c)) == 0 {
-			continue
-		}
-		entries, err := repo.ListSessions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		available := make(map[string]bool, len(entries))
-		for _, entry := range entries {
-			available[entry.ID] = entry.Available
-		}
-		return available, nil
+		ids = append(ids, sessionIDs(c)...)
 	}
-	return map[string]bool{}, nil
+	return repo.CurrentSessionAvailability(ctx, ids)
 }
 
 func onelineSessions(c storage.Commit, available map[string]bool) string {

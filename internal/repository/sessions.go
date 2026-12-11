@@ -73,6 +73,37 @@ func (r *Repository) ListSessions(ctx context.Context) ([]SessionInfo, error) {
 	return infos, err
 }
 
+// CurrentSessionAvailability checks the current normalized path for each
+// requested id. Uncatalogued ids and missing normalized files are unavailable.
+func (r *Repository) CurrentSessionAvailability(ctx context.Context, ids []string) (map[string]bool, error) {
+	available := make(map[string]bool)
+	if len(ids) == 0 {
+		return available, nil
+	}
+	err := r.withSessionCatalog(ctx, func(ctx context.Context, dir string, catalog sessionCatalog) error {
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, checked := available[id]; checked {
+				continue
+			}
+			entry := catalog.Sessions[id]
+			if entry == nil {
+				available[id] = false
+				continue
+			}
+			exists, err := sessionRevisionExists(dir, id, entry.Current, false)
+			if err != nil {
+				return err
+			}
+			available[id] = exists
+		}
+		return nil
+	})
+	return available, err
+}
+
 // ReadSession calls read with the selected revision, or the current revision
 // when revision is empty. Missing contents yield a nil decoder and metadata
 // only. The decoder is positioned at the first event and valid only during read.

@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -89,7 +91,7 @@ func commitSessionLink(t *testing.T, repo *repository.Repository, ids ...string)
 	}
 	sig := storage.Signature{Name: "Session Tester", Email: "session@example.com", When: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
 	if _, err := repo.WorkTree().Commit(t.Context(), storage.CommitRequest{
-		Message: "link sessions", Author: sig, Committer: sig,
+		Message: "link sessions", Author: sig, Committer: sig, AllowEmpty: true,
 		Metadata: &storage.Metadata{
 			Version: storage.MetadataVersion, Kind: storage.KindManual, Task: current.ID, Sessions: ids,
 		},
@@ -402,6 +404,101 @@ func TestHistoryAvailabilityIsCurrentContents(t *testing.T) {
 	if code != ExitOK || !strings.Contains(stdout, "contents missing") || strings.Contains(stdout, currentText) || strings.Contains(stdout, oldText) {
 		t.Fatalf("current file missing: exit %d\n%s\n%s", code, stdout, stderr)
 	}
+}
+
+func TestHistoryChecksOnlySelectedNormalizedRevisions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission modes")
+	}
+	repo := openSessionRepo(t)
+	older := captureCLISession(t, repo, "older", false, session.Header{}, nil)
+	selected := captureCLISession(t, repo, "selected", true, session.Header{}, nil)
+	unlinked := captureCLISession(t, repo, "unlinked", false, session.Header{}, nil)
+	commitSessionLink(t, repo, older.ID)
+	commitSessionLink(t, repo, selected.ID)
+
+	setMode := func(saved repository.CapturedSession, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(filepath.Join(repo.Dir(), "sessions", saved.ID, "normalized", saved.Revision+".jsonl"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setMode(older, 0o644)
+	setMode(unlinked, 0o644)
+	sum := sha256.Sum256([]byte("RAW-SECRET-BYTES"))
+	if err := os.Chmod(filepath.Join(repo.Dir(), "sessions", selected.ID, "raw", hex.EncodeToString(sum[:])), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"log", "-n", "1"}, {"show"}} {
+		code, stdout, stderr := run(args...)
+		if code != ExitOK || stderr != "" || !strings.Contains(stdout, "session: "+selected.ID+"\n") || strings.Contains(stdout, older.ID) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+	if code, _, stderr := run("log"); code != ExitFailure || !strings.Contains(stderr, repository.ErrSessionProtection.Error()) {
+		t.Errorf("log including the older commit: exit %d, stderr %q", code, stderr)
+	}
+	setMode(selected, 0o644)
+	if code, _, stderr := run("show"); code != ExitFailure || !strings.Contains(stderr, repository.ErrSessionProtection.Error()) {
+		t.Errorf("show with an unprotected linked revision: exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestSessionShowStreamsLargeCapture(t *testing.T) {
+	repo := openSessionRepo(t)
+	const eventCount = 128
+	payload := strings.Repeat("x", 32<<10)
+	events := make([]session.Event, eventCount)
+	for i := range events {
+		events[i] = session.Event{Seq: int64(i + 1), Kind: session.Message, Role: "user", Text: payload}
+	}
+	saved := captureCLISession(t, repo, "large", false, session.Header{}, events)
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			args := []string{"session", "show", saved.ID}
+			if format == "json" {
+				args = append(args, "--json")
+			}
+			var stderr bytes.Buffer
+			output := &sessionWriteProbe{payload: []byte(payload)}
+			if code := Run(args, nil, output, &stderr); code != ExitOK || output.events != eventCount {
+				t.Fatalf("exit %d, saw %d events, stderr %q", code, output.events, stderr.String())
+			}
+		})
+	}
+
+	// A later decoding error must occur after records already reach stdout.
+	path := filepath.Join(repo.Dir(), "sessions", saved.ID, "normalized", saved.Revision+".jsonl")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := io.WriteString(f, "invalid trailer record\n")
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"session", "show", saved.ID}, {"session", "show", saved.ID, "--json"}} {
+		var stderr bytes.Buffer
+		output := &sessionWriteProbe{payload: []byte(payload)}
+		if code := Run(args, nil, output, &stderr); code != ExitFailure || output.events != eventCount ||
+			!strings.Contains(stderr.String(), session.ErrRecord.Error()) || strings.Contains(stderr.String(), "invalid trailer record") {
+			t.Errorf("%v: exit %d, saw %d events, stderr %q", args, code, output.events, stderr.String())
+		}
+	}
+}
+
+type sessionWriteProbe struct {
+	payload []byte
+	events  int
+}
+
+func (w *sessionWriteProbe) Write(p []byte) (int, error) {
+	if len(p) > 2*len(w.payload) {
+		return 0, errors.New("stdout write exceeds the size of one event")
+	}
+	w.events += bytes.Count(p, w.payload)
+	return len(p), nil
 }
 
 func TestSessionRawFileIsNotDisplayed(t *testing.T) {

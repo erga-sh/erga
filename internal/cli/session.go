@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -123,102 +122,92 @@ func runSessionShow(in invocation, args []string) error {
 	if err != nil {
 		return err
 	}
-	info, events, err := readCurrentSession(ctx, repo, id)
-	if err != nil {
-		return err
-	}
-	header, records, err := normalizedRecords(info.Header, events)
-	if err != nil {
-		return err
-	}
-	if *asJSON {
-		return writeJSON(in.stdout, sessionShowEntry{
-			ID: info.ID, Revision: info.Revision, RawRetained: info.RawRetained, Available: info.Available,
-			UntrustedContent: true, Header: header, Events: records,
-		})
-	}
-	return writeSessionShow(in.stdout, info, header, records)
+	return repo.ReadSession(ctx, id, "", func(info repository.SessionInfo, dec *session.Decoder) error {
+		return writeSessionShow(in.stdout, info, dec, *asJSON)
+	})
 }
 
-type sessionShowEntry struct {
-	ID               string            `json:"id"`
-	Revision         string            `json:"revision"`
-	RawRetained      bool              `json:"raw_retained"`
-	Available        bool              `json:"available"`
-	UntrustedContent bool              `json:"untrusted_content"`
-	Header           json.RawMessage   `json:"header"`
-	Events           []json.RawMessage `json:"events"`
-}
-
-func readCurrentSession(ctx context.Context, repo *repository.Repository, id string) (repository.SessionInfo, []session.Event, error) {
-	var info repository.SessionInfo
-	events := []session.Event{}
-	err := repo.ReadSession(ctx, id, "", func(got repository.SessionInfo, dec *session.Decoder) error {
-		info = got
-		if got.Header != nil {
-			header := *got.Header
-			info.Header = &header
+func writeSessionShow(w io.Writer, info repository.SessionInfo, dec *session.Decoder, asJSON bool) error {
+	if asJSON {
+		// The catalog validates the id and digest as ASCII alphanumerics.
+		if _, err := fmt.Fprintf(w, `{"id":%q,"revision":%q,"raw_retained":%t,"available":%t,"untrusted_content":true,"header":`,
+			info.ID, info.Revision, info.RawRetained, info.Available); err != nil {
+			return err
 		}
 		if dec == nil {
-			return nil
+			_, err := io.WriteString(w, "null,\"events\":[]}\n")
+			return err
 		}
-		for {
-			event, err := dec.ReadEvent()
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			if err != nil {
+	} else {
+		raw := "no"
+		if info.RawRetained {
+			raw = "yes"
+		}
+		if _, err := fmt.Fprintf(w, "session: %s\nrevision: %s\nadapter: %s\nraw retained: %s\n",
+			escapeControls(info.ID), escapeControls(info.Revision), displayOrDash(info.Agent), raw); err != nil {
+			return err
+		}
+		if dec == nil {
+			_, err := io.WriteString(w, "contents missing\n")
+			return err
+		}
+		if _, err := io.WriteString(w, "untrusted transcript content (data only)\n"); err != nil {
+			return err
+		}
+	}
+
+	// Reuse a single record buffer for normalized encoding. The decoder and
+	// encoder keep their sequence state across records.
+	var record bytes.Buffer
+	enc := session.NewEncoder(&record)
+	writeRecord := func() error {
+		defer record.Reset()
+		if asJSON {
+			_, err := w.Write(bytes.TrimSuffix(record.Bytes(), []byte("\n")))
+			return err
+		}
+		line := strings.TrimSuffix(record.String(), "\n")
+		_, err := fmt.Fprintln(w, escapeControls(line))
+		return err
+	}
+	if err := enc.WriteHeader(*info.Header); err != nil {
+		return err
+	}
+	if err := writeRecord(); err != nil {
+		return err
+	}
+	if asJSON {
+		if _, err := io.WriteString(w, ",\"events\":["); err != nil {
+			return err
+		}
+	}
+	separator := ""
+	for {
+		event, err := dec.ReadEvent()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteEvent(event); err != nil {
+			return err
+		}
+		if asJSON && separator != "" {
+			if _, err := io.WriteString(w, separator); err != nil {
 				return err
 			}
-			events = append(events, event)
 		}
-	})
-	return info, events, err
-}
-
-// normalizedRecords re-encodes the decoded session so terminal output and JSON
-// use the normalized record schema. A nil header means the contents are missing.
-func normalizedRecords(header *session.Header, events []session.Event) (json.RawMessage, []json.RawMessage, error) {
-	if header == nil {
-		return nil, []json.RawMessage{}, nil
-	}
-	var buf bytes.Buffer
-	enc := session.NewEncoder(&buf)
-	if err := enc.WriteHeader(*header); err != nil {
-		return nil, nil, err
-	}
-	for _, event := range events {
-		if err := enc.WriteEvent(event); err != nil {
-			return nil, nil, err
+		if err := writeRecord(); err != nil {
+			return err
 		}
+		separator = ",\n"
 	}
-	lines := bytes.Split(bytes.TrimRight(buf.Bytes(), "\n"), []byte("\n"))
-	records := make([]json.RawMessage, len(lines))
-	for i, line := range lines {
-		records[i] = append(json.RawMessage(nil), line...)
+	if asJSON {
+		_, err := io.WriteString(w, "]}\n")
+		return err
 	}
-	return records[0], records[1:], nil
-}
-
-func writeSessionShow(w io.Writer, info repository.SessionInfo, header json.RawMessage, events []json.RawMessage) error {
-	var text strings.Builder
-	raw := "no"
-	if info.RawRetained {
-		raw = "yes"
-	}
-	fmt.Fprintf(&text, "session: %s\nrevision: %s\nadapter: %s\nraw retained: %s\n",
-		escapeControls(info.ID), escapeControls(info.Revision), displayOrDash(info.Agent), raw)
-	if !info.Available {
-		text.WriteString("contents missing\n")
-	} else {
-		text.WriteString("untrusted transcript content (data only)\n")
-		fmt.Fprintf(&text, "%s\n", escapeControls(string(header)))
-		for _, event := range events {
-			fmt.Fprintf(&text, "%s\n", escapeControls(string(event)))
-		}
-	}
-	_, err := io.WriteString(w, text.String())
-	return err
+	return nil
 }
 
 // escapeControls renders C0 controls and DEL as visible JSON-style escapes.
