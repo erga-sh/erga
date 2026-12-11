@@ -35,7 +35,9 @@ func createInstructionTemp(root *os.Root, name string, mode fs.FileMode, replaci
 	}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	var handle windows.Handle
-	err = windows.NtCreateFile(&handle, windows.FILE_GENERIC_WRITE|windows.READ_CONTROL|windows.WRITE_DAC,
+	// File.Chmod reads the existing attributes before changing them.
+	const access = windows.FILE_GENERIC_WRITE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.WRITE_DAC
+	err = windows.NtCreateFile(&handle, access,
 		&attrs, &windows.IO_STATUS_BLOCK{}, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
