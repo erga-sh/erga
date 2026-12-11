@@ -468,7 +468,8 @@ func TestSessionShowStreamsLargeCapture(t *testing.T) {
 		})
 	}
 
-	// A later decoding error must occur after records already reach stdout.
+	// A malformed later record must fail before any record reaches stdout,
+	// so --json never leaves a partial document.
 	path := filepath.Join(repo.Dir(), "sessions", saved.ID, "normalized", saved.Revision+".jsonl")
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -481,7 +482,7 @@ func TestSessionShowStreamsLargeCapture(t *testing.T) {
 	for _, args := range [][]string{{"session", "show", saved.ID}, {"session", "show", saved.ID, "--json"}} {
 		var stderr bytes.Buffer
 		output := &sessionWriteProbe{payload: []byte(payload)}
-		if code := Run(args, nil, output, &stderr); code != ExitFailure || output.events != eventCount ||
+		if code := Run(args, nil, output, &stderr); code != ExitFailure || output.events != 0 || output.bytes != 0 ||
 			!strings.Contains(stderr.String(), session.ErrRecord.Error()) || strings.Contains(stderr.String(), "invalid trailer record") {
 			t.Errorf("%v: exit %d, saw %d events, stderr %q", args, code, output.events, stderr.String())
 		}
@@ -491,6 +492,7 @@ func TestSessionShowStreamsLargeCapture(t *testing.T) {
 type sessionWriteProbe struct {
 	payload []byte
 	events  int
+	bytes   int
 }
 
 func (w *sessionWriteProbe) Write(p []byte) (int, error) {
@@ -498,7 +500,54 @@ func (w *sessionWriteProbe) Write(p []byte) (int, error) {
 		return 0, errors.New("stdout write exceeds the size of one event")
 	}
 	w.events += bytes.Count(p, w.payload)
+	w.bytes += len(p)
 	return len(p), nil
+}
+
+func TestSessionShowWritesWithoutRepositoryLock(t *testing.T) {
+	repo := openSessionRepo(t)
+	saved := captureCLISession(t, repo, "lock", false, session.Header{},
+		[]session.Event{{Seq: 1, Kind: session.Message, Role: "user", Text: "hello"}})
+	for _, args := range [][]string{{"session", "show", saved.ID}, {"session", "show", saved.ID, "--json"}} {
+		probe := &lockProbe{repo: repo}
+		var stderr bytes.Buffer
+		if code := Run(args, nil, probe, &stderr); code != ExitOK || probe.writes == 0 || probe.err != nil {
+			t.Fatalf("%v: exit %d, %d writes, lock error %v, stderr %q", args, code, probe.writes, probe.err, stderr.String())
+		}
+	}
+
+	// A reader that closes early must not leave the repository locked.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	code := Run([]string{"session", "show", saved.ID}, nil, w, &stderr)
+	_ = w.Close()
+	if runtime.GOOS != "windows" && (code != ExitOK || stderr.Len() != 0) {
+		t.Errorf("closed stdout: exit %d, stderr %q", code, stderr.String())
+	}
+	if _, err := repo.ListSessions(t.Context()); err != nil {
+		t.Fatalf("lock after closed stdout: %v", err)
+	}
+}
+
+// lockProbe records whether the repository lock is free during each write.
+type lockProbe struct {
+	repo   *repository.Repository
+	writes int
+	err    error
+}
+
+func (p *lockProbe) Write(b []byte) (int, error) {
+	p.writes++
+	if _, err := p.repo.ListSessions(context.Background()); err != nil && p.err == nil {
+		p.err = err
+	}
+	return len(b), nil
 }
 
 func TestSessionRawFileIsNotDisplayed(t *testing.T) {

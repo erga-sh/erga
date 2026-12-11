@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ var ErrSessionNotFound = errors.New("session or revision not found in the local 
 type SessionInfo struct {
 	ID, Revision, Agent, StartedAt string
 	Available, RawRetained         bool
-	Header                         *session.Header // populated only by ReadSession when available
+	Header                         *session.Header // populated only by OpenSession and ReadSession when available
 }
 
 // withSessionCatalog holds the repository lock even for reads so that a
@@ -107,9 +108,33 @@ func (r *Repository) CurrentSessionAvailability(ctx context.Context, ids []strin
 // ReadSession calls read with the selected revision, or the current revision
 // when revision is empty. Missing contents yield a nil decoder and metadata
 // only. The decoder is positioned at the first event and valid only during read.
-// The callback runs under the repository lock and must not reenter it.
+// The callback runs after the repository lock is released; see OpenSession.
 func (r *Repository) ReadSession(ctx context.Context, id, revision string, read func(SessionInfo, *session.Decoder) error) error {
-	return r.withSessionCatalog(ctx, func(_ context.Context, dir string, catalog sessionCatalog) error {
+	info, f, err := r.OpenSession(ctx, id, revision)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		return read(info, nil)
+	}
+	defer func() { _ = f.Close() }()
+	decoder := session.NewDecoder(f)
+	if _, err := decoder.ReadHeader(); err != nil {
+		return err
+	}
+	return read(info, decoder)
+}
+
+// OpenSession resolves the selected revision, or the current revision when
+// revision is empty, under the repository lock and opens its normalized file.
+// Missing contents yield a nil file and metadata only. Otherwise the header is
+// verified and the file is positioned at its start; the caller closes it.
+// Revisions are replaced atomically, so the open file remains a consistent
+// snapshot after the lock is released and can be read without holding it.
+func (r *Repository) OpenSession(ctx context.Context, id, revision string) (SessionInfo, *os.File, error) {
+	var info SessionInfo
+	var file *os.File
+	err := r.withSessionCatalog(ctx, func(_ context.Context, dir string, catalog sessionCatalog) error {
 		entry := catalog.Sessions[id]
 		if entry == nil {
 			return ErrSessionNotFound
@@ -117,33 +142,42 @@ func (r *Repository) ReadSession(ctx context.Context, id, revision string, read 
 		if revision == "" {
 			revision = entry.Current
 		}
-		info, err := entry.info(dir, id, revision)
+		var err error
+		info, err = entry.info(dir, id, revision)
+		if err != nil || !info.Available {
+			return err
+		}
+		f, header, err := openSessionHeader(dir, id, revision, entry.Agent)
 		if err != nil {
 			return err
 		}
-		if !info.Available {
-			return read(info, nil)
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			_ = f.Close()
+			return errSessionIO
 		}
-		f, decoder, header, err := openSessionHeader(dir, id, revision, entry.Agent)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
 		info.Header = &header
 		info.StartedAt = header.StartedAt
-		return read(info, decoder)
+		file = f
+		return nil
 	})
+	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
+		return SessionInfo{}, nil, err
+	}
+	return info, file, nil
 }
 
 // openSessionHeader reads only structured metadata. Callers must verify the
 // protected revision path first and close the file on success.
-func openSessionHeader(dir, id, revision, agent string) (*os.File, *session.Decoder, session.Header, error) {
+func openSessionHeader(dir, id, revision, agent string) (*os.File, session.Header, error) {
 	f, err := os.Open(sessionRevisionPath(dir, id, revision, false))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, session.Header{}, ErrSessionNotFound
+			return nil, session.Header{}, ErrSessionNotFound
 		}
-		return nil, nil, session.Header{}, errSessionIO
+		return nil, session.Header{}, errSessionIO
 	}
 	decoder := session.NewDecoder(f)
 	header, err := decoder.ReadHeader()
@@ -152,9 +186,9 @@ func openSessionHeader(dir, id, revision, agent string) (*os.File, *session.Deco
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, session.Header{}, err
+		return nil, session.Header{}, err
 	}
-	return f, decoder, header, nil
+	return f, header, nil
 }
 
 // PendingSessions returns the exact revisions queued for taskID, sorted by id.

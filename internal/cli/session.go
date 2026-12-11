@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/erga-sh/erga/internal/repository"
 	"github.com/erga-sh/erga/internal/session"
@@ -122,19 +125,61 @@ func runSessionShow(in invocation, args []string) error {
 	if err != nil {
 		return err
 	}
-	return repo.ReadSession(ctx, id, "", func(info repository.SessionInfo, dec *session.Decoder) error {
-		return writeSessionShow(in.stdout, info, dec, *asJSON)
-	})
+	// Hold the repository lock only to resolve and open the revision, then
+	// write without it so a slow or closed reader cannot leave it held.
+	info, f, err := repo.OpenSession(ctx, id, "")
+	if err != nil {
+		return err
+	}
+	if f != nil {
+		defer func() { _ = f.Close() }()
+		// Validate every record first so a malformed transcript writes nothing
+		// and --json is always one complete document.
+		if err := readSessionEvents(f, func(session.Event) error { return nil }); err != nil {
+			return err
+		}
+	}
+	// A reader that closes early, such as head, ends the output cleanly.
+	signal.Ignore(syscall.SIGPIPE)
+	defer signal.Reset(syscall.SIGPIPE)
+	err = writeSessionShow(in.stdout, info, f, *asJSON)
+	if errors.Is(err, syscall.EPIPE) {
+		return nil
+	}
+	return err
 }
 
-func writeSessionShow(w io.Writer, info repository.SessionInfo, dec *session.Decoder, asJSON bool) error {
+// readSessionEvents decodes f from its start and calls emit for each event.
+func readSessionEvents(f io.ReadSeeker, emit func(session.Event) error) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	dec := session.NewDecoder(f)
+	if _, err := dec.ReadHeader(); err != nil {
+		return err
+	}
+	for {
+		event, err := dec.ReadEvent()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := emit(event); err != nil {
+			return err
+		}
+	}
+}
+
+func writeSessionShow(w io.Writer, info repository.SessionInfo, f *os.File, asJSON bool) error {
 	if asJSON {
 		// The catalog validates the id and digest as ASCII alphanumerics.
 		if _, err := fmt.Fprintf(w, `{"id":%q,"revision":%q,"raw_retained":%t,"available":%t,"untrusted_content":true,"header":`,
 			info.ID, info.Revision, info.RawRetained, info.Available); err != nil {
 			return err
 		}
-		if dec == nil {
+		if f == nil {
 			_, err := io.WriteString(w, "null,\"events\":[]}\n")
 			return err
 		}
@@ -147,7 +192,7 @@ func writeSessionShow(w io.Writer, info repository.SessionInfo, dec *session.Dec
 			escapeControls(info.ID), escapeControls(info.Revision), displayOrDash(info.Agent), raw); err != nil {
 			return err
 		}
-		if dec == nil {
+		if f == nil {
 			_, err := io.WriteString(w, "contents missing\n")
 			return err
 		}
@@ -182,14 +227,7 @@ func writeSessionShow(w io.Writer, info repository.SessionInfo, dec *session.Dec
 		}
 	}
 	separator := ""
-	for {
-		event, err := dec.ReadEvent()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
+	err := readSessionEvents(f, func(event session.Event) error {
 		if err := enc.WriteEvent(event); err != nil {
 			return err
 		}
@@ -198,10 +236,11 @@ func writeSessionShow(w io.Writer, info repository.SessionInfo, dec *session.Dec
 				return err
 			}
 		}
-		if err := writeRecord(); err != nil {
-			return err
-		}
 		separator = ",\n"
+		return writeRecord()
+	})
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		_, err := io.WriteString(w, "]}\n")
