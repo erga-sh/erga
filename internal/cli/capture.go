@@ -108,13 +108,13 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 			sourceErr = err
 			return err
 		}
-		ref.Project = origin
+		ref.Project = origin.path
 		var bounded *hookCaptureOutput
 		if limit == hookCaptureLimit {
 			bounded = &hookCaptureOutput{writer: normalized, remaining: limit}
 			normalized = bounded
 		}
-		err = captureSnapshot(ctx, adapter, ref, id, normalized, raw, limit)
+		err = captureSnapshot(ctx, adapter, ref, origin, id, normalized, raw, limit)
 		if bounded != nil && bounded.exceeded {
 			err = errHookOutputLimit
 		}

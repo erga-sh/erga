@@ -19,14 +19,14 @@ var (
 	errCaptureSourceLimit   = errors.New("session source exceeds limit")
 )
 
-func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, id string, normalized, raw io.Writer, limit int64) error {
-	root, rel, err := captureSourcePath(ctx, adapter, ref)
+func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, project captureDirectory, id string, normalized, raw io.Writer, limit int64) error {
+	root, rel, err := captureSourcePath(ctx, adapter, ref, project)
 	if err != nil {
 		return err
 	}
-	dir, err := os.OpenRoot(root)
+	dir, err := root.open()
 	if err != nil {
-		return errCaptureSource
+		return err
 	}
 	defer func() { _ = dir.Close() }()
 	before, err := dir.Stat(rel)
@@ -75,29 +75,72 @@ func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.Sessi
 	return ctx.Err()
 }
 
-func captureSourcePath(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef) (root, rel string, err error) {
+// captureDirectory ties a canonical path to the directory observed during
+// validation. Subsequent source reads use a handle to that same directory.
+type captureDirectory struct {
+	path string
+	info os.FileInfo
+}
+
+func verifyCaptureDirectory(path string) (captureDirectory, error) {
+	physical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return captureDirectory{}, errCaptureSource
+	}
+	info, err := os.Lstat(physical)
+	if err != nil || !info.IsDir() {
+		return captureDirectory{}, errCaptureSource
+	}
+	return captureDirectory{path: physical, info: info}, nil
+}
+
+func (d captureDirectory) open() (*os.Root, error) {
+	root, err := os.OpenRoot(d.path)
+	if err != nil {
+		return nil, errCaptureSource
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(d.info, info) {
+		_ = root.Close()
+		return nil, errCaptureSourceChanged
+	}
+	// Detect a symlink introduced in an ancestor while establishing the
+	// recorded identity. Later lookups stay confined to the opened handle.
+	physical, err := filepath.EvalSymlinks(d.path)
+	if err != nil || !sameCapturePath(d.path, physical) {
+		_ = root.Close()
+		return nil, errCaptureSourceChanged
+	}
+	return root, nil
+}
+
+func captureSourcePath(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, project captureDirectory) (captureDirectory, string, error) {
 	if !filepath.IsAbs(ref.Source) {
-		return "", "", errCaptureSource
+		return captureDirectory{}, "", errCaptureSource
 	}
 	source, err := filepath.EvalSymlinks(ref.Source)
 	if err != nil {
-		return "", "", errCaptureSource
+		return captureDirectory{}, "", errCaptureSource
 	}
-	if rel, ok := captureRelativePath(ref.Project, source); ok {
-		return ref.Project, rel, nil
+	if rel, ok := captureRelativePath(project.path, source); ok {
+		return project, rel, nil
 	}
 	detection, err := adapter.Detect(ctx)
 	if err != nil || !filepath.IsAbs(detection.SessionStore) {
-		return "", "", errCaptureSource
+		return captureDirectory{}, "", errCaptureSource
 	}
-	store, err := changeDir("", detection.SessionStore)
+	store, err := verifyCaptureDirectory(detection.SessionStore)
 	if err != nil {
-		return "", "", errCaptureSource
+		return captureDirectory{}, "", err
 	}
-	if rel, ok := captureRelativePath(store, source); ok {
+	source, err = filepath.EvalSymlinks(ref.Source)
+	if err != nil {
+		return captureDirectory{}, "", errCaptureSource
+	}
+	if rel, ok := captureRelativePath(store.path, source); ok {
 		return store, rel, nil
 	}
-	return "", "", errCaptureSource
+	return captureDirectory{}, "", errCaptureSource
 }
 
 type captureSourceReader struct {

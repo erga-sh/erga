@@ -33,31 +33,32 @@ func captureProjectRoot(ctx context.Context, repo *repository.Repository) (strin
 	return physical, nil
 }
 
-func captureProject(ctx context.Context, repo *repository.Repository, selected, origin string) (string, error) {
+func captureProject(ctx context.Context, repo *repository.Repository, selected, origin string) (captureDirectory, error) {
 	if !filepath.IsAbs(origin) {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
-	project, err := changeDir("", origin)
+	directory, err := verifyCaptureDirectory(origin)
 	if err != nil {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
+	project := directory.path
 	root, err := captureProjectRoot(ctx, repo)
 	if err != nil || !sameCapturePath(root, selected) {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
 	if _, ok := captureRelativePath(root, project); !ok {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
 
 	owner, err := repository.Discover(ctx, project, "", false)
 	if err == nil && !sameCapturePath(owner.Dir(), repo.Dir()) ||
 		err != nil && !errors.Is(err, storage.ErrRepositoryNotFound) {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
 	if !sameCaptureWorkTree(ctx, root, project) {
-		return "", errCaptureProject
+		return captureDirectory{}, errCaptureProject
 	}
-	return project, nil
+	return directory, nil
 }
 
 func sameCaptureWorkTree(ctx context.Context, root, project string) bool {
