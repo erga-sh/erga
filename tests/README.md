@@ -62,3 +62,16 @@ r1, r2 := p1.wait(t), p2.wait(t)
 - a passing test prints nothing. a failing test reports the command, the expected and actual results, and standard output and standard error. the `want…` helpers do this.
 - use `filepath` for paths and do not assume a shell, so the tests pass on Linux, macOS, and Windows.
 - do not test commands that do not exist yet.
+
+## hook timing on Windows
+
+the Windows CI job records timing with:
+
+```sh
+go test -race -v -count=1 -run '^(TestHookCaptureDeadline|TestCaptureHookBlockedInput)$' ./internal/cli ./tests
+```
+
+[the first full Windows run for #105](https://github.com/erga-sh/erga/actions/runs/47569316079/job/145828372816)
+measured 3.8 ms under lock contention, 186.2 ms while the worker was still
+unwinding, and 163.8 ms with blocked stdin. the worker observed cancellation
+0.10 ms after its 150 ms deadline. these are sample timings from that run.

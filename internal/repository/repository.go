@@ -58,20 +58,33 @@ func Discover(ctx context.Context, start, override string, overrideSet bool) (*R
 		return Open(ctx, override)
 	}
 
+	dir, err := DiscoverDir(ctx, start)
+	if err != nil {
+		return nil, err
+	}
+	return Open(ctx, dir)
+}
+
+// DiscoverDir searches upward for an erga repository entry without opening it.
+// The returned path can refer to a store that cannot be opened.
+func DiscoverDir(ctx context.Context, start string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	dir, err := canonicalPath(start)
 	if err != nil {
-		return nil, fmt.Errorf("resolve discovery directory: %w", err)
+		return "", fmt.Errorf("resolve discovery directory: %w", err)
 	}
 	for {
 		candidate := filepath.Join(dir, ergaDirName)
 		if _, err := os.Lstat(candidate); err == nil {
-			return Open(ctx, candidate)
+			return candidate, nil
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("discover repository: %w", err)
+			return "", fmt.Errorf("discover repository: %w", err)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return nil, fmt.Errorf("%w from %s", storage.ErrRepositoryNotFound, start)
+			return "", fmt.Errorf("%w from %s", storage.ErrRepositoryNotFound, start)
 		}
 		dir = parent
 	}

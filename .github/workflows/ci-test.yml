@@ -44,3 +44,6 @@ jobs:
       # binary's sources change, so they always run uncached (ADR-0006).
       - name: end-to-end tests
         run: go test -race -count=1 ./tests/
+      - name: record Windows hook timing
+        if: runner.os == 'Windows'
+        run: go test -race -v -count=1 -run '^(TestHookCaptureDeadline|TestCaptureHookBlockedInput)$' ./internal/cli ./tests

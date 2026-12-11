@@ -11,6 +11,7 @@ import (
 // supports no operations beyond detection.
 type Fake struct {
 	ID              string
+	Response        string
 	DetectFunc      func(context.Context) (agent.Detection, error)
 	SessionsFunc    func(context.Context, string) ([]agent.SessionRef, error)
 	ResolveHookFunc func(context.Context, string, []byte) (agent.SessionRef, error)
@@ -22,6 +23,9 @@ var _ agent.Adapter = Fake{}
 
 // Name returns the configured adapter ID.
 func (f Fake) Name() string { return f.ID }
+
+// HookResponse returns the configured neutral response.
+func (f Fake) HookResponse() string { return f.Response }
 
 // Detect calls the configured probe or reports an absent installation.
 func (f Fake) Detect(ctx context.Context) (agent.Detection, error) {

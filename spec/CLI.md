@@ -39,7 +39,7 @@ command options may follow positional arguments, as in `erga log main -n 5`. `--
 
 | exit code | meaning |
 |---|---|
-| 0 | success |
+| 0 | success, or any result from `capture --hook` |
 | 1 | the command failed (for example, the repository is locked or a commit, ref, or file is missing) |
 | 2 | usage error (unknown command, invalid flag, missing argument) |
 | 3 | no erga repository was found |
@@ -279,16 +279,16 @@ invalid arguments or flags exit 2.
 
 ```text
 erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--json]
-erga capture --hook <name> [--json]
+erga capture --hook <name>
 ```
 
 - `--agent <name>` selects a built-in adapter for manual import. `--latest` takes the first matching run in the adapter's [session ordering](AGENT.md#adapter-contract). `--session <vendor id>` requires exactly one match by vendor id. an absent or ambiguous match fails with exit 1. the vendor id is distinct from the erga id used in `commit` and `session show`.
-- `--hook <name>` selects a built-in adapter and reads its event payload from standard input. it is incompatible with `--agent`, `--latest`, `--session`, and `--keep-raw`. follow the [hook limits and exit status](AGENT.md#limits-and-hook-exit-status), including the 64 KiB payload limit and the bounded runtime. verify the run against the independently selected project.
+- `--hook <name>` selects a built-in adapter and reads its event payload from standard input. it is incompatible with `--agent`, `--latest`, `--session`, `--keep-raw`, and `--json`. follow the [hook limits and exit status](AGENT.md#limits-and-hook-exit-status), including the 64 KiB payload limit and the bounded runtime. verify the run against the independently selected project.
 - `--keep-raw` opts this manual invocation into retention of the byte-exact selected vendor snapshot. it still normalizes the capture. without the flag, capture writes only normalized contents and preserves any retained raw copy. the vendor original is never modified. the opt-in is a flag for one invocation.
 - capture uses the [repository and task association rules](AGENT.md#repository-and-task-association). manual mode uses normal repository selection. hook mode discovers the repository from the physical invocation directory, skips before reading stdin when outside a repository, and rejects an override that would redirect it. resolve the task under the repository lock. an unborn branch with a valid work tree task supports capture. a repository with no valid current task fails capture.
 - a changed capture becomes pending for the task current at publication. unchanged normalized content reuses the same id and revision and leaves pending links as they were, including when adding a raw copy. capture never stages files or creates a commit. checkpoints are commands the agent runs through the work protocol.
 
-text output on a recorded capture is `captured <id>` when the normalized
+text output on a recorded manual capture is `captured <id>` when the normalized
 revision changed and `unchanged <id>` otherwise. `--json` writes one object:
 
 | field | value |
@@ -302,21 +302,20 @@ reason. output in either format, diagnostics, and logs must never include raw
 or normalized transcript contents, including excerpts in parser errors. stored
 transcripts are sensitive local plaintext. see the [session protections](CORE.md#session).
 
-| exit | manual | direct hook invocation |
-|---|---|---|
-| 0 | success, including unchanged | success, unchanged, or outside an erga repository |
-| 1 | capture failed | capture failed |
-| 2 | invalid invocation | invalid invocation |
-| 3 | no erga repository | — |
+| exit | manual capture |
+|---|---|
+| 0 | success, including unchanged |
+| 1 | capture failed |
+| 2 | invalid invocation or unknown adapter |
+| 3 | no erga repository |
 
-an unknown adapter name, missing argument, or incompatible flag combination
-exits 2. an outside-repository hook invocation skips capture with empty standard
-output and standard error, including with `--json`. in-repository failures include an
-unsupported operation, invalid task or input, a limit or timeout, lock
-contention, or unsafe storage. the installed hook always returns a non-blocking
-result to the agent, even when capture fails, times out, or cannot start. the
-installed hook command must omit `--json`. it emits no vendor decision and
-relays only content-free diagnostics.
+hook mode always exits 0 and returns within the 200 ms caller budget,
+including for invalid arguments, unknown adapters, lock contention, timeouts,
+and capture failures. outside an erga repository it exits silently. inside a
+repository it writes only the recognized adapter's neutral hook response to
+standard output, when that adapter defines one. diagnostic reasons go to
+standard error and contain no transcript content. use manual capture to
+diagnose failures with the manual exit codes.
 
 ### `erga session list [--json]`
 

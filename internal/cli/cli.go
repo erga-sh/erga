@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 )
@@ -32,6 +33,12 @@ func init() {
 			summary: "stage work tree changes",
 			usage:   "erga add (-A | --all | <pathspec>...)",
 			run:     runAdd,
+		},
+		{
+			name:    "capture",
+			summary: "import an agent session",
+			usage:   "erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--json]\n       erga capture --hook <name>",
+			run:     runCapture,
 		},
 		{
 			name:    "commit",
@@ -105,6 +112,19 @@ func init() {
 // Run executes erga with args, which exclude the program name, and returns
 // the process exit code.
 func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	started := time.Now()
+	if len(args) > 0 && args[0] == hookWorkerCommand {
+		return int(runCaptureHookWorker(args[1:], stdin, builtinAdapters))
+	}
+	if _, found := findCaptureHook(args); found {
+		ignoreHookBrokenPipe()
+		adapters, err := builtinAdapters()
+		if err != nil {
+			return ExitOK
+		}
+		runCaptureHook(started, args, stdin, stdout, stderr, adapters, launchCaptureHookWorker)
+		return ExitOK
+	}
 	in, args, err := parseInvocation(args, os.Getwd)
 	if err != nil {
 		return reportError(stderr, overviewUsage, err)
