@@ -237,21 +237,14 @@ func applyInstructions(root *os.Root, project string, before instructionSnapshot
 	if before.info != nil {
 		tempMode = 0o600
 	}
-	file, err := root.OpenFile(tempName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, tempMode)
+	file, err := createInstructionTemp(root, tempName, tempMode, before.info != nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Remove(tempName) }()
-	var writeErr error
-	if before.info != nil {
-		preserve := before.info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
-		writeErr = file.Chmod(preserve)
-	}
+	_, writeErr := file.Write(after)
 	if writeErr == nil {
 		writeErr = preserveSetupPermissions(root, before.info, file)
-	}
-	if writeErr == nil {
-		_, writeErr = file.Write(after)
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
@@ -282,7 +275,8 @@ func preserveSetupPermissions(root *os.Root, expected fs.FileInfo, dest *os.File
 	if !os.SameFile(info, expected) || info.Mode() != expected.Mode() {
 		return errors.New("target changed while reading permissions")
 	}
-	if err := copyInstructionPermissions(source, dest); err != nil {
+	mode := expected.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	if err := copyInstructionPermissions(source, dest, mode); err != nil {
 		return fmt.Errorf("preserve target permissions: %w", err)
 	}
 	return nil

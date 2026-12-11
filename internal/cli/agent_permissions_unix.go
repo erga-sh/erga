@@ -3,11 +3,12 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
 	"syscall"
 )
 
-func copyInstructionPermissions(source, dest *os.File) error {
+func copyInstructionPermissions(source, dest *os.File, mode fs.FileMode) error {
 	var src, dst syscall.Stat_t
 	if err := syscall.Fstat(int(source.Fd()), &src); err != nil {
 		return err
@@ -19,6 +20,9 @@ func copyInstructionPermissions(source, dest *os.File) error {
 		if err := dest.Chown(int(src.Uid), int(src.Gid)); err != nil {
 			return err
 		}
+	}
+	if err := dest.Chmod(mode); err != nil {
+		return err
 	}
 	return copyInstructionACL(int(source.Fd()), int(dest.Fd()))
 }

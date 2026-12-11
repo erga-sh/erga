@@ -2,6 +2,11 @@
 
 package cli
 
-import "os"
+import (
+	"io/fs"
+	"os"
+)
 
-func copyInstructionPermissions(_, _ *os.File) error { return nil }
+func copyInstructionPermissions(_ *os.File, dest *os.File, mode fs.FileMode) error {
+	return dest.Chmod(mode)
+}
