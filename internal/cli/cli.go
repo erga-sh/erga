@@ -76,6 +76,12 @@ func init() {
 			run:     runStatus,
 		},
 		{
+			name:    "session",
+			summary: "manage captured sessions",
+			usage:   "erga session rm <id> [--json]",
+			run:     runSessionCommand,
+		},
+		{
 			name:    "version",
 			summary: "print the erga version",
 			usage:   "erga version [--json]",

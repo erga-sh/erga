@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,21 @@ func TestSessionRevisionsAndRemoval(t *testing.T) {
 	if pending, err := repo.PendingSessions(ctx, secondTask.ID); err != nil || len(pending) != 0 {
 		t.Fatalf("unchanged capture requeued a link: %+v, %v", pending, err)
 	}
+	// Queue a newer revision on the second task while the first task still
+	// has its original pending revision.
+	capture(t, repo, "revision after commit")
+	survivor, err := repo.CaptureSession(ctx, "codex", "other-run", false, normalize(repo.Root(), "separate session", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, taskID := range []string{firstTask.ID, secondTask.ID} {
+		pending, err := repo.PendingSessions(ctx, taskID)
+		if err != nil || len(pending) == 0 || !slices.ContainsFunc(pending, func(info SessionInfo) bool {
+			return info.ID == first.ID
+		}) {
+			t.Fatalf("session not queued on %s: %+v, %v", taskID, pending, err)
+		}
+	}
 	if err := repo.RemoveSession(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +144,20 @@ func TestSessionRevisionsAndRemoval(t *testing.T) {
 	if pending, err := repo.PendingSessions(ctx, firstTask.ID); err != nil || len(pending) != 0 {
 		t.Fatalf("removed session still pending: %+v, %v", pending, err)
 	}
+	if pending, err := repo.PendingSessions(ctx, secondTask.ID); err != nil || len(pending) != 1 || pending[0].ID != survivor.ID {
+		t.Fatalf("remaining pending sessions: %+v, %v", pending, err)
+	}
+	if entries, err := repo.ListSessions(ctx); err != nil || len(entries) != 1 || entries[0].ID != survivor.ID {
+		t.Fatalf("remaining catalog entries: %+v, %v", entries, err)
+	}
+	if err := repo.ReadSession(ctx, first.ID, "", checkText); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("reading removed session: %v", err)
+	}
 	if recaptured := capture(t, repo, privateText); recaptured.ID == first.ID {
 		t.Fatal("removed id was reused")
+	}
+	if historical, err := repo.Store().Commit(ctx, commit.ID); err != nil || !slices.Equal(historical.Metadata.Sessions, []string{first.ID}) {
+		t.Fatalf("historical links changed: %+v, %v", historical, err)
 	}
 }
 
@@ -165,6 +193,12 @@ func TestSessionRawOptIn(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(sessionDir, "raw", entries[0].Name())); !bytes.Equal(got, raw) {
 		t.Fatal("raw bytes changed")
+	}
+	if err := repo.RemoveSession(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(sessionDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("local normalized and raw storage remains: %v", err)
 	}
 	after, err := os.Stat(source)
 	if err != nil || !before.ModTime().Equal(after.ModTime()) || !bytes.Equal(readFile(t, source), raw) {

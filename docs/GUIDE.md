@@ -512,6 +512,17 @@ dd9a39f tests added, task done
 88c9502 describe the task
 ```
 
+## remove a local session: `erga session rm`
+
+run `erga session rm <id>` to remove that session's local normalized contents,
+any retained raw copy, and its pending links on every task. use `--json` for
+a result with `id` and `removed`. an id that is already absent exits 1.
+
+existing commit trailers still refer to the old id. the vendor transcript stays
+in place, so a later capture of the same vendor run creates a new erga id.
+deletion removes local files. backups, snapshots, and copies elsewhere may still
+hold the bytes. see the [removal specification](../spec/CLI.md#erga-session-rm-id---json).
+
 ## what comes next
 
-M1 covers a single task in a local repository. agent adapters and sessions (M2), `handoff` and portable capsules (M3), multiple tasks, branches, and recovery (M4), and remotes (M5) are planned. they are not available yet. see the [roadmap](ROADMAP.md).
+M1 covers a single task in a local repository. agent adapters and sessions are part of M2. later milestones cover `handoff` and portable capsules (M3), multiple tasks, branches, and recovery (M4), and remotes (M5). see the [roadmap](ROADMAP.md).
