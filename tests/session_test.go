@@ -39,7 +39,7 @@ func TestSessionCommandUsage(t *testing.T) {
 	r.wantStderr(t, "repository")
 	r = erga(t, "help", "session")
 	r.wantCode(t, 0)
-	r.wantStdout(t, "session list", "session show")
+	r.wantStdout(t, "session list", "session show", "session rm")
 	r.wantStderr(t)
 }
 

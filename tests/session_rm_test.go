@@ -69,3 +69,42 @@ func TestSessionRemovePreservesGitAndWorkTree(t *testing.T) {
 		t.Fatal("removal changed the index or work tree")
 	}
 }
+
+func TestSessionRemoveAcrossReaders(t *testing.T) {
+	f := newStatusFixture(t, true)
+	linked := f.session(t, 1, "1", "test", true)
+	f.add(t, "-A")
+	f.commit(t, "record the session").wantCode(t, 0)
+	missing := f.session(t, 2, "1", "test", true)
+	kept := f.session(t, 3, "1", "test", true)
+	f.dropRevision(t, missing)
+	f.wantPending(t, 1, missing.ID)
+
+	for _, id := range []string{linked.ID, missing.ID} {
+		ergaWith(t, f.opts, "session", "rm", id).wantCode(t, 0)
+	}
+
+	list := ergaWith(t, f.opts, "session", "list")
+	list.wantCode(t, 0)
+	list.wantStdout(t, kept.ID)
+	for _, id := range []string{linked.ID, missing.ID} {
+		if strings.Contains(list.stdout, id) {
+			list.errorf(t, "session list still shows %s", id)
+		}
+		for _, args := range [][]string{{"session", "show", id}, {"session", "show", "--json", id}} {
+			r := ergaWith(t, f.opts, args...)
+			r.wantCode(t, 1)
+			r.wantStdout(t)
+			r.wantStderr(t, "not found")
+		}
+	}
+
+	marker := "session: " + linked.ID + " (contents missing)"
+	for _, args := range [][]string{{"log"}, {"show"}} {
+		r := ergaWith(t, f.opts, args...)
+		r.wantCode(t, 0)
+		r.wantStderr(t)
+		r.wantStdout(t, marker)
+	}
+	f.wantPending(t, 1)
+}

@@ -5,22 +5,7 @@ import (
 	"fmt"
 
 	"github.com/erga-sh/erga/internal/repository"
-	"github.com/spf13/pflag"
 )
-
-func runSessionCommand(in invocation, args []string) error {
-	if len(args) == 0 {
-		return usageError("session requires a subcommand")
-	}
-	switch args[0] {
-	case "-h", "--help":
-		return pflag.ErrHelp
-	case "rm":
-		return runSessionRemove(in, args[1:])
-	default:
-		return usageError(fmt.Sprintf("unknown session subcommand %q", args[0]))
-	}
-}
 
 func runSessionRemove(in invocation, args []string) error {
 	flags := newCommandFlags("session rm")

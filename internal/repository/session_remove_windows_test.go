@@ -3,7 +3,6 @@ package repository
 import (
 	"bytes"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -15,10 +14,11 @@ func TestRemoveSessionRetriesAfterWindowsSharingViolation(t *testing.T) {
 	dir := filepath.Join(repo.Dir(), "sessions")
 	catalogPath := filepath.Join(dir, sessionCatalogName)
 	before := readFile(t, catalogPath)
-	// Go opens files on Windows without FILE_SHARE_DELETE.
-	f, err := os.Open(sessionRevisionPath(dir, stored.ID, stored.Revision, false))
-	if err != nil {
-		t.Fatal(err)
+	// A concurrent session show holds the revision through OpenSession. Go
+	// opens files on Windows without FILE_SHARE_DELETE.
+	_, f, err := repo.OpenSession(ctx, stored.ID, "")
+	if err != nil || f == nil {
+		t.Fatalf("open session: %v", err)
 	}
 	_, err = repo.RemoveSession(ctx, stored.ID)
 	if closeErr := f.Close(); closeErr != nil {

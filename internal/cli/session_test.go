@@ -265,7 +265,7 @@ func TestSessionListAndShow(t *testing.T) {
 		t.Fatalf("missing json = %+v header %s", missing, missing.Header)
 	}
 
-	if err := repo.RemoveSession(t.Context(), unknown.ID); err != nil {
+	if _, err := repo.RemoveSession(t.Context(), unknown.ID); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, stderr = run("session", "list", "--json")
