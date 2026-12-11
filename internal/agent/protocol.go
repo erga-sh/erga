@@ -143,16 +143,25 @@ func findProtocol(data []byte) (protocolSection, error) {
 }
 
 type codeFence struct {
-	line, width, quoteDepth, listIndent int
-	kind                                byte
+	line, width, listIndent int
+	quoteIndents            []int
+	kind                    byte
 }
 
 // Recognize CommonMark fence delimiters. Container prefixes are stripped
 // locally, but a disappearing container never implicitly closes a fence.
 func (f *codeFence) scan(line string, lineNumber int) {
-	trimmed, quoteDepth, indentation := fencePrefix(line, f.line == 0)
-	if f.line != 0 && (quoteDepth != f.quoteDepth || indentation < f.listIndent || indentation > f.listIndent+3) {
-		return
+	trimmed, quoteIndents, indentation := fencePrefix(line, f.line == 0)
+	if f.line != 0 {
+		if len(quoteIndents) != len(f.quoteIndents) || indentation < f.listIndent || indentation > f.listIndent+3 {
+			return
+		}
+		for i, spaces := range quoteIndents {
+			listIndent := f.quoteIndents[i]
+			if spaces < listIndent || spaces > listIndent+3 {
+				return
+			}
+		}
 	}
 	if trimmed == "" || (trimmed[0] != '`' && trimmed[0] != '~') {
 		return
@@ -168,11 +177,11 @@ func (f *codeFence) scan(line string, lineNumber int) {
 			*f = codeFence{}
 		}
 	} else if kind != '`' || !strings.ContainsRune(tail, '`') {
-		*f = codeFence{line: lineNumber, width: width, kind: kind, quoteDepth: quoteDepth, listIndent: indentation}
+		*f = codeFence{line: lineNumber, width: width, kind: kind, quoteIndents: quoteIndents, listIndent: indentation}
 	}
 }
 
-func fencePrefix(line string, opening bool) (text string, quotes, indent int) {
+func fencePrefix(line string, opening bool) (text string, quotes []int, indent int) {
 	for {
 		trimmed := strings.TrimLeft(line, " ")
 		spaces := len(line) - len(trimmed)
@@ -185,9 +194,10 @@ func fencePrefix(line string, opening bool) (text string, quotes, indent int) {
 				line = line[1:]
 			}
 			if !opening {
-				indent += spaces
+				indent = spaces
 			}
-			quotes++
+			quotes = append(quotes, indent)
+			indent = 0
 			continue
 		}
 		if !opening {

@@ -43,3 +43,21 @@ func TestApplyInstructionsPreservesACL(t *testing.T) {
 		t.Fatalf("ACL = %s, want %s", got, want)
 	}
 }
+
+func TestInstructionOwnerMustMatch(t *testing.T) {
+	t.Parallel()
+	original, err := windows.SecurityDescriptorFromString("O:SY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := windows.SecurityDescriptorFromString("O:BA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInstructionOwner(original, replacement); err == nil {
+		t.Fatal("accepted a replacement with a different owner")
+	}
+	if err := checkInstructionOwner(original, original); err != nil {
+		t.Fatalf("rejected a matching owner: %v", err)
+	}
+}

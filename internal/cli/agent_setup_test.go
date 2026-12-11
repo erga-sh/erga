@@ -74,3 +74,34 @@ func TestAgentSetupTerminalAnswers(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishNewInstructionsDoesNotReplace(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	const temp = ".erga-setup-test"
+	if err := root.WriteFile(temp, []byte("proposed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(genericInstructions, []byte("concurrent edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishNewInstructions(root, temp, []byte("proposed"), 0o600); err == nil {
+		t.Fatal("publication overwrote a newly created target")
+	}
+	if got, err := root.ReadFile(genericInstructions); err != nil || string(got) != "concurrent edit" {
+		t.Fatalf("target = %q, error = %v", got, err)
+	}
+	if err := root.Remove(genericInstructions); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishNewInstructions(root, temp, []byte("proposed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := root.ReadFile(genericInstructions); err != nil || string(got) != "proposed" {
+		t.Fatalf("target = %q, error = %v", got, err)
+	}
+}

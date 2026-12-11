@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/erga-sh/erga/internal/agent"
 	"github.com/erga-sh/erga/internal/code"
@@ -254,9 +255,43 @@ func applyInstructions(root *os.Root, project string, before instructionSnapshot
 		return err
 	}
 	if before.info == nil {
-		return root.Link(tempName, genericInstructions)
+		return publishNewInstructions(root, tempName, after, mode)
 	}
 	return root.Rename(tempName, genericInstructions)
+}
+
+func publishNewInstructions(root *os.Root, name string, data []byte, mode fs.FileMode) error {
+	err := renameNewInstructions(root, name)
+	if !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	err = root.Link(name, genericInstructions)
+	if !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) && !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	return writeNewInstructions(root, data, mode)
+}
+
+// Some filesystems (including exFAT on macOS) provide neither exclusive
+// rename nor hard links. O_EXCL still guarantees that a concurrent create
+// cannot be overwritten. Remove our file if writing it fails.
+func writeNewInstructions(root *os.Root, data []byte, mode fs.FileMode) error {
+	file, err := root.OpenFile(genericInstructions, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	info, statErr := file.Stat()
+	if statErr != nil {
+		return errors.Join(statErr, file.Close())
+	}
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		if current, statErr := root.Lstat(genericInstructions); statErr == nil && os.SameFile(info, current) {
+			return errors.Join(err, root.Remove(genericInstructions))
+		}
+		return err
+	}
+	return nil
 }
 
 func preserveSetupPermissions(root *os.Root, expected fs.FileInfo, dest *os.File) error {

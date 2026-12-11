@@ -14,19 +14,29 @@ func createInstructionTemp(root *os.Root, name string, mode fs.FileMode, replaci
 	if !replacing {
 		return root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	}
-	// The relative NT open must receive one literal filename, never a path
-	// or an alternate data stream.
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `\/: `) {
-		return nil, fmt.Errorf("invalid replacement filename %q", name)
-	}
+	// File.Chmod reads the existing attributes before changing them.
+	const access = windows.FILE_GENERIC_WRITE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.WRITE_DAC
 	dir, err := root.Open(".")
 	if err != nil {
-		return nil, fmt.Errorf("open replacement directory: %w", err)
+		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
+	handle, err := openInstructionTemp(dir, name, access, windows.FILE_CREATE)
+	if err != nil {
+		return nil, fmt.Errorf("create replacement with ACL access: %w", err)
+	}
+	return os.NewFile(uintptr(handle), name), nil
+}
+
+func openInstructionTemp(dir *os.File, name string, access, disposition uint32) (windows.Handle, error) {
+	// This open is relative to the pinned directory and cannot traverse
+	// reparse points, subdirectories, or alternate data streams.
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `\/: `) {
+		return windows.InvalidHandle, fmt.Errorf("invalid replacement filename %q", name)
+	}
 	filename, err := windows.NewNTUnicodeString(name)
 	if err != nil {
-		return nil, err
+		return windows.InvalidHandle, err
 	}
 	attrs := windows.OBJECT_ATTRIBUTES{
 		RootDirectory: windows.Handle(dir.Fd()),
@@ -35,24 +45,55 @@ func createInstructionTemp(root *os.Root, name string, mode fs.FileMode, replaci
 	}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	var handle windows.Handle
-	// File.Chmod reads the existing attributes before changing them.
-	const access = windows.FILE_GENERIC_WRITE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.WRITE_DAC
-	err = windows.NtCreateFile(&handle, access,
+	err = windows.NtCreateFile(&handle, access|windows.SYNCHRONIZE,
 		&attrs, &windows.IO_STATUS_BLOCK{}, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+		disposition, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	return handle, err
+}
+
+func renameNewInstructions(root *os.Root, name string) error {
+	dir, err := root.Open(".")
 	if err != nil {
-		return nil, fmt.Errorf("create replacement with ACL access: %w", err)
+		return err
 	}
-	return os.NewFile(uintptr(handle), name), nil
+	defer func() { _ = dir.Close() }()
+	handle, err := openInstructionTemp(dir, name, windows.DELETE, windows.FILE_OPEN)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(handle) }()
+	// FILE_RENAME_INFORMATION with ReplaceIfExists set to false. The
+	// destination is a basename relative to the same pinned directory.
+	var info struct {
+		ReplaceIfExists uint32
+		RootDirectory   windows.Handle
+		FileNameLength  uint32
+		FileName        [len(genericInstructions)]uint16
+	}
+	info.RootDirectory = windows.Handle(dir.Fd())
+	info.FileNameLength = uint32(len(info.FileName) * 2)
+	for i := range info.FileName {
+		info.FileName[i] = uint16(genericInstructions[i])
+	}
+	return windows.NtSetInformationFile(handle, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Offsetof(info.FileName))+info.FileNameLength, windows.FileRenameInformation)
 }
 
 func copyInstructionPermissions(source, dest *os.File, mode fs.FileMode) error {
 	const object = windows.SE_FILE_OBJECT
 	const dacl = windows.DACL_SECURITY_INFORMATION
-	sd, err := windows.GetSecurityInfo(windows.Handle(source.Fd()), object, dacl)
+	const owner = windows.OWNER_SECURITY_INFORMATION
+	sd, err := windows.GetSecurityInfo(windows.Handle(source.Fd()), object, dacl|owner)
 	if err != nil {
 		return fmt.Errorf("read source DACL: %w", err)
+	}
+	dst, err := windows.GetSecurityInfo(windows.Handle(dest.Fd()), object, owner)
+	if err != nil {
+		return fmt.Errorf("read replacement owner: %w", err)
+	}
+	if err := checkInstructionOwner(sd, dst); err != nil {
+		return err
 	}
 	acl, _, err := sd.DACL()
 	if err != nil {
@@ -71,6 +112,21 @@ func copyInstructionPermissions(source, dest *os.File, mode fs.FileMode) error {
 	}
 	if err := windows.SetSecurityInfo(windows.Handle(dest.Fd()), object, mask, nil, nil, acl, nil); err != nil {
 		return fmt.Errorf("write replacement DACL: %w", err)
+	}
+	return nil
+}
+
+func checkInstructionOwner(source, dest *windows.SECURITY_DESCRIPTOR) error {
+	before, _, err := source.Owner()
+	if err != nil {
+		return fmt.Errorf("read source owner: %w", err)
+	}
+	after, _, err := dest.Owner()
+	if err != nil {
+		return fmt.Errorf("read replacement owner: %w", err)
+	}
+	if before == nil || after == nil || !before.Equals(after) {
+		return fmt.Errorf("replacement would change the target owner")
 	}
 	return nil
 }

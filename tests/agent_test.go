@@ -226,7 +226,7 @@ func TestAgentSetupFences(t *testing.T) {
 			}
 		}
 	}
-	for _, body := range []string{"```text\n~~~\n```` \t\n", "   ~~~info\n  ~~~\n", "12. ~~~\n     ~~~\n", "> - ~~~\n>   ~~~\n", "- > ~~~\n  > ~~~\n", "```bad`info\n"} {
+	for _, body := range []string{"```text\n~~~\n```` \t\n", "   ~~~info\n  ~~~\n", "12. ~~~\n     ~~~\n", "> - ~~~\n>   ~~~\n", "   > ~~~\n   >  ~~~\n", "   > - ~~~\n   >   ~~~\n", "- > ~~~\n  > ~~~\n", "```bad`info\n"} {
 		writeFixture(t, path, body)
 		setupAgent(t, opts, "--yes").wantCode(t, 0)
 		if got := readFixture(t, path); got != body+protocolSeparator+"\n"+specifiedProtocol(t) {
