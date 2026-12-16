@@ -54,6 +54,9 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 	case errors.Is(err, agent.ErrNotSupported):
 		return errors.New("adapter does not support capture")
 	case err != nil:
+		if diagnostic := transcriptDiagnostic(adapter.Name(), err); diagnostic != nil {
+			return diagnostic
+		}
 		return errors.New("could not list adapter sessions")
 	}
 	ref, err := selectCaptureSession(refs, *vendorID)
@@ -123,6 +126,8 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 			sourceErr = err
 		case errors.Is(err, agent.ErrNotSupported):
 			sourceErr = agent.ErrNotSupported
+		default:
+			sourceErr = transcriptDiagnostic(adapter.Name(), err)
 		}
 		return err
 	})
@@ -130,4 +135,15 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 		return result, sourceErr
 	}
 	return result, err
+}
+
+func transcriptDiagnostic(adapter string, err error) error {
+	for _, class := range [...]error{
+		agent.ErrTranscriptFormat, agent.ErrTranscriptOrigin, agent.ErrTranscriptRecord, agent.ErrTranscriptLimit,
+	} {
+		if errors.Is(err, class) {
+			return fmt.Errorf("%s: %w", adapter, class)
+		}
+	}
+	return nil
 }

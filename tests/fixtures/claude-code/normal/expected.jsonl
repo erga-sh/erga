@@ -1,0 +1,10 @@
+{"agent":"claude-code","agent_version":"2.1.332","id":"s_01JD6X4A1B2C3D4E5F6G7H8J9K","model":"example-model","project":"PROJECT","started_at":"2026-12-01T09:00:00Z","type":"session","vendor_format":"claude-code-jsonl/1","vendor_session_id":"10000000-0000-4000-8000-000000000001","version":"0.1"}
+{"kind":"message","role":"user","seq":1,"text":"demo prompt","time":"2026-12-01T09:00:00Z","type":"event"}
+{"kind":"message","role":"assistant","seq":2,"text":"demo response","time":"2026-12-01T09:00:00Z","type":"event"}
+{"kind":"tool_call","role":"assistant","seq":3,"time":"2026-12-01T09:00:00Z","tool":{"input":{"z":4,"a":"value"},"name":"Example"},"type":"event"}
+{"input_tokens":7,"kind":"usage","output_tokens":9,"seq":4,"time":"2026-12-01T09:00:00Z","type":"event"}
+{"kind":"message","role":"assistant","seq":5,"text":"second block","time":"2026-12-01T09:00:00Z","type":"event"}
+{"kind":"tool_result","seq":6,"time":"2026-12-01T09:00:00Z","tool":{"error":true,"name":"Example","output":"[{\"text\":\"inline\",\"type\":\"text\"}]"},"type":"event"}
+{"kind":"tool_call","role":"assistant","seq":7,"time":"2026-12-01T09:00:00Z","tool":{"input":{},"name":"Long"},"type":"event"}
+{"kind":"tool_call","role":"assistant","seq":8,"time":"2026-12-01T09:00:00Z","tool":{"input":{},"name":"Spill"},"type":"event"}
+{"kind":"tool_result","seq":9,"time":"2026-12-01T09:00:00Z","tool":{"error":false,"name":"Long","output":"UTF8_LIMIT_EXPECTED"},"truncated":true,"type":"event"}

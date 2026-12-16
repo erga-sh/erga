@@ -47,7 +47,9 @@ func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.Sessi
 	}
 	snapshot := io.NewSectionReader(f, 0, opened.Size())
 	source := &captureSourceReader{ctx: ctx, snapshot: snapshot, raw: raw}
-	adapterErr := adapter.Capture(ctx, ref, id, source, normalized)
+	openedRef := ref
+	openedRef.Source = filepath.Join(root.path, rel)
+	adapterErr := adapter.Capture(ctx, openedRef, id, source, normalized)
 	if source.err != nil {
 		return source.err
 	}
@@ -155,6 +157,28 @@ type captureSourceReader struct {
 	snapshot *io.SectionReader
 	raw      io.Writer
 	err      error
+}
+
+// ReadAt lets an adapter inspect metadata in the same bounded snapshot before
+// emitting its header. Raw retention is tied to the sequential pass.
+func (r *captureSourceReader) ReadAt(p []byte, offset int64) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	if err := r.ctx.Err(); err != nil {
+		r.err = err
+		return 0, err
+	}
+	n, err := r.snapshot.ReadAt(p, offset)
+	if errors.Is(err, io.EOF) && offset+int64(n) < r.snapshot.Size() {
+		r.err = errCaptureSourceChanged
+		return n, r.err
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = errCaptureSource
+		return n, r.err
+	}
+	return n, err
 }
 
 func (r *captureSourceReader) Read(p []byte) (int, error) {
