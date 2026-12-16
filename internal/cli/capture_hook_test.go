@@ -29,7 +29,7 @@ func TestHookCaptureDeadline(t *testing.T) {
 	}
 	ctx := t.Context()
 	err = repo.Locked(ctx, func(context.Context) error {
-		out, diagnostic, elapsed := invokeHookTest(registry, "{}",
+		out, diagnostic, elapsed := invokeHookTest(registry,
 			func(ctx context.Context, _, _ string, payload []byte) hookResult {
 				return captureHook(ctx, adapter, repo, payload)
 			})
@@ -61,7 +61,7 @@ func TestHookCaptureDeadline(t *testing.T) {
 		<-unwind
 		return normalize(ctx, ref, id, src, dst)
 	}
-	out, diagnostic, elapsed := invokeHookTest(registry, "{}",
+	out, diagnostic, elapsed := invokeHookTest(registry,
 		func(ctx context.Context, _, _ string, payload []byte) hookResult {
 			r := captureHook(ctx, adapter, repo, payload)
 			finished <- r
@@ -170,10 +170,22 @@ func TestHookCaptureResultsAndPrivacy(t *testing.T) {
 					return outsideRef, nil
 				}
 			}
-			stdout, stderr, _ := invokeHookTest(registry, test.input,
+			// Exercise results and redaction without coupling these assertions
+			// to runner speed. TestHookCaptureDeadline covers the time budgets.
+			updates := make(chan hookUpdate, 2)
+			update := doCaptureHook(t.Context(), []string{"capture", "--hook", "fake"},
+				strings.NewReader(test.input), registry, updates,
 				func(ctx context.Context, _, _ string, payload []byte) hookResult {
 					return captureHook(ctx, fake, repo, payload)
 				})
+			close(updates)
+			var state hookUpdate
+			for next := range updates {
+				state = next
+			}
+			var output, diagnostic bytes.Buffer
+			printCaptureHook(&output, &diagnostic, state.response, update.result)
+			stdout, stderr := output.String(), diagnostic.String()
 			if stdout != "{}\n" || strings.Contains(stdout+stderr, privateCaptureText) ||
 				(test.diagnostic == "" && stderr != "") || !strings.Contains(stderr, test.diagnostic) {
 				t.Fatalf("unexpected hook output %q, diagnostic %q", stdout, stderr)
@@ -211,11 +223,11 @@ func TestHookBadArgumentsKeepAdapterResponse(t *testing.T) {
 	}
 }
 
-func invokeHookTest(registry agent.Registry, payload string, worker func(context.Context, string, string, []byte) hookResult) (string, string, time.Duration) {
+func invokeHookTest(registry agent.Registry, worker func(context.Context, string, string, []byte) hookResult) (string, string, time.Duration) {
 	var stdout, stderr bytes.Buffer
 	started := time.Now()
 	runCaptureHook(started, []string{"capture", "--hook", "fake"},
-		strings.NewReader(payload), &stdout, &stderr, registry, worker)
+		strings.NewReader("{}"), &stdout, &stderr, registry, worker)
 	return stdout.String(), stderr.String(), time.Since(started)
 }
 
@@ -231,7 +243,7 @@ func TestHookUnopenableRepositoryKeepsAdapterResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr, _ := invokeHookTest(registry, "{}", func(context.Context, string, string, []byte) hookResult {
+	stdout, stderr, _ := invokeHookTest(registry, func(context.Context, string, string, []byte) hookResult {
 		t.Error("unopenable repository started the worker")
 		return hookWorkerFailed
 	})
@@ -250,7 +262,7 @@ func TestHookEmptyErgaDirectoryStaysSilent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr, _ := invokeHookTest(registry, "{}", func(context.Context, string, string, []byte) hookResult {
+	stdout, stderr, _ := invokeHookTest(registry, func(context.Context, string, string, []byte) hookResult {
 		t.Error("empty .erga directory started the worker")
 		return hookWorkerFailed
 	})
