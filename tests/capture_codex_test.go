@@ -94,3 +94,65 @@ func TestCaptureCodexCLI(t *testing.T) {
 		t.Fatalf("archive changed session id from %q to %q", id, got)
 	}
 }
+
+func TestCaptureCodexSelectsBeforeCheckingFormat(t *testing.T) {
+	f := newCommitFixture(t)
+	project, err := filepath.EvalSymlinks(f.opts.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectJSON, err := json.Marshal(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	f.opts.env = append(f.opts.env, "CODEX_HOME="+home)
+	const (
+		supported = "00000000-0000-4000-8000-000000000083"
+		old       = "00000000-0000-4000-8000-000000000084"
+		child     = "00000000-0000-4000-8000-000000000085"
+	)
+	dir := filepath.Join("sessions", "2026", "12", "05")
+	rollout := func(timestamp, id string) string { return "rollout-2026-12-05T" + timestamp + "-" + id + ".jsonl" }
+	read := func(name string) string {
+		t.Helper()
+		path := filepath.Join("fixtures", "codex", name, "source", dir, rollout("10-00-00", supported))
+		return strings.ReplaceAll(readFixture(t, path), `"@PROJECT@"`, string(projectJSON))
+	}
+	if err := os.MkdirAll(filepath.Join(home, dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(timestamp, id, data string) {
+		t.Helper()
+		writeCommitFixtureFile(t, filepath.Join(home, dir, rollout(timestamp, id)), []byte(data))
+	}
+	write("10-00-00", supported, read("metadata"))
+	oldData := strings.ReplaceAll(read("unsupported-writer"), supported, old)
+	write("09-00-00", old, strings.ReplaceAll(oldData, "T10:00:00Z", "T09:00:00Z"))
+	childData := strings.Replace(read("metadata"), `"id":"`+supported+`"`, `"id":"`+child+`"`, 1)
+	childData = strings.ReplaceAll(childData, "T10:00:00Z", "T08:00:00Z")
+	childData = strings.Replace(childData, `"source":"cli"`, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"`+supported+`"}}}`, 1)
+	write("08-00-00", child, childData)
+
+	capture := func(args ...string) result {
+		t.Helper()
+		return ergaWith(t, f.opts, append([]string{"capture", "--agent", "codex"}, args...)...)
+	}
+	capture("--latest").wantCode(t, 0)
+	capture("--session", supported).wantCode(t, 0)
+	for _, id := range []string{old, child} {
+		r := capture("--session", id)
+		r.wantCode(t, 1)
+		r.wantStderr(t, "unsupported codex rollout format")
+	}
+
+	if err := os.Remove(filepath.Join(home, dir, rollout("09-00-00", old))); err != nil {
+		t.Fatal(err)
+	}
+	write("11-00-00", old, strings.ReplaceAll(oldData, "T10:00:00Z", "T11:00:00Z"))
+	r := capture("--latest")
+	r.wantCode(t, 1)
+	r.wantStdout(t)
+	r.wantStderr(t, "unsupported codex rollout format")
+	capture("--session", supported).wantCode(t, 0)
+}

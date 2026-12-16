@@ -4,6 +4,7 @@ package codex
 import (
 	"bufio"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"io/fs"
@@ -154,6 +155,7 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 	}
 	defer func() { _ = root.Close() }()
 	var refs []agent.SessionRef
+	var unidentified error
 	seen := make(map[string]bool)
 	for _, subtree := range []string{"sessions", "archived_sessions"} {
 		info, err := root.Lstat(subtree)
@@ -188,22 +190,21 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 				return nil
 			}
 			rel := filepath.FromSlash(path)
-			meta, err := sourceMetadata(ctx, root, rel)
+			meta, err := sourceIdentity(ctx, root, rel)
 			if err != nil {
-				return err
-			}
-			if !filepath.IsAbs(meta.CWD) {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if unidentified == nil {
+					unidentified = err
+				}
 				return nil
 			}
 			origin, err := physicalDir(meta.CWD)
 			if err != nil || !within(project, origin) {
 				return nil
 			}
-			_, supported := rolloutPath(rel)
-			if !supported || !meta.supported() {
-				return errFormat
-			}
-			if !matchesFilename(rel, meta.ID) || seen[meta.ID] {
+			if seen[meta.ID] {
 				return errSource
 			}
 			seen[meta.ID] = true
@@ -213,6 +214,9 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 		if err != nil {
 			return nil, err
 		}
+	}
+	if len(refs) == 0 && unidentified != nil {
+		return nil, unidentified
 	}
 	slices.SortFunc(refs, func(a, b agent.SessionRef) int {
 		if !a.StartedAt.Equal(b.StartedAt) {
@@ -227,29 +231,51 @@ func matchesFilename(path, id string) bool {
 	return strings.HasSuffix(filepath.Base(path), "-"+id+".jsonl")
 }
 
-func sourceMetadata(ctx context.Context, root *os.Root, rel string) (metadata, error) {
+// sourceIdentity reads only the fields needed for association and ordering.
+// In particular, future and child rollouts can have a different source shape.
+func sourceIdentity(ctx context.Context, root *os.Root, rel string) (metadataIdentity, error) {
+	line, err := sourceHeader(ctx, root, rel)
+	if err != nil {
+		return metadataIdentity{}, err
+	}
+	var e struct {
+		Type    string         `json:"type"`
+		Payload jsontext.Value `json:"payload"`
+	}
+	var identity metadataIdentity
+	if decode(line, &e) != nil || e.Type != "session_meta" || e.Payload.Kind() != '{' ||
+		decode(e.Payload, &identity) != nil || !uuidRE.MatchString(identity.ID) || !filepath.IsAbs(identity.CWD) {
+		return metadataIdentity{}, errRollout
+	}
+	if _, err := parseTime(identity.Started); err != nil {
+		return metadataIdentity{}, errRollout
+	}
+	return identity, nil
+}
+
+func sourceHeader(ctx context.Context, root *os.Root, rel string) ([]byte, error) {
 	before, err := root.Lstat(rel)
 	if err != nil || !before.Mode().IsRegular() {
-		return metadata{}, errSource
+		return nil, errSource
 	}
 	f, err := root.OpenFile(rel, readFlags, 0)
 	if err != nil {
-		return metadata{}, errSource
+		return nil, errSource
 	}
 	defer func() { _ = f.Close() }()
 	after, err := f.Stat()
 	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
-		return metadata{}, errSource
+		return nil, errSource
 	}
-	m, err := readMetadata(ctx, bufio.NewReader(f))
+	line, err := readMetadataLine(ctx, bufio.NewReader(f))
 	if err != nil {
-		return metadata{}, err
+		return nil, err
 	}
 	current, err := root.Lstat(rel)
 	if err != nil || !os.SameFile(after, current) {
-		return metadata{}, errSource
+		return nil, errSource
 	}
-	return m, nil
+	return line, nil
 }
 
 // SnapshotSource restricts reopening to the supported store layout.

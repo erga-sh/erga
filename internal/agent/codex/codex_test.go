@@ -110,7 +110,6 @@ func prepareFixture(t *testing.T, name string) agenttest.Suite {
 			t.Fatal("unknown expected error")
 		}
 		f.ExpectedError = errFormat
-		s.DiscoveryError = errFormat
 	} else {
 		f.Expected = replaceProject(bytes.ReplaceAll(readFixture(t, filepath.Join(base, "expected.jsonl")), []byte("\r\n"), []byte("\n")), project)
 		f.UnknownFieldSource = append([]byte(`{"extra_field":"ignored",`), data[1:]...)
@@ -250,7 +249,19 @@ func TestDiscoveryRejectsUnsupportedRollouts(t *testing.T) {
 				t.Fatal(err)
 			}
 			refs, err := s.Adapter.Sessions(t.Context(), s.Project)
-			if !errors.Is(err, test.want) || len(refs) != 0 {
+			if errors.Is(test.want, errFormat) {
+				if err != nil || len(refs) != 1 {
+					t.Fatalf("Sessions returned %d refs, error %v", len(refs), err)
+				}
+				ref := refs[0]
+				_, _, err = (Adapter{}).SnapshotSource(ref)
+				if err == nil {
+					err = s.Adapter.Capture(t.Context(), ref, fixtureID, bytes.NewReader(source), new(bytes.Buffer))
+				}
+				if !errors.Is(err, errFormat) {
+					t.Fatalf("selected unsupported source returned %v", err)
+				}
+			} else if !errors.Is(err, test.want) || len(refs) != 0 {
 				t.Fatalf("Sessions returned %d refs, error %v, want %v", len(refs), err, test.want)
 			}
 		})

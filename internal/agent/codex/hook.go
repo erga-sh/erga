@@ -70,7 +70,11 @@ func (Adapter) ResolveHook(ctx context.Context, project string, data []byte) (ag
 		return agent.SessionRef{}, errStore
 	}
 	defer func() { _ = root.Close() }()
-	meta, err := sourceMetadata(ctx, root, rel)
+	line, err := sourceHeader(ctx, root, rel)
+	if err != nil {
+		return agent.SessionRef{}, err
+	}
+	meta, err := parseMetadata(line)
 	if err != nil {
 		return agent.SessionRef{}, err
 	}

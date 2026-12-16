@@ -30,12 +30,16 @@ type envelope struct {
 	Ordinal   *uint64        `json:"ordinal"`
 }
 
+type metadataIdentity struct {
+	ID      string `json:"id"`
+	CWD     string `json:"cwd"`
+	Started string `json:"timestamp"`
+}
+
 type metadata struct {
-	ID           string         `json:"id"`
+	metadataIdentity
 	SessionID    string         `json:"session_id"`
-	CWD          string         `json:"cwd"`
-	Started      string         `json:"timestamp"`
-	Source       string         `json:"source"`
+	Source       jsontext.Value `json:"source"`
 	Version      string         `json:"cli_version"`
 	Mode         string         `json:"history_mode"`
 	ForkedFrom   jsontext.Value `json:"forked_from_id"`
@@ -48,13 +52,14 @@ type metadata struct {
 
 func (m metadata) supported() bool {
 	_, err := parseTime(m.Started)
+	var source string
 	return uuidRE.MatchString(m.ID) && m.ID == m.SessionID && filepath.IsAbs(m.CWD) &&
-		err == nil && (m.Source == "cli" || m.Source == "exec") && m.Version == release &&
+		err == nil && decode(m.Source, &source) == nil && (source == "cli" || source == "exec") && m.Version == release &&
 		(m.Mode == "legacy" || m.Mode == "paginated") &&
 		absent(m.ForkedFrom) && absent(m.HistoryBase) && absent(m.ForkOrdinal) && absent(m.ParentID) && !m.Attached && absent(m.ChildOrdinal)
 }
 
-func (m metadata) ref(project, path string) agent.SessionRef {
+func (m metadataIdentity) ref(project, path string) agent.SessionRef {
 	started, _ := parseTime(m.Started)
 	return agent.SessionRef{Key: m.ID, VendorID: m.ID, Project: project, Source: path, StartedAt: started}
 }
@@ -108,14 +113,15 @@ func readLine(ctx context.Context, reader *bufio.Reader, limit int) ([]byte, err
 	}
 }
 
-func readMetadata(ctx context.Context, reader *bufio.Reader) (metadata, error) {
+func readMetadataLine(ctx context.Context, reader *bufio.Reader) ([]byte, error) {
 	line, err := readLine(ctx, reader, maxRecord)
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			err = errRollout
-		}
-		return metadata{}, err
+	if errors.Is(err, io.EOF) {
+		return nil, errRollout
 	}
+	return line, err
+}
+
+func parseMetadata(line []byte) (metadata, error) {
 	e, err := decodeEnvelope(line)
 	if err != nil || e.Type != "session_meta" {
 		return metadata{}, errRollout
@@ -160,7 +166,11 @@ func validTail(tail []byte) bool {
 // Capture normalizes a bounded rollout supplied by the core.
 func (Adapter) Capture(ctx context.Context, ref agent.SessionRef, id string, source io.Reader, normalized io.Writer) error {
 	r := bufio.NewReader(source)
-	m, err := readMetadata(ctx, r)
+	line, err := readMetadataLine(ctx, r)
+	if err != nil {
+		return err
+	}
+	m, err := parseMetadata(line)
 	if err != nil {
 		return err
 	}
@@ -169,7 +179,7 @@ func (Adapter) Capture(ctx context.Context, ref agent.SessionRef, id string, sou
 	}
 	origin, err := physicalDir(m.CWD)
 	started, _ := parseTime(m.Started)
-	if err != nil || !samePath(origin, ref.Project) || m.ID != ref.VendorID || m.ID != ref.Key || !started.Equal(ref.StartedAt) {
+	if err != nil || !samePath(origin, ref.Project) || m.ID != ref.VendorID || m.ID != ref.Key || !started.Equal(ref.StartedAt) || !matchesFilename(ref.Source, m.ID) {
 		return errSource
 	}
 	archived := filepath.Base(filepath.Dir(ref.Source)) == "archived_sessions"
@@ -189,7 +199,7 @@ func (Adapter) Capture(ctx context.Context, ref agent.SessionRef, id string, sou
 		return err
 	}
 	n := normalizer{writer: w, mode: m.Mode, thread: m.ID, calls: make(map[string]string), responses: make(map[string]bool)}
-	line := first
+	line = first
 	for readErr == nil {
 		e, err := decodeEnvelope(line)
 		if err != nil {
