@@ -156,7 +156,6 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 	defer func() { _ = root.Close() }()
 	var refs []agent.SessionRef
 	var unidentified error
-	seen := make(map[string]bool)
 	for _, subtree := range []string{"sessions", "archived_sessions"} {
 		info, err := root.Lstat(subtree)
 		if errors.Is(err, os.ErrNotExist) {
@@ -204,10 +203,6 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 			if err != nil || !within(project, origin) {
 				return nil
 			}
-			if seen[meta.ID] {
-				return errSource
-			}
-			seen[meta.ID] = true
 			refs = append(refs, meta.ref(origin, filepath.Join(home, rel)))
 			return nil
 		})

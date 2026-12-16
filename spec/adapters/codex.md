@@ -123,7 +123,11 @@ path on disk, the date, archive status, or task. missing or ambiguous identity
 fails capture. `Sessions` returns only project matches in contract order, using
 the metadata start time. when validated metadata identifies a matching run but
 the selected source profile is unsupported, report the format error.
-`--latest` must not silently fall back to an older run. [hook input fields][hook-input] · [App Server
+`--latest` takes the newest run that passes the repository and work-tree
+association checks, and capture repeats those checks under the lock. a UUID
+recorded in more than one rollout is ambiguous only when it is the selected
+run; other runs stay selectable. `--latest` must not silently fall back to an
+older run. [hook input fields][hook-input] · [App Server
 lifecycle][app-server] · [tagged metadata][events]
 
 the tagged writer appends newline-terminated records and flushes them. an
@@ -243,7 +247,7 @@ the reset's embedded history.
 | --- | --- |
 | `message` | in legacy history, `event_msg` payload types `user_message` and `agent_message` supply `message` text and the corresponding user or assistant role. in paginated history, `event_msg` with payload type `item_completed` and `item.type` of `UserMessage` or `AgentMessage` supplies the text content items (type `text` or `Text`, respectively). join text parts with LF in order. skip non-text-only items and duplicate model-facing `response_item` messages. emit no system messages because stored model context can include instruction and harness material. [persistence policy][policy] · [turn items][items] · [user input types][user-input] |
 | `tool_call` | `response_item` payload `function_call` or `custom_tool_call`. use `name` and decode the JSON string in `arguments` for function calls. keep a freeform custom call's `input` as a JSON string. match a later result by `call_id` using correlation state capped by the snapshot byte limit. release matched entries. [response item definitions][models] |
-| `tool_result` | `response_item` payload `function_call_output` or `custom_tool_call_output`. use the matching call's name and the output string, or join `input_text` parts of a structured output with LF. omit other media. use the result's recorded name if no call matches, and skip when no name is available. omit `tool.error` when the wire result has no explicit success flag. apply the contract's UTF-8 truncation rule and `truncated` marker. skip duplicate display events. [response item definitions][models] |
+| `tool_result` | `response_item` payload `function_call_output` or `custom_tool_call_output`. use the matching call's name and the output string, or join `input_text` parts of a structured output with LF. omit other media. a function result may omit `call_id`. use the result's recorded name if no call matches or the id is absent. skip when no name is available. omit `tool.error` when the wire result has no explicit success flag. apply the contract's UTF-8 truncation rule and `truncated` marker. skip duplicate display events. [response item definitions][models] |
 | `file_change` | use successful legacy `event_msg/patch_apply_end` (`success: true`) or paginated `event_msg/item_completed` with `item.type: "FileChange"` and `status: "completed"`. sort `changes` keys by byte order. map `add`, `update`, `delete` to `create`, `edit`, `delete`. when an update has a different `move_path`, emit delete at the old path then create at the new path. paths are inert labels. omit patches, contents, failed changes, and writes inferred from command text. [protocol events and changes][events] · [file change item][items] |
 | `usage` | use `token_usage_record.payload.usage.input_tokens` and `output_tokens` from the response record for the selected thread. count each response id once in source order. omit aggregate, cache, reasoning and rate-limit counters, including redundant `event_msg/token_count` updates. missing usage yields no usage event. [usage types][events] · [usage writer][session] |
 | `note` | map an outer `compacted` record to fixed text `Codex compacted context` with no `data`. discard summaries and replacement history. unknown record kinds are skipped. [rollout envelope][history] |

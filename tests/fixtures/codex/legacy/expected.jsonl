@@ -5,11 +5,12 @@
 {"kind":"tool_call","seq":4,"time":"2026-12-05T10:00:00Z","tool":{"input":"sample input","name":"demo"},"type":"event"}
 {"kind":"tool_result","seq":5,"time":"2026-12-05T10:00:00Z","tool":{"name":"demo","output":"part 1\npart 2"},"type":"event"}
 {"kind":"tool_result","seq":6,"time":"2026-12-05T10:00:00Z","tool":{"name":"example","output":"recorded name"},"type":"event"}
-{"change":"create","kind":"file_change","path":"a.txt","seq":7,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"change":"delete","kind":"file_change","path":"b.txt","seq":8,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"change":"create","kind":"file_change","path":"c.txt","seq":9,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"change":"delete","kind":"file_change","path":"d.txt","seq":10,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"change":"edit","kind":"file_change","path":"e.txt","seq":11,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"input_tokens":10,"kind":"usage","output_tokens":5,"seq":12,"time":"2026-12-05T10:00:00Z","type":"event"}
-{"kind":"note","seq":13,"text":"Codex compacted context","time":"2026-12-05T10:00:00Z","type":"event"}
-{"kind":"message","role":"assistant","seq":14,"text":"sample complete","time":"2026-12-05T10:00:00Z","type":"event"}
+{"kind":"tool_result","seq":7,"time":"2026-12-05T10:00:00Z","tool":{"name":"unpaired","output":"recorded without an ID"},"type":"event"}
+{"change":"create","kind":"file_change","path":"a.txt","seq":8,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"delete","kind":"file_change","path":"b.txt","seq":9,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"create","kind":"file_change","path":"c.txt","seq":10,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"delete","kind":"file_change","path":"d.txt","seq":11,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"edit","kind":"file_change","path":"e.txt","seq":12,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"input_tokens":10,"kind":"usage","output_tokens":5,"seq":13,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"kind":"note","seq":14,"text":"Codex compacted context","time":"2026-12-05T10:00:00Z","type":"event"}
+{"kind":"message","role":"assistant","seq":15,"text":"sample complete","time":"2026-12-05T10:00:00Z","type":"event"}

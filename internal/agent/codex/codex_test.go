@@ -208,7 +208,7 @@ func TestDiscoveryRejectsUnsupportedRollouts(t *testing.T) {
 		{name: "child", addition: `"subagent_history_start_ordinal":1,`, want: errFormat},
 		{name: "history base", addition: `"history_base":{"ordinal":1},`, want: errFormat},
 		{name: "missing metadata", want: errRollout},
-		{name: "duplicate identity", want: errSource},
+		{name: "duplicate identity"},
 		{name: "alternate name", want: errFormat},
 		{name: "compressed only"},
 	} {
@@ -249,7 +249,12 @@ func TestDiscoveryRejectsUnsupportedRollouts(t *testing.T) {
 				t.Fatal(err)
 			}
 			refs, err := s.Adapter.Sessions(t.Context(), s.Project)
-			if errors.Is(test.want, errFormat) {
+			switch {
+			case test.name == "duplicate identity":
+				if err != nil || len(refs) != 2 || refs[0].VendorID != refs[1].VendorID || refs[0].Source == refs[1].Source {
+					t.Fatalf("Sessions did not retain both candidates: %v, %v", refs, err)
+				}
+			case errors.Is(test.want, errFormat):
 				if err != nil || len(refs) != 1 {
 					t.Fatalf("Sessions returned %d refs, error %v", len(refs), err)
 				}
@@ -261,7 +266,7 @@ func TestDiscoveryRejectsUnsupportedRollouts(t *testing.T) {
 				if !errors.Is(err, errFormat) {
 					t.Fatalf("selected unsupported source returned %v", err)
 				}
-			} else if !errors.Is(err, test.want) || len(refs) != 0 {
+			case !errors.Is(err, test.want) || len(refs) != 0:
 				t.Fatalf("Sessions returned %d refs, error %v, want %v", len(refs), err, test.want)
 			}
 		})

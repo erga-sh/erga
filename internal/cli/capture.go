@@ -62,7 +62,7 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 		}
 		return errors.New("could not list adapter sessions")
 	}
-	ref, err := selectCaptureSession(refs, *vendorID)
+	ref, err := selectCaptureSession(ctx, repo, project, refs, *vendorID)
 	if err != nil {
 		return err
 	}
@@ -85,13 +85,32 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 	return err
 }
 
-func selectCaptureSession(refs []agent.SessionRef, vendorID string) (agent.SessionRef, error) {
+// selectCaptureSession picks the run to capture. --latest takes the newest run
+// that passes the repository and work-tree association checks. Rejection then
+// applies only to the chosen identity: it fails when that vendor id, or that
+// key for refs without one, has more than one candidate.
+func selectCaptureSession(ctx context.Context, repo *repository.Repository, project string, refs []agent.SessionRef, vendorID string) (agent.SessionRef, error) {
+	key := ""
+	if vendorID == "" {
+		var associationFailed bool
+		for _, ref := range refs {
+			if _, err := captureProject(ctx, repo, project, ref.Project); err != nil {
+				associationFailed = true
+				continue
+			}
+			vendorID, key = ref.VendorID, ref.Key
+			break
+		}
+		if vendorID == "" && key == "" {
+			if associationFailed {
+				return agent.SessionRef{}, errCaptureProject
+			}
+			return agent.SessionRef{}, errors.New("no matching adapter session")
+		}
+	}
 	var match *agent.SessionRef
 	for i := range refs {
-		if vendorID == "" {
-			return refs[i], nil
-		}
-		if refs[i].VendorID != vendorID {
+		if vendorID != "" && refs[i].VendorID != vendorID || vendorID == "" && refs[i].Key != key {
 			continue
 		}
 		if match != nil {

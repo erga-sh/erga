@@ -7,6 +7,8 @@
 {"payload":{"call_id":"call-2","output":[{"text":"part 1","type":"input_text"},{"image_url":"discard","type":"input_image"},{"text":"part 2","type":"input_text"}],"type":"custom_tool_call_output"},"timestamp":"2026-12-05T10:00:00Z","type":"response_item"}
 {"payload":{"call_id":"orphan","output":"discard","type":"function_call_output"},"timestamp":"2026-12-05T10:00:00Z","type":"response_item"}
 {"payload":{"call_id":"named","name":"example","output":"recorded name","type":"function_call_output"},"timestamp":"2026-12-05T10:00:00Z","type":"response_item"}
+{"payload":{"name":"unpaired","output":"recorded without an ID","type":"function_call_output"},"timestamp":"2026-12-05T10:00:00Z","type":"response_item"}
+{"payload":{"output":"discard without a name","type":"function_call_output"},"timestamp":"2026-12-05T10:00:00Z","type":"response_item"}
 {"payload":{"changes":{"a.txt":{"content":"discard","type":"add"},"b.txt":{"move_path":"c.txt","type":"update","unified_diff":"discard"},"d.txt":{"content":"discard","type":"delete"},"e.txt":{"move_path":null,"type":"update","unified_diff":"discard"}},"success":true,"type":"patch_apply_end"},"timestamp":"2026-12-05T10:00:00Z","type":"event_msg"}
 {"payload":{"changes":{"a.txt":{"content":"discard","type":"add"},"b.txt":{"move_path":"c.txt","type":"update","unified_diff":"discard"},"d.txt":{"content":"discard","type":"delete"},"e.txt":{"move_path":null,"type":"update","unified_diff":"discard"}},"success":false,"type":"patch_apply_end"},"timestamp":"2026-12-05T10:00:00Z","type":"event_msg"}
 {"payload":{"response_id":"response-1","thread_id":"00000000-0000-4000-8000-000000000083","usage":{"cached_input_tokens":3,"input_tokens":10,"output_tokens":5}},"timestamp":"2026-12-05T10:00:00Z","type":"token_usage_record"}

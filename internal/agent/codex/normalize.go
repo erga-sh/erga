@@ -88,20 +88,20 @@ func (n *normalizer) response(raw jsontext.Value) error {
 		n.calls[call.ID] = call.Name
 		return n.emit(session.Event{Kind: session.ToolCall, Tool: &session.Tool{Name: call.Name, Input: input}})
 	case "function_call_output", "custom_tool_call_output":
-		return n.result(raw)
+		return n.result(raw, kind == "custom_tool_call_output")
 	default:
 		return nil
 	}
 }
 
-func (n *normalizer) result(raw jsontext.Value) error {
+func (n *normalizer) result(raw jsontext.Value, requiresID bool) error {
 	var result struct {
 		ID      string         `json:"call_id"`
 		Name    string         `json:"name"`
 		Output  jsontext.Value `json:"output"`
 		Success *bool          `json:"success"`
 	}
-	if decode(raw, &result) != nil || result.ID == "" {
+	if decode(raw, &result) != nil || requiresID && result.ID == "" {
 		return errRollout
 	}
 	var text string
@@ -119,10 +119,12 @@ func (n *normalizer) result(raw jsontext.Value) error {
 	default:
 		return errRollout
 	}
-	name := n.calls[result.ID]
-	delete(n.calls, result.ID)
-	if name == "" {
-		name = result.Name
+	name := result.Name
+	if result.ID != "" {
+		if pending := n.calls[result.ID]; pending != "" {
+			name = pending
+			delete(n.calls, result.ID)
+		}
 	}
 	if name == "" {
 		return nil

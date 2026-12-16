@@ -3,6 +3,7 @@ package tests
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,4 +156,83 @@ func TestCaptureCodexSelectsBeforeCheckingFormat(t *testing.T) {
 	r.wantStdout(t)
 	r.wantStderr(t, "unsupported codex rollout format")
 	capture("--session", supported).wantCode(t, 0)
+}
+
+func TestCaptureCodexSelectsAssociatedUnambiguousRun(t *testing.T) {
+	f := newCommitFixture(t)
+	project, err := filepath.EvalSymlinks(f.opts.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	f.opts.env = append(f.opts.env, "CODEX_HOME="+home)
+	const (
+		parentID    = "00000000-0000-4000-8000-000000000083"
+		duplicateID = "00000000-0000-4000-8000-000000000084"
+		nestedID    = "00000000-0000-4000-8000-000000000085"
+		shadowID    = "00000000-0000-4000-8000-000000000086"
+	)
+	active := filepath.Join("sessions", "2026", "12", "05")
+	rollout := func(timestamp, id string) string { return "rollout-2026-12-05T" + timestamp + "-" + id + ".jsonl" }
+	fixture := readFixture(t, filepath.Join("fixtures", "codex", "metadata", "source", active, rollout("10-00-00", parentID)))
+	write := func(dir, timestamp, id, origin string) {
+		t.Helper()
+		path := filepath.Join(home, dir, rollout(timestamp, id))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		originJSON, err := json.Marshal(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := strings.NewReplacer(`"@PROJECT@"`, string(originJSON), parentID, id, "10:00:00", strings.ReplaceAll(timestamp, "-", ":")).Replace(fixture)
+		writeCommitFixtureFile(t, path, []byte(data))
+	}
+	capture := func(args ...string) result {
+		t.Helper()
+		return ergaWith(t, f.opts, append([]string{"capture", "--agent", "codex"}, args...)...)
+	}
+
+	write(active, "10-00-00", parentID, project)
+	nested := filepath.Join(project, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(active, "12-00-00", nestedID, nested)
+	assertParentSelected := func() {
+		t.Helper()
+		latest := capture("--latest")
+		latest.wantCode(t, 0)
+		direct := capture("--session", parentID)
+		direct.wantCode(t, 0)
+		if strings.TrimPrefix(latest.stdout, "captured ") != strings.TrimPrefix(direct.stdout, "unchanged ") && latest.stdout != direct.stdout {
+			t.Fatalf("latest selected %q, want %q", latest.stdout, direct.stdout)
+		}
+	}
+	f.gitCommand(t, exec.Command(f.git, "-C", nested, "init"))
+	assertParentSelected()
+	if err := os.RemoveAll(filepath.Join(nested, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	ergaWith(t, options{dir: nested}, "init", "--no-exclude").wantCode(t, 0)
+	assertParentSelected()
+
+	write(active, "09-00-00", duplicateID, project)
+	write("archived_sessions", "09-00-00", duplicateID, project)
+	assertParentSelected()
+	r := capture("--session", duplicateID)
+	r.wantCode(t, 1)
+	r.wantStderr(t, "ambiguous")
+	// A duplicate from a nested repository still makes the identity ambiguous.
+	write(active, "08-00-00", shadowID, project)
+	write("archived_sessions", "08-00-00", shadowID, nested)
+	r = capture("--session", shadowID)
+	r.wantCode(t, 1)
+	r.wantStderr(t, "ambiguous")
+
+	write("archived_sessions", "11-00-00", duplicateID, project)
+	r = capture("--latest")
+	r.wantCode(t, 1)
+	r.wantStderr(t, "ambiguous")
+	capture("--session", parentID).wantCode(t, 0)
 }
