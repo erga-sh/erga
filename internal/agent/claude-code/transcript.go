@@ -46,11 +46,12 @@ type parser struct {
 	id          string
 	start       time.Time
 	hasOrigin   bool
+	foreign     bool
 	hasEnvelope bool
 	hasMessage  bool
 	seq         int64
 	calls       map[string]string
-	responses   map[string]struct{}
+	usage       map[string]*usage
 	model       string
 	mixedModels bool
 }
@@ -87,6 +88,7 @@ func (Adapter) Capture(ctx context.Context, ref agent.SessionRef, id string, sou
 	if !metadata.mixedModels {
 		p.model = metadata.model
 	}
+	p.usage = metadata.usage
 	second := sha256.New()
 	if err := p.read(ctx, io.TeeReader(source, second)); err != nil {
 		return err
@@ -179,7 +181,12 @@ func (p *parser) checkOrigin(e envelope) error {
 	if json.Unmarshal(e.CWD, &cwd) != nil || !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
 		return errOrigin
 	}
-	if !p.hasOrigin && !samePath(p.ref.Project, cwd) || !inProject(p.ref.Project, cwd) {
+	if !p.hasOrigin && !samePath(p.ref.Project, cwd) {
+		// The run started elsewhere. Its directory key collides with the project's.
+		p.foreign = true
+		return errOrigin
+	}
+	if !inProject(p.ref.Project, cwd) {
 		return errOrigin
 	}
 	p.hasOrigin = true

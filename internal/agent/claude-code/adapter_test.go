@@ -2,12 +2,14 @@ package claudecode
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,17 +113,15 @@ func TestConformance(t *testing.T) {
 				putFixture(t, source, data)
 				f := agenttest.Fixture{Name: tc.name, ID: fixtureID, Ref: reference(store, project, source, fixtureUUID), ExpectedError: tc.err}
 				f.Ref.StartedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-				var discoveryError error
 				if tc.err == nil {
 					f.Expected = []byte(replace.Replace(string(readFixture(t, filepath.Join(dir, "expected.jsonl")))))
 					f.UnknownFieldSource = bytes.Replace(data, []byte(`"type":"user"`), []byte(`"type":"user","extra":{"foo":true}`), 1)
-				} else {
-					if strings.TrimSpace(string(readFixture(t, filepath.Join(dir, "expected-error.txt")))) != strings.TrimPrefix(tc.err.Error(), "claude-code: ") {
-						t.Fatal("wrong fixture class")
-					}
-					discoveryError = tc.err
+				} else if strings.TrimSpace(string(readFixture(t, filepath.Join(dir, "expected-error.txt")))) != strings.TrimPrefix(tc.err.Error(), "claude-code: ") {
+					t.Fatal("wrong fixture class")
 				}
-				return agenttest.Suite{Adapter: Adapter{}, Project: project, VendorRoot: store, DiscoveryError: discoveryError, Fixtures: []agenttest.Fixture{f}}
+				// A rejected transcript stays listed. The suite checks that
+				// capture rejects it with the fixture's class.
+				return agenttest.Suite{Adapter: Adapter{}, Project: project, VendorRoot: store, Fixtures: []agenttest.Fixture{f}}
 			})
 		})
 	}
@@ -200,5 +200,141 @@ func TestRecordLimit(t *testing.T) {
 	source := strings.NewReader(`{"type":"future","large":"` + strings.Repeat("x", maxRecord) + `"}` + "\n")
 	if err := p.read(t.Context(), source); !errors.Is(err, errSize) {
 		t.Fatalf("oversized input: %v", err)
+	}
+}
+
+func normalTranscript(t *testing.T, project string) string {
+	t.Helper()
+	template := readFixture(t, filepath.Join("..", "..", "..", "tests", "fixtures", "claude-code", "normal", "source", "projects", "PROJECT", fixtureUUID+".jsonl"))
+	quoted := func(path string) string { s := fmt.Sprintf("%q", path); return s[1 : len(s)-1] }
+	return strings.NewReplacer("PROJECT_CHILD", quoted(filepath.Join(project, "child")), "PROJECT", quoted(project)).Replace(string(template))
+}
+
+func TestSessionsKeepsRejectedCandidates(t *testing.T) {
+	project := makeDir(t, filepath.Join(t.TempDir(), "work"))
+	makeDir(t, filepath.Join(project, "child"))
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	installProbe(t, "2.1.332 (Claude Code)")
+	store := makeDir(t, filepath.Join(config, "projects"))
+	dir := makeDir(t, filepath.Join(store, projectFolder(project)))
+	normal := normalTranscript(t, project)
+	const otherRelease = "30000000-0000-4000-8000-000000000003"
+	const live = "40000000-0000-4000-8000-000000000004"
+	write := func(id, data string) { putFixture(t, filepath.Join(dir, id+".jsonl"), []byte(data)) }
+	write(fixtureUUID, normal)
+	write(otherRelease, strings.ReplaceAll(strings.ReplaceAll(normal, fixtureUUID, otherRelease), `"version":"2.1.332"`, `"version":"2.1.400"`))
+	// A live transcript whose newest record is still being written.
+	write(live, strings.ReplaceAll(strings.ReplaceAll(normal, fixtureUUID, live), "2026-12-01T10:00:00", "2026-12-02T10:00:00")+`{"type":"assistant"`)
+	// A newer run that started in a directory whose key collides with the
+	// project's belongs to another project and is skipped.
+	const foreign = "50000000-0000-4000-8000-000000000005"
+	elsewhere := project + "-elsewhere"
+	quoted := func(path string) string { s := fmt.Sprintf("%q", path); return s[1 : len(s)-1] }
+	write(foreign, strings.ReplaceAll(strings.ReplaceAll(normalTranscript(t, elsewhere), fixtureUUID, foreign), "2026-12-01T10:00:00", "2026-12-03T10:00:00"))
+	// A run that started at the root and then left the project is listed.
+	const left = "60000000-0000-4000-8000-000000000006"
+	lines := strings.SplitAfter(strings.ReplaceAll(normal, fixtureUUID, left), "\n")
+	lines[1] = strings.Replace(lines[1], `"cwd":"`+quoted(project)+`"`, `"cwd":"`+quoted(elsewhere)+`"`, 1)
+	write(left, strings.ReplaceAll(strings.Join(lines, ""), "2026-12-01T10:00:00", "2026-11-30T10:00:00"))
+	older := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(dir, otherRelease+".jsonl"), older, older); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func() []string {
+		t.Helper()
+		refs, err := Adapter{}.Sessions(t.Context(), project)
+		if err != nil {
+			t.Fatalf("one rejected transcript hid the others: %v", err)
+		}
+		var ids []string
+		for _, ref := range refs {
+			ids = append(ids, ref.VendorID)
+			data := readFixture(t, ref.Source)
+			err := Adapter{}.Capture(t.Context(), ref, fixtureID, bytes.NewReader(data), io.Discard)
+			var want error
+			switch ref.VendorID {
+			case otherRelease:
+				want = errFormat
+			case live:
+				want = errRecord
+			case left:
+				want = errOrigin
+			}
+			if !errors.Is(err, want) && (want != nil || err != nil) {
+				t.Fatalf("capture %s: got %v, want %v", ref.VendorID, err, want)
+			}
+		}
+		return ids
+	}
+	// The run from another release has no readable start. Its modification
+	// time orders it, so it cannot hide behind older verified runs.
+	if got := list(); !slices.Equal(got, []string{live, fixtureUUID, left, otherRelease}) {
+		t.Fatalf("order: %v", got)
+	}
+	newer := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(dir, otherRelease+".jsonl"), newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(); !slices.Equal(got, []string{otherRelease, live, fixtureUUID, left}) {
+		t.Fatalf("order: %v", got)
+	}
+}
+
+func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
+	project := makeDir(t, filepath.Join(t.TempDir(), "work"))
+	config := t.TempDir()
+	store := makeDir(t, filepath.Join(config, "projects"))
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	source := filepath.Join(store, projectFolder(project), fixtureUUID+".jsonl")
+	ref := reference(store, project, source, fixtureUUID)
+	opening, _, _ := strings.Cut(normalTranscript(t, project), "\n")
+	transcript := opening + "\n"
+	for i, response := range []struct{ id, usage string }{
+		{"msg_a", `{"input_tokens":5}`},
+		{"msg_a", `{"output_tokens":11}`},
+		{"msg_a", `{"input_tokens":5,"cache_read_input_tokens":3}`},
+		{"msg_b", `{"input_tokens":2,"output_tokens":3}`},
+		{"msg_b", `{"input_tokens":2,"output_tokens":4}`},
+	} {
+		transcript += fmt.Sprintf(`{"type":"assistant","cwd":%q,"sessionId":%q,"version":"2.1.332","uuid":"20000000-0000-4000-8000-00000000010%d","parentUuid":"20000000-0000-4000-8000-000000000001","isSidechain":false,"timestamp":"2026-12-01T10:00:00+01:00","message":{"role":"assistant","content":[{"type":"text","text":"part"}],"id":%q,"model":"example-model","usage":%s}}`+"\n",
+			project, fixtureUUID, i, response.id, response.usage)
+	}
+	usage := func(source io.Reader) []string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := (Adapter{}).Capture(t.Context(), ref, fixtureID, source, &out); err != nil {
+			t.Fatal(err)
+		}
+		var events []string
+		for line := range strings.Lines(out.String()) {
+			var e struct {
+				Kind   string `json:"kind"`
+				Input  *int64 `json:"input_tokens"`
+				Output *int64 `json:"output_tokens"`
+			}
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatal(err)
+			}
+			if e.Kind == "usage" {
+				show := func(n *int64) string {
+					if n == nil {
+						return "-"
+					}
+					return fmt.Sprint(*n)
+				}
+				events = append(events, show(e.Input)+"/"+show(e.Output))
+			}
+		}
+		return events
+	}
+	// Agreeing and complementary fields merge. A conflicting field is omitted.
+	if got := usage(strings.NewReader(transcript)); !slices.Equal(got, []string{"5/11", "2/-"}) {
+		t.Fatalf("usage events: %q", got)
+	}
+	// A forward-only stream cannot see later records of a response.
+	if got := usage(struct{ io.Reader }{strings.NewReader(transcript)}); len(got) != 0 {
+		t.Fatalf("forward-only usage: %q", got)
 	}
 }

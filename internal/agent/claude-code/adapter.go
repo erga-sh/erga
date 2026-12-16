@@ -150,7 +150,11 @@ func reference(store, project, source, id string) agent.SessionRef {
 	return agent.SessionRef{Key: string(key), Project: project, Source: source, VendorID: id}
 }
 
-// Sessions validates primary candidates in the project's Claude Code directory.
+// Sessions lists primary candidates in the project's Claude Code directory.
+// A run that started in another directory belongs to a project whose key
+// collides with this one and is skipped. Any other rejected candidate stays
+// listed so that it cannot hide a valid one or be passed over by newest-first
+// selection. Capture reports the rejection.
 func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef, error) {
 	d, err := a.Detect(ctx)
 	if err != nil {
@@ -209,9 +213,23 @@ func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionR
 				continue
 			}
 			ref := reference(d.SessionStore, project, filepath.Join(d.SessionStore, folder, filename), id)
-			start, err := inspect(ctx, root, filename, ref)
-			if err != nil {
+			p, err := inspect(ctx, root, filename, ref)
+			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if p.foreign {
+				continue
+			}
+			start := p.start
+			if err != nil && start.IsZero() {
+				// Keep a rejected run selectable so that capture reports it.
+				// Without a readable start, its modification time, which is
+				// no earlier than an unmodified run's start, orders it.
+				info, err := entry.Info()
+				if err != nil {
+					return nil, errSource
+				}
+				start = info.ModTime()
 			}
 			ref.StartedAt = start
 			refs = append(refs, ref)

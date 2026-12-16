@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCaptureManualCLI(t *testing.T) {
@@ -118,4 +119,28 @@ func TestClaudeCodeCaptureLatest(t *testing.T) {
 	if repeated.ID != first.ID || repeated.Revision != first.Revision || repeated.Changed {
 		t.Fatalf("repeat capture: %+v", repeated)
 	}
+	// A newer run from another release is reported, not skipped. Other runs
+	// stay selectable by id.
+	const otherID = "30000000-0000-4000-8000-000000000003"
+	other := filepath.Join(filepath.Dir(source), otherID+".jsonl")
+	writeFixture(t, other, strings.ReplaceAll(strings.ReplaceAll(input, vendorID, otherID), `"version":"2.1.332"`, `"version":"2.1.400"`))
+	rejected := capture("--json")
+	rejected.wantCode(t, 1)
+	rejected.wantStdout(t)
+	rejected.wantStderr(t, "claude-code: unsupported format")
+	named := ergaWith(t, opts, "capture", "--agent", "claude-code", "--session", vendorID, "--json")
+	named.wantCode(t, 0)
+	var selected revision
+	named.wantJSON(t, &selected)
+	if selected.ID != first.ID || selected.Changed {
+		t.Fatalf("named capture: %+v", selected)
+	}
+	byID := ergaWith(t, opts, "capture", "--agent", "claude-code", "--session", otherID)
+	byID.wantCode(t, 1)
+	byID.wantStderr(t, "claude-code: unsupported format")
+	older := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(other, older, older); err != nil {
+		t.Fatal(err)
+	}
+	capture().wantCode(t, 0)
 }

@@ -106,14 +106,49 @@ func (p *parser) message(r record, at string) error {
 	if kind != "assistant" || synthetic || m.ID == "" || m.Usage.Input == nil && m.Usage.Output == nil {
 		return nil
 	}
-	if _, seen := p.responses[m.ID]; seen {
+	if p.encoder == nil {
+		if p.usage == nil {
+			p.usage = make(map[string]*usage)
+		}
+		u := p.usage[m.ID]
+		if u == nil {
+			u = new(usage)
+			p.usage[m.ID] = u
+		}
+		u.input.merge(m.Usage.Input)
+		u.output.merge(m.Usage.Output)
 		return nil
 	}
-	if p.responses == nil {
-		p.responses = make(map[string]struct{})
+	// Emit the counts merged by the metadata pass at the response's first record.
+	u, ok := p.usage[m.ID]
+	if !ok {
+		return nil
 	}
-	p.responses[m.ID] = struct{}{}
-	return p.emit(session.Event{Kind: session.Usage, Time: at, InputTokens: m.Usage.Input, OutputTokens: m.Usage.Output})
+	delete(p.usage, m.ID)
+	if u.input.value == nil && u.output.value == nil {
+		return nil
+	}
+	return p.emit(session.Event{Kind: session.Usage, Time: at, InputTokens: u.input.value, OutputTokens: u.output.value})
+}
+
+// usage holds one response's counts, merged across its records.
+type usage struct{ input, output count }
+
+// count keeps a value reported by every record that has it. Records that
+// disagree make it unattributable, so it is omitted.
+type count struct {
+	value    *int64
+	conflict bool
+}
+
+func (c *count) merge(v *int64) {
+	switch {
+	case v == nil || c.conflict:
+	case c.value == nil:
+		c.value = v
+	case *c.value != *v:
+		c.value, c.conflict = nil, true
+	}
 }
 
 func (p *parser) observeModel(value jsontext.Value, responseID string) {
