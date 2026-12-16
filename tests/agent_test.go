@@ -40,7 +40,7 @@ func TestAgentList(t *testing.T) {
 	opts := options{env: []string{"ERGA_DIR=", "PATH=" + t.TempDir()}}
 	r := ergaWith(t, opts, "agent", "list")
 	r.wantCode(t, 0)
-	r.wantStdout(t, "generic", "installed", "-", "protocol")
+	r.wantStdout(t, "claude-code", "generic", "installed", "-", "protocol")
 	r.wantStderr(t)
 	r = ergaWith(t, opts, "agent", "list", "--json")
 	r.wantCode(t, 0)
@@ -52,7 +52,8 @@ func TestAgentList(t *testing.T) {
 		Capabilities []string `json:"capabilities"`
 	}
 	r.wantJSON(t, &rows)
-	if len(rows) != 1 || rows[0].Name != "generic" || !rows[0].Installed || rows[0].Version != "" || rows[0].SessionStore != "" || strings.Join(rows[0].Capabilities, ",") != "protocol" {
+	if len(rows) != 2 || rows[0].Name != "claude-code" || rows[0].Installed || len(rows[0].Capabilities) != 0 ||
+		rows[1].Name != "generic" || !rows[1].Installed || rows[1].Version != "" || rows[1].SessionStore != "" || strings.Join(rows[1].Capabilities, ",") != "protocol" {
 		t.Fatalf("unexpected detection: %+v", rows)
 	}
 }

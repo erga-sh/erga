@@ -11,6 +11,15 @@ import (
 // ErrNotSupported marks an operation unavailable for the detected installation.
 var ErrNotSupported = errors.New("agent operation not supported")
 
+// Transcript error classes are safe to report with the adapter name. Callers
+// must not expose the wrapped error because it may contain private input.
+var (
+	ErrTranscriptFormat = errors.New("unsupported format")
+	ErrTranscriptOrigin = errors.New("invalid origin")
+	ErrTranscriptRecord = errors.New("invalid record")
+	ErrTranscriptLimit  = errors.New("transcript exceeds capture limit")
+)
+
 // Adapter probes an installation and reads local sessions. Operations honor
 // cancellation during local I/O and parsing. An error leaves no usable result.
 // The core sets the hook worker's 150 ms deadline and the wrapper owns the

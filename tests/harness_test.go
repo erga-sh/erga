@@ -31,6 +31,13 @@ const helperEnv = "ERGA_TEST_HELPER"
 var ergaPath string
 
 func TestMain(m *testing.M) {
+	if name := filepath.Base(os.Args[0]); name == "claude" || name == "claude.exe" {
+		if len(os.Args) != 2 || os.Args[1] != "--version" {
+			os.Exit(3)
+		}
+		fmt.Println("2.1.332 (Claude Code)")
+		os.Exit(0)
+	}
 	if name := filepath.Base(os.Args[0]); name == "git" || name == "git.exe" {
 		os.Exit(runCommitGitHelper())
 	}
