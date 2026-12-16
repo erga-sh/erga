@@ -55,6 +55,17 @@ type HookResponder interface {
 	HookResponse() string
 }
 
+// SnapshotSource lets an adapter restrict the core's reopen to its vendor store
+// and distinguish files that may grow from closed sources.
+type SnapshotSource interface {
+	SnapshotSource(ref SessionRef) (store string, appendable bool, err error)
+}
+
+// CaptureDiagnostic is a content-free adapter error suitable for CLI output.
+type CaptureDiagnostic string
+
+func (e CaptureDiagnostic) Error() string { return string(e) }
+
 // SessionRef identifies one run within an adapter and erga repository.
 // Key is opaque. Project and Source are absolute paths.
 type SessionRef struct {

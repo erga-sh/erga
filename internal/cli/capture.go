@@ -50,7 +50,10 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 		return err
 	}
 	refs, err := adapter.Sessions(ctx, project)
+	var diagnostic agent.CaptureDiagnostic
 	switch {
+	case errors.As(err, &diagnostic):
+		return diagnostic
 	case errors.Is(err, agent.ErrNotSupported):
 		return errors.New("adapter does not support capture")
 	case err != nil:
@@ -121,7 +124,10 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 		if bounded != nil && bounded.exceeded {
 			err = errHookOutputLimit
 		}
+		var diagnostic agent.CaptureDiagnostic
 		switch {
+		case errors.As(err, &diagnostic):
+			sourceErr = diagnostic
 		case errors.Is(err, errCaptureSource), errors.Is(err, errCaptureSourceLimit), errors.Is(err, errCaptureSourceChanged), errors.Is(err, errHookOutputLimit):
 			sourceErr = err
 		case errors.Is(err, agent.ErrNotSupported):
