@@ -55,6 +55,10 @@ type Fixture struct {
 func Run(t *testing.T, prepare func(*testing.T) Suite) {
 	t.Helper()
 	if err := offlineTest(t, func() {
+		// Prepare may enter a temporary project for hook resolution.
+		if _, err := normalizedSchema(); err != nil {
+			t.Fatal(err)
+		}
 		if err := check(t.Context(), prepare(t)); err != nil {
 			t.Fatal(err)
 		}

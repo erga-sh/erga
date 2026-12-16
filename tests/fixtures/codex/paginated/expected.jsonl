@@ -1,0 +1,8 @@
+{"agent":"codex","id":"s_01JD6X4A1B2C3D4E5F6G7H8J9K","project":"@PROJECT@","started_at":"2026-12-05T10:00:00Z","type":"session","vendor_format":"codex-rollout-jsonl/1","vendor_session_id":"00000000-0000-4000-8000-000000000083","version":"0.1"}
+{"kind":"message","role":"user","seq":1,"text":"first\nsecond","time":"2026-12-05T10:00:00Z","type":"event"}
+{"kind":"message","role":"assistant","seq":2,"text":"finished","time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"create","kind":"file_change","path":"a.txt","seq":3,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"delete","kind":"file_change","path":"b.txt","seq":4,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"create","kind":"file_change","path":"c.txt","seq":5,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"delete","kind":"file_change","path":"d.txt","seq":6,"time":"2026-12-05T10:00:00Z","type":"event"}
+{"change":"edit","kind":"file_change","path":"e.txt","seq":7,"time":"2026-12-05T10:00:00Z","type":"event"}

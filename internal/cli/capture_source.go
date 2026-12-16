@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +23,7 @@ var (
 )
 
 func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, project captureDirectory, id string, normalized, raw io.Writer, limit int64) error {
-	root, rel, err := captureSourcePath(ctx, adapter, ref, project)
+	root, rel, appendable, err := captureSourcePath(ctx, adapter, ref, project)
 	if err != nil {
 		return err
 	}
@@ -46,7 +49,7 @@ func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.Sessi
 		return fmt.Errorf("%w of %d MiB", errCaptureSourceLimit, limit>>20)
 	}
 	snapshot := io.NewSectionReader(f, 0, opened.Size())
-	source := &captureSourceReader{ctx: ctx, snapshot: snapshot, raw: raw}
+	source := &captureSourceReader{ctx: ctx, snapshot: snapshot, raw: raw, digest: sha256.New()}
 	openedRef := ref
 	openedRef.Source = filepath.Join(root.path, rel)
 	adapterErr := adapter.Capture(ctx, openedRef, id, source, normalized)
@@ -56,22 +59,26 @@ func captureSnapshot(ctx context.Context, adapter agent.Adapter, ref agent.Sessi
 	if adapterErr != nil {
 		return adapterErr
 	}
-	if raw != nil {
-		// Retain the entire selected prefix, even if the adapter skipped a tail.
-		if _, err := io.Copy(io.Discard, source); err != nil {
-			return err
-		}
+	// Complete the selected prefix for the digest and optional raw copy.
+	if _, err := io.Copy(io.Discard, source); err != nil {
+		return err
 	}
-
-	// A later append belongs to a later capture. Detect observed replacement,
-	// truncation and same-length rewrites before publication.
+	verification := sha256.New()
+	reread := &captureSourceReader{ctx: ctx, snapshot: io.NewSectionReader(f, 0, opened.Size())}
+	if _, err := io.Copy(verification, reread); err != nil {
+		return err
+	}
 	after, err := f.Stat()
-	if err != nil || after.Size() < opened.Size() ||
-		(after.Size() == opened.Size() && !after.ModTime().Equal(opened.ModTime())) {
+	if err != nil || after.Size() < opened.Size() || !appendable && after.Size() != opened.Size() ||
+		!bytes.Equal(source.digest.Sum(nil), verification.Sum(nil)) {
 		return errCaptureSourceChanged
 	}
-	current, err := os.Stat(ref.Source)
-	if err != nil || !os.SameFile(opened, current) {
+	physical, err := filepath.EvalSymlinks(ref.Source)
+	if err != nil || !sameCapturePath(physical, filepath.Join(root.path, rel)) {
+		return errCaptureSourceChanged
+	}
+	current, err := os.Lstat(physical)
+	if err != nil || !os.SameFile(opened, current) || current.Size() < opened.Size() || !appendable && current.Size() != opened.Size() {
 		return errCaptureSourceChanged
 	}
 	return ctx.Err()
@@ -123,39 +130,58 @@ func (d captureDirectory) open() (*os.Root, error) {
 	return root, nil
 }
 
-func captureSourcePath(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, project captureDirectory) (captureDirectory, string, error) {
+func captureSourcePath(ctx context.Context, adapter agent.Adapter, ref agent.SessionRef, project captureDirectory) (captureDirectory, string, bool, error) {
 	if !filepath.IsAbs(ref.Source) {
-		return captureDirectory{}, "", errCaptureSource
+		return captureDirectory{}, "", false, errCaptureSource
+	}
+	if policy, ok := adapter.(agent.SnapshotSource); ok {
+		storePath, appendable, err := policy.SnapshotSource(ref)
+		if err != nil {
+			return captureDirectory{}, "", false, err
+		}
+		store, err := verifyCaptureDirectory(storePath)
+		if err != nil {
+			return captureDirectory{}, "", false, err
+		}
+		source, err := filepath.EvalSymlinks(ref.Source)
+		if err != nil || !sameCapturePath(source, ref.Source) {
+			return captureDirectory{}, "", false, errCaptureSource
+		}
+		if rel, ok := captureRelativePath(store.path, source); ok {
+			return store, rel, appendable, nil
+		}
+		return captureDirectory{}, "", false, errCaptureSource
 	}
 	source, err := filepath.EvalSymlinks(ref.Source)
 	if err != nil {
-		return captureDirectory{}, "", errCaptureSource
+		return captureDirectory{}, "", false, errCaptureSource
 	}
 	if rel, ok := captureRelativePath(project.path, source); ok {
-		return project, rel, nil
+		return project, rel, true, nil
 	}
 	detection, err := adapter.Detect(ctx)
 	if err != nil || !filepath.IsAbs(detection.SessionStore) {
-		return captureDirectory{}, "", errCaptureSource
+		return captureDirectory{}, "", false, errCaptureSource
 	}
 	store, err := verifyCaptureDirectory(detection.SessionStore)
 	if err != nil {
-		return captureDirectory{}, "", err
+		return captureDirectory{}, "", false, err
 	}
 	source, err = filepath.EvalSymlinks(ref.Source)
 	if err != nil {
-		return captureDirectory{}, "", errCaptureSource
+		return captureDirectory{}, "", false, errCaptureSource
 	}
 	if rel, ok := captureRelativePath(store.path, source); ok {
-		return store, rel, nil
+		return store, rel, true, nil
 	}
-	return captureDirectory{}, "", errCaptureSource
+	return captureDirectory{}, "", false, errCaptureSource
 }
 
 type captureSourceReader struct {
 	ctx      context.Context
 	snapshot *io.SectionReader
 	raw      io.Writer
+	digest   hash.Hash
 	err      error
 }
 
@@ -206,6 +232,9 @@ func (r *captureSourceReader) Read(p []byte) (int, error) {
 			r.err = errors.New("could not write retained raw snapshot")
 			return 0, r.err
 		}
+	}
+	if r.digest != nil {
+		_, _ = r.digest.Write(p[:n])
 	}
 	return n, err
 }

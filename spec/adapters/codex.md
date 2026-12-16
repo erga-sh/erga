@@ -93,7 +93,16 @@ manual capture when the file itself identifies a supported profile.
 future profiles may establish compatibility for additional releases through
 documented evidence and conformance fixtures. a release that uses the same
 verified format keeps the same `vendor_format` and records its own
-`agent_version` when known. a resumed run can keep its original metadata.
+`agent_version` when the transcript establishes the latest writer.
+the 0.174.0 resume path opens the rollout for append with no new
+`session_meta`. the appended records carry no writer release. the initial
+`cli_version` provides format evidence, and a metadata-only prefix can
+establish its writer. ordinary unversioned records after it are indistinguishable
+from a resume. omit `agent_version` for those captures and use
+`Erga-Agent: codex`. for a resumed transcript, use a version only when the
+records establish the latest writer. [tagged resume path][resume] ·
+[tagged record serializer][append-records] · [maintainer decision][resume-decision]
+
 validate the actual records even when producer evidence matches. reject
 unrecognized formats and unsupported history modes without partial
 publication, in manual and hook capture. report a content-free error naming
@@ -114,7 +123,11 @@ path on disk, the date, archive status, or task. missing or ambiguous identity
 fails capture. `Sessions` returns only project matches in contract order, using
 the metadata start time. when validated metadata identifies a matching run but
 the selected source profile is unsupported, report the format error.
-`--latest` must not silently fall back to an older run. [hook input fields][hook-input] · [App Server
+`--latest` takes the newest run that passes the repository and work-tree
+association checks, and capture repeats those checks under the lock. a UUID
+recorded in more than one rollout is ambiguous only when it is the selected
+run; other runs stay selectable. `--latest` must not silently fall back to an
+older run. [hook input fields][hook-input] · [App Server
 lifecycle][app-server] · [tagged metadata][events]
 
 the tagged writer appends newline-terminated records and flushes them. an
@@ -209,19 +222,19 @@ serializer][wire], [protocol events][events], [turn items][items],
 local rollouts, independently of `codex exec --json` and App Server events.
 write [normalized 0.1](../AGENT.md#normalized-session) using the supplied erga
 id, `agent: "codex"`, the verified `vendor_format`, canonical originating
-project, vendor UUID, metadata start time, and metadata writer release as
-`agent_version` when known. omit `model` in M2 because a per-request model
+project, vendor UUID, metadata start time, and the latest writer release as
+`agent_version` when established. omit `model` in M2 because a per-request model
 or provider name does not establish a model for the whole run.
 
 the [0.174.0 writer][writer-version] initializes structured
 `session_meta.cli_version` from its package version when creating a rollout.
 under the [shared attribution rule](../AGENT.md#linking-to-commits), this
 tagged source and the conformance fixtures below establish the mapping.
-a linked revision with a validated `0.174.0` writer value contributes
-`Erga-Agent: codex/0.174.0`. treat it as vendor-reported, unverified
-attribution. it does not authenticate provenance. if an otherwise
-recognized format has a missing or invalid writer value, use
-`Erga-Agent: codex`. the installed CLI's version is never used in its place.
+a linked metadata-only prefix with a validated `0.174.0` writer value
+contributes `Erga-Agent: codex/0.174.0`. treat it as vendor-reported,
+unverified attribution. linked revisions with unversioned ordinary records
+contribute `Erga-Agent: codex`. omit the installed CLI's version from capture
+attribution.
 
 stream events in file order with consecutive `seq` beginning at 1. use the
 outer timestamp converted to UTC. skip unknown record kinds and additive
@@ -234,7 +247,7 @@ the reset's embedded history.
 | --- | --- |
 | `message` | in legacy history, `event_msg` payload types `user_message` and `agent_message` supply `message` text and the corresponding user or assistant role. in paginated history, `event_msg` with payload type `item_completed` and `item.type` of `UserMessage` or `AgentMessage` supplies the text content items (type `text` or `Text`, respectively). join text parts with LF in order. skip non-text-only items and duplicate model-facing `response_item` messages. emit no system messages because stored model context can include instruction and harness material. [persistence policy][policy] · [turn items][items] · [user input types][user-input] |
 | `tool_call` | `response_item` payload `function_call` or `custom_tool_call`. use `name` and decode the JSON string in `arguments` for function calls. keep a freeform custom call's `input` as a JSON string. match a later result by `call_id` using correlation state capped by the snapshot byte limit. release matched entries. [response item definitions][models] |
-| `tool_result` | `response_item` payload `function_call_output` or `custom_tool_call_output`. use the matching call's name and the output string, or join `input_text` parts of a structured output with LF. omit other media. use the result's recorded name if no call matches, and skip when no name is available. omit `tool.error` when the wire result has no explicit success flag. apply the contract's UTF-8 truncation rule and `truncated` marker. skip duplicate display events. [response item definitions][models] |
+| `tool_result` | `response_item` payload `function_call_output` or `custom_tool_call_output`. use the matching call's name and the output string, or join `input_text` parts of a structured output with LF. omit other media. a function result may omit `call_id`. use the result's recorded name if no call matches or the id is absent. skip when no name is available. omit `tool.error` when the wire result has no explicit success flag. apply the contract's UTF-8 truncation rule and `truncated` marker. skip duplicate display events. [response item definitions][models] |
 | `file_change` | use successful legacy `event_msg/patch_apply_end` (`success: true`) or paginated `event_msg/item_completed` with `item.type: "FileChange"` and `status: "completed"`. sort `changes` keys by byte order. map `add`, `update`, `delete` to `create`, `edit`, `delete`. when an update has a different `move_path`, emit delete at the old path then create at the new path. paths are inert labels. omit patches, contents, failed changes, and writes inferred from command text. [protocol events and changes][events] · [file change item][items] |
 | `usage` | use `token_usage_record.payload.usage.input_tokens` and `output_tokens` from the response record for the selected thread. count each response id once in source order. omit aggregate, cache, reasoning and rate-limit counters, including redundant `event_msg/token_count` updates. missing usage yields no usage event. [usage types][events] · [usage writer][session] |
 | `note` | map an outer `compacted` record to fixed text `Codex compacted context` with no `data`. discard summaries and replacement history. unknown record kinds are skipped. [rollout envelope][history] |
@@ -301,7 +314,7 @@ case and label the fixture writer `0.174.0` and format
 | --- | --- |
 | legacy and paginated root runs | use separate `source/sessions/2026/12/05/rollout-<timestamp>-<uuid>.jsonl` cases. check message de-duplication, structured and freeform calls and outputs, a dropped result with no name, successful create/edit/delete/move, failed patch, per-response usage without duplicate totals, compaction note, and discarded metadata and media. compare to `expected.jsonl`. |
 | lifecycle and append | supply both `Stop` and `SessionEnd` payload variants as separate cases using `hook.json`. repeat each event and manual capture against the same bytes. append an incomplete line, then complete it, and verify one id, stable sequencing, and updated revision. move the source to `source/archived_sessions/` and verify manual identity stays the same. replace or rewrite a source after opening and verify the previous publication survives. |
-| attribution | link the verified revision and check `Erga-Agent: codex/0.174.0` even with a different installed version. use otherwise valid normalized revisions with missing or trailer-invalid `agent_version` to check the shared adapter-only fallback without treating unsupported vendor input as a successful capture. |
+| attribution | link a verified metadata-only revision and check `Erga-Agent: codex/0.174.0`. link a revision with unversioned ordinary records and check `Erga-Agent: codex` even with a different installed version. use otherwise valid normalized revisions with missing or trailer-invalid `agent_version` to check the shared adapter-only fallback without treating unsupported vendor input as a successful capture. |
 | format failures | use old, new, missing and malformed writer versions, unknown history mode, missing initial metadata, compressed-only input, fork/child/history-base or alternate rollout name, duplicate root UUID, incompatible record shapes, and complete malformed or archived partial lines. check `expected-error.txt` and no publication. |
 | trust and scope | use mismatched hook UUID and cwd, null path, external path, symlink escape, linked and nested work trees, and an inherited hook without a local entry. test deadlines, stdout neutrality, normalized-only hooks, byte-exact manual raw copy, and byte-identical vendor files. |
 | setup and removal | use synthetic project instructions, override, existing hooks, inline configuration, tracked and re-included generated paths, and an unrelated project. verify preview, preservation, effective exclusion, rejection of user scope, and idempotent install and removal. |
@@ -344,3 +357,7 @@ local wire format is a public compatibility promise.
 [user-input]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/user_input.rs
 [models]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/models.rs
 [policy]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/policy.rs
+
+[resume]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/recorder.rs#L1001-L1017
+[append-records]: https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/recorder.rs#L2067-L2102
+[resume-decision]: https://github.com/erga-sh/erga/issues/86#issuecomment-7781959333

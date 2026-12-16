@@ -8,7 +8,7 @@ func TestBuiltinAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	adapters := registry.List()
-	if len(adapters) != 2 || adapters[0].Name() != "claude-code" || adapters[1].Name() != "generic" {
-		t.Fatalf("built-in adapters = %v, want claude-code and generic", adapters)
+	if len(adapters) != 3 || adapters[0].Name() != "claude-code" || adapters[1].Name() != "codex" || adapters[2].Name() != "generic" {
+		t.Fatalf("built-in adapters = %v, want claude-code, codex and generic", adapters)
 	}
 }
