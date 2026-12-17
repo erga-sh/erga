@@ -124,9 +124,9 @@ fails capture. `Sessions` returns only project matches in contract order, using
 the metadata start time. when validated metadata identifies a matching run but
 the selected source profile is unsupported, report the format error.
 `--latest` takes the newest run that passes the repository and work-tree
-association checks, and capture repeats those checks under the lock. a UUID
-recorded in more than one rollout is ambiguous only when it is the selected
-run; other runs stay selectable. `--latest` must not silently fall back to an
+association checks, and capture repeats those checks under the lock. manual
+discovery treats a UUID recorded in more than one rollout in the store as
+ambiguous only when it is the selected run; other runs stay selectable. `--latest` must not silently fall back to an
 older run. [hook input fields][hook-input] · [App Server
 lifecycle][app-server] · [tagged metadata][events]
 
@@ -193,8 +193,12 @@ before opening any payload-derived path, and recheck identity on the opened
 handle. require the initial metadata id to match the hook id and run the
 same profile check as manual import. a null, missing, ambiguous, or
 mismatched source gives a content-free failure with manual capture as the
-fallback. payload fields are data and are never used as shell commands.
-[OpenAI's common hook input fields][hook-input]
+fallback. hook capture checks for a duplicate UUID only in the selected
+active date directory and the flat archive. for an archive payload, use the
+date in the rollout basename to select the active directory. a duplicate
+in a different active date directory is outside this check, but manual
+capture detects it. payload fields are data and are never used as shell
+commands. [OpenAI's common hook input fields][hook-input]
 
 the installed hook follows the contract's 200 ms caller budget and 150 ms
 worker deadline. its vendor-facing response is exit 0 with `{}` on standard

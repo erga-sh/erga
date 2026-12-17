@@ -199,16 +199,34 @@ func TestCodexHookCapturesOnlyAuthorizedProject(t *testing.T) {
 	ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
 
 	writeSource(source, root)
-	duplicate := filepath.Join(home, "archived_sessions", name)
-	if err := os.Mkdir(filepath.Dir(duplicate), 0700); err != nil {
+	archive := filepath.Join(home, "archived_sessions", name)
+	sameDay := filepath.Join(filepath.Dir(source), strings.Replace(name, "T10-", "T11-", 1))
+	for _, duplicate := range []string{sameDay, archive} {
+		if err := os.MkdirAll(filepath.Dir(duplicate), 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeSource(duplicate, root)
+		invoke(f.opts, "paginated", root, source).wantStderr(t, "could not resolve hook session")
+		if duplicate == archive {
+			invoke(f.opts, "paginated", root, archive).wantStderr(t, "could not resolve hook session")
+		}
+		ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
+		if err := os.Remove(duplicate); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	otherDay := filepath.Join(home, "sessions", "2026", "12", "06", strings.Replace(name, "12-05", "12-06", 1))
+	if err := os.Mkdir(filepath.Dir(otherDay), 0700); err != nil {
 		t.Fatal(err)
 	}
-	writeSource(duplicate, root)
-	invoke(f.opts, "paginated", root, source).wantStderr(t, "could not resolve hook session")
-	ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
-	if err := os.Remove(duplicate); err != nil {
-		t.Fatal(err)
-	}
+	writeSource(otherDay, root)
+	manual := ergaWith(t, f.opts, "capture", "--agent", "codex", "--latest")
+	manual.wantCode(t, 1)
+	manual.wantStderr(t, "ambiguous")
+	manual = ergaWith(t, f.opts, "capture", "--agent", "codex", "--session", "00000000-0000-4000-8000-000000000083")
+	manual.wantCode(t, 1)
+	manual.wantStderr(t, "ambiguous")
 
 	for _, fixture := range []string{"paginated", "paginated", "legacy"} {
 		invoke(f.opts, fixture, root, source).wantStderr(t)

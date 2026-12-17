@@ -2,10 +2,13 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/erga-sh/erga/internal/agent"
 )
@@ -116,7 +119,8 @@ func (Adapter) ResolveHook(ctx context.Context, project string, data []byte) (ag
 	if err != nil {
 		return agent.SessionRef{}, errSource
 	}
-	if _, ok := rolloutPath(rel); !ok {
+	archived, ok := rolloutPath(rel)
+	if !ok {
 		return agent.SessionRef{}, errFormat
 	}
 	root, err := os.OpenRoot(home)
@@ -139,25 +143,90 @@ func (Adapter) ResolveHook(ctx context.Context, project string, data []byte) (ag
 	if err != nil || !within(project, origin) || meta.ID != payload.ID || !matchesFilename(path, meta.ID) {
 		return agent.SessionRef{}, errSource
 	}
-	if err := walkRollouts(ctx, root, func(candidate string) error {
-		if candidate == rel || !matchesFilename(candidate, meta.ID) {
-			return nil
-		}
-		other, err := sourceIdentity(ctx, root, candidate)
-		if err != nil {
-			return err
-		}
-		if other.ID == meta.ID {
-			otherOrigin, err := physicalDir(other.CWD)
-			if err == nil && within(project, otherOrigin) {
-				return errSource
-			}
-		}
-		return nil
-	}); err != nil {
+	if err := checkNearbyRollouts(ctx, root, rel, project, meta.ID, archived); err != nil {
 		return agent.SessionRef{}, err
 	}
 	return meta.ref(origin, path), nil
+}
+
+func checkNearbyRollouts(ctx context.Context, root *os.Root, selected, project, id string, archived bool) error {
+	day := filepath.Dir(selected)
+	if archived {
+		// rolloutPath already verified the basename and date syntax.
+		date := strings.TrimPrefix(filepath.Base(selected), "rollout-")[:len("2006-01-02")]
+		day = filepath.Join("sessions", strings.ReplaceAll(date, "-", "/"))
+	}
+	for _, folder := range []string{day, "archived_sessions"} {
+		if err := scanNearbyRollouts(ctx, root, folder, selected, project, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func scanNearbyRollouts(ctx context.Context, root *os.Root, folder, selected, project, id string) error {
+	// Like manual discovery, ignore links in the vendor store layout.
+	path := ""
+	var info fs.FileInfo
+	for part := range strings.SplitSeq(filepath.ToSlash(folder), "/") {
+		path = filepath.Join(path, part)
+		var err error
+		info, err = root.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return errStore
+		case !info.IsDir():
+			return nil
+		}
+	}
+	subtree, err := root.OpenRoot(folder)
+	if err != nil {
+		return errStore
+	}
+	defer func() { _ = subtree.Close() }()
+	opened, err := subtree.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		return errStore
+	}
+	dir, err := subtree.Open(".")
+	if err != nil {
+		return errStore
+	}
+	defer func() { _ = dir.Close() }()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(64)
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || !matchesFilename(entry.Name(), id) {
+				continue
+			}
+			candidate := filepath.Join(folder, entry.Name())
+			if _, valid := rolloutPath(candidate); !valid || samePath(candidate, selected) {
+				continue
+			}
+			other, err := sourceIdentity(ctx, subtree, entry.Name())
+			if err != nil {
+				return err
+			}
+			if other.ID == id {
+				origin, err := physicalDir(other.CWD)
+				if err == nil && within(project, origin) {
+					return errSource
+				}
+			}
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return errStore
+		}
+	}
 }
 
 func samePath(a, b string) bool {
