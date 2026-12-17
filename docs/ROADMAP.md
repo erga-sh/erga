@@ -96,13 +96,13 @@ depends on: M1, and [THREAT_MODEL.md](THREAT_MODEL.md) reviewed, because this mi
 
 acceptance criteria:
 
-- [ ] `spec/adapters/claude-code.md` and `spec/adapters/codex.md` are written and cite the vendor documentation they were verified against.
-- [ ] `erga agent setup <agent>` installs the work protocol and, where supported, hooks; running it twice changes nothing.
-- [ ] sessions from both agents are normalized locally and linked to commits. raw transcripts are kept only with explicit opt-in, preserve the original bytes, and never replace the vendor original.
-- [ ] `session rm` removes local capture data without changing commit history. `push` does not transfer sessions.
-- [ ] the adapters support the work protocol and capture. launch is deferred to M3.
-- [ ] each adapter passes the conformance suite using sanitized fixtures.
-- [ ] `spec/CODE.md` specifies code snapshots, and a prototype answers the questions listed in ADR-0004.
+- [x] `spec/adapters/claude-code.md` and `spec/adapters/codex.md` are written and cite the vendor documentation they were verified against ([#96](https://github.com/erga-sh/erga/pull/96), [#95](https://github.com/erga-sh/erga/pull/95)).
+- [x] `erga agent setup <agent>` installs the work protocol and, where supported, hooks; running it twice changes nothing ([#104](https://github.com/erga-sh/erga/pull/104), [#112](https://github.com/erga-sh/erga/pull/112), [#113](https://github.com/erga-sh/erga/pull/113)).
+- [x] sessions from both agents are normalized locally and linked to commits. raw transcripts are kept only with explicit opt-in, preserve the original bytes, and never replace the vendor original ([#99](https://github.com/erga-sh/erga/pull/99), [#101](https://github.com/erga-sh/erga/pull/101), [#103](https://github.com/erga-sh/erga/pull/103), [#109](https://github.com/erga-sh/erga/pull/109), [#111](https://github.com/erga-sh/erga/pull/111)).
+- [ ] `session rm` removes local capture data without changing commit history ([#107](https://github.com/erga-sh/erga/pull/107)). `push` does not transfer sessions (pending #85 e2e test; erga push itself arrives in M5).
+- [x] the adapters support the work protocol and capture. launch is deferred to M3 ([#93](https://github.com/erga-sh/erga/pull/93), [#105](https://github.com/erga-sh/erga/pull/105), [#111](https://github.com/erga-sh/erga/pull/111), [#109](https://github.com/erga-sh/erga/pull/109), [#113](https://github.com/erga-sh/erga/pull/113), [#112](https://github.com/erga-sh/erga/pull/112)).
+- [x] each adapter passes the conformance suite using sanitized fixtures ([#100](https://github.com/erga-sh/erga/pull/100), [#109](https://github.com/erga-sh/erga/pull/109), [#111](https://github.com/erga-sh/erga/pull/111)).
+- [x] `spec/CODE.md` specifies code snapshots, and a prototype answers the questions listed in ADR-0004 ([#94](https://github.com/erga-sh/erga/pull/94), [#91](https://github.com/erga-sh/erga/pull/91)).
 
 demo: the user runs `erga agent setup claude-code` and works on a task in Claude Code. hooks capture the session. Claude Code runs the work protocol commands and creates checkpoints. the user runs `erga log` to see checkpoints with linked sessions and can run `erga capture` manually when hook capture is unavailable.
 
