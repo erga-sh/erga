@@ -350,6 +350,14 @@ func TestM2Workflow(t *testing.T) {
 		t.Fatal("raw opt-in failed to preserve the exact vendor bytes")
 	}
 
+	// Exercise staging and committing while the linked session has a raw copy.
+	f.write(t, "decisions.md", "- verified the manual capture fallback.\n")
+	checkpoint("checkpoint the raw-retained session")
+	trailers := "\n" + storeGit("show", "-s", "--format=%B", "HEAD")
+	if !strings.Contains(trailers, "\nErga-Session: "+manual.ID+"\n") {
+		t.Fatalf("checkpoint missing exact Erga-Session trailer for %s", manual.ID)
+	}
+
 	checkM2SessionsNeverInPushableHistory(t, projectGit, storeGit, original)
 }
 
