@@ -578,7 +578,7 @@ a changed capture becomes pending for the task that is current when it is record
 
 ## session privacy
 
-normalized sessions live in `.erga/sessions/`, outside the work tree ([ADR-0003](adr/0003-storage-architecture.md#sessions)). a commit stores the erga id and does not store the transcript. `erga add -A` does not stage `.erga/sessions/`. erga does not write transcript contents into the erga store or into the code repository's object database. [spec/CLI.md](../spec/CLI.md#divergences-from-git) says `push` and `clone` never transfer sessions. `push` itself arrives in M5. the end-to-end check of that push rule is still open ([#85](https://github.com/erga-sh/erga/issues/85)).
+normalized sessions live in `.erga/sessions/`, outside the work tree ([ADR-0003](adr/0003-storage-architecture.md#sessions)). a commit stores the erga id and does not store the transcript. `erga add -A` does not stage `.erga/sessions/`. erga does not write transcript contents into the erga store or into the code repository's object database. [spec/CLI.md](../spec/CLI.md#divergences-from-git) says `push` and `clone` never transfer sessions. `push` itself arrives in M5. sessions are never part of the history that `push` will transfer (tested), and erga push itself arrives in M5.
 
 transcripts are stored unencrypted. a person or a program that can read the user's files can read them, including other processes of the same user, backups, file synchronization, and disk images. M2 does not redact a transcript at capture. on Unix, session directories are mode `0700` and session files are mode `0600` ([spec/CORE.md](../spec/CORE.md#session)). this is the local plaintext risk recorded in the [threat model](THREAT_MODEL.md#transcript-storage).
 
