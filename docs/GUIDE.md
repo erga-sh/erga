@@ -551,7 +551,7 @@ it does not edit `.gitignore` or any other tracked ignore file. it does not stag
 
 when a generated local file is in a Git working tree and is not already ignored, the proposal adds its path, relative to the working tree root, to that exclude file. the same approval covers the exclude line. setup writes nothing when the exclusion would be ineffective: the file is already tracked, a higher-precedence pattern would re-include it, or `git` is unavailable and a generated local file needs an exclusion. `--remove` leaves exclude entries in place. they are local.
 
-`--remove` removes the protocol section and erga's hook entries for the selected scope, under the same proposal and approval. content outside those pieces stays. a second `--remove` changes nothing.
+`--remove` removes the protocol section, the `<!-- erga:separator -->` line that setup added immediately before it, and erga's hook entries for the selected scope, under the same proposal and approval. content outside the section and that separator line stays. a second `--remove` changes nothing.
 
 ## capture a session
 
@@ -606,7 +606,7 @@ the per-agent targets and capture rules are in [spec/adapters/claude-code.md](..
 
 ### Claude Code
 
-`erga agent setup claude-code` supports project scope only. it writes the work protocol into `CLAUDE.local.md`. when the installed `claude --version` is 2.1.332, it also writes a `SessionEnd` hook into `.claude/settings.local.json`. both files are generated local files, so the proposal excludes them through Git's exclude file. setup does not write `CLAUDE.md` or `.claude/settings.json`. a release other than 2.1.332 fails setup before any write. removal does not require that release.
+`erga agent setup claude-code` supports project scope only. it writes the work protocol into `CLAUDE.local.md`. Git's exclude file gains `CLAUDE.local.md` only when setup creates that file. an existing `CLAUDE.local.md` is edited in place and is not added to the exclude file. when the installed `claude --version` is 2.1.332, it also writes a `SessionEnd` hook into `.claude/settings.local.json`, which stays marked for exclusion. setup does not write `CLAUDE.md` or `.claude/settings.json`. a release other than 2.1.332 fails setup before any write. removal does not require that release.
 
 automatic capture for Claude Code runs at `SessionEnd` only. `Stop` is disabled in this version. Claude Code treats exit code 2 from `Stop` as a request to continue the conversation, and the installed command resolves `erga` through `PATH`, so a different binary can exit 2 before hook mode starts.
 
@@ -614,7 +614,7 @@ which transcript belongs to the project is provisional ([#110](https://github.co
 
 ### Codex
 
-`erga agent setup codex` supports project scope only. it writes the work protocol into `AGENTS.md` in the project directory, or into `AGENTS.override.md` when that file is nonempty and shadows `AGENTS.md`. it writes `Stop` and `SessionEnd` hooks into `.codex/hooks.json`. that hook file is a generated local file, so the proposal excludes it.
+`erga agent setup codex` supports project scope only. it writes the work protocol into `AGENTS.md`, or into `AGENTS.override.md` when that file is nonempty and `AGENTS.md` has no protocol section. when installing, if `AGENTS.md` already has the protocol and `AGENTS.override.md` is nonempty, setup reports that the override shadows the protocol and writes nothing. `--remove` still removes the protocol from `AGENTS.md` in that state. if both files already contain a protocol section, setup writes nothing. it writes `Stop` and `SessionEnd` hooks into `.codex/hooks.json`. Git's exclude file gains `.codex/hooks.json` only when setup creates that file. an existing `.codex/hooks.json` is updated and is not added to the exclude file.
 
 on a linked commit, Codex attribution is `Erga-Agent: codex` with no version when the latest writer is not established ([#108](https://github.com/erga-sh/erga/issues/108)). a resumed rollout appends records that carry no per-record writer version, so a revision that contains those records contributes `codex`. a metadata-only prefix whose validated writer value is `0.174.0` can contribute `codex/0.174.0`. capture does not take the version from the installed `codex` binary.
 
