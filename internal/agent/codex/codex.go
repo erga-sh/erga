@@ -264,12 +264,22 @@ func sourceMetadata(ctx context.Context, root *os.Root, rel string) (metadataIde
 		Type    string         `json:"type"`
 		Payload jsontext.Value `json:"payload"`
 	}
-	var identity metadataIdentity
+	// The id is decoded separately so that a non-string id leaves the run
+	// ordered but unidentified rather than unreadable.
+	var meta struct {
+		ID      jsontext.Value `json:"id"`
+		CWD     string         `json:"cwd"`
+		Started string         `json:"timestamp"`
+	}
 	if decode(line, &e) != nil || e.Type != "session_meta" || e.Payload.Kind() != '{' ||
-		decode(e.Payload, &identity) != nil || !filepath.IsAbs(identity.CWD) {
+		decode(e.Payload, &meta) != nil || !filepath.IsAbs(meta.CWD) {
 		return metadataIdentity{}, errRollout
 	}
-	if _, err := parseTime(identity.Started); err != nil {
+	if _, err := parseTime(meta.Started); err != nil {
+		return metadataIdentity{}, errRollout
+	}
+	identity := metadataIdentity{CWD: meta.CWD, Started: meta.Started}
+	if meta.ID.Kind() == '"' && decode(meta.ID, &identity.ID) != nil {
 		return metadataIdentity{}, errRollout
 	}
 	return identity, nil
