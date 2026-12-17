@@ -24,7 +24,7 @@ func TestApplyInstructionsPreservesSpecialModeBits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	before, err := readInstructions(root)
+	before, err := readSetupFile(root, genericInstructions)
 	if err != nil {
 		t.Fatal(err)
 	}

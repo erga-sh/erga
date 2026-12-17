@@ -15,8 +15,6 @@ import (
 	"syscall"
 
 	"github.com/erga-sh/erga/internal/agent"
-	"github.com/erga-sh/erga/internal/code"
-	"github.com/erga-sh/erga/internal/diff"
 )
 
 const genericInstructions = "AGENTS.md"
@@ -44,8 +42,8 @@ func runAgentSetup(in invocation, args []string) error {
 	if !found {
 		return usageError(fmt.Sprintf("unknown adapter %q", flags.Arg(0)))
 	}
-	// The generic adapter is the only one with setup targets in this release.
-	if adapter.Name() != "generic" || *scope != "project" {
+	planner, supportsProject := adapter.(agent.ProjectSetup)
+	if *scope != "project" || (!supportsProject && adapter.Name() != "generic") {
 		return usageError(fmt.Sprintf("adapter %s does not support setup with scope %q", adapter.Name(), *scope))
 	}
 	ctx := context.Background()
@@ -62,25 +60,19 @@ func runAgentSetup(in invocation, args []string) error {
 		return fmt.Errorf("open setup project directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	if err := setupInstructions(ctx, in, root, project, *remove, *dryRun, *yes); err != nil {
-		var usage usageError
-		if errors.As(err, &usage) {
-			return err
-		}
-		return fmt.Errorf("%s: %w", genericInstructions, err)
-	}
-	return nil
+	return setupProject(ctx, in, root, project, planner, *remove, *dryRun, *yes)
 }
 
 type instructionSnapshot struct {
+	name string
 	data []byte
 	info fs.FileInfo
 }
 
-func readInstructions(root *os.Root) (instructionSnapshot, error) {
-	info, err := root.Lstat(genericInstructions)
+func readSetupFile(root *os.Root, name string) (instructionSnapshot, error) {
+	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return instructionSnapshot{}, nil
+		return instructionSnapshot{name: name}, nil
 	}
 	if err != nil {
 		return instructionSnapshot{}, err
@@ -91,7 +83,7 @@ func readInstructions(root *os.Root) (instructionSnapshot, error) {
 	if info.Mode().Perm()&0o444 == 0 {
 		return instructionSnapshot{}, errors.New("target is not readable")
 	}
-	file, err := root.Open(genericInstructions)
+	file, err := root.Open(name)
 	if err != nil {
 		return instructionSnapshot{}, fmt.Errorf("target is not readable: %w", err)
 	}
@@ -107,74 +99,16 @@ func readInstructions(root *os.Root) (instructionSnapshot, error) {
 	if err != nil {
 		return instructionSnapshot{}, err
 	}
-	return instructionSnapshot{data: data, info: opened}, nil
-}
-
-func setupInstructions(ctx context.Context, in invocation, root *os.Root, project string, remove, dryRun, yes bool) error {
-	before, err := readInstructions(root)
-	if err != nil {
-		return err
-	}
-	after, err := agent.EditProtocol(before.data, remove)
-	if err != nil {
-		return err
-	}
-	gitState, err := code.PathState(ctx, project, genericInstructions)
-	if err != nil {
-		return err
-	}
-	action := instructionAction(before.data, after, remove)
-	if _, err := fmt.Fprintf(in.stderr, "%s: %s (project, %s)\n", genericInstructions, action, gitState); err != nil {
-		return err
-	}
-	if action == "unchanged" {
-		return nil
-	}
-	mode := fs.FileMode(0o666)
-	if before.info != nil {
-		mode = before.info.Mode().Perm()
-	}
-	patchMode := uint32(0o100644)
-	if mode&0o100 != 0 {
-		patchMode = 0o100755
-	}
-	if err := diff.WriteTextPatch(in.stdout, genericInstructions, patchMode, before.data, after); err != nil {
-		return err
-	}
-	if before.info != nil {
-		if err := checkInstructionWritable(root, before.info); err != nil {
-			if dryRun && errors.Is(err, fs.ErrPermission) {
-				_, err := fmt.Fprintf(in.stderr, "warning: %s is read-only\n", genericInstructions)
-				return err
-			}
-			return err
-		}
-	}
-	if dryRun {
-		return nil
-	}
-	if !yes {
-		if !in.stdinIsTerminal() {
-			return usageError("pending setup changes require --yes or --dry-run")
-		}
-		if err := approveSetup(in); err != nil {
-			return err
-		}
-	}
-	if current, err := code.PathState(ctx, project, genericInstructions); err != nil {
-		return err
-	} else if current != gitState {
-		return errors.New("target changed Git state after the proposal")
-	}
-	return applyInstructions(root, project, before, after, mode)
+	return instructionSnapshot{name: name, data: data, info: opened}, nil
 }
 
 // Opening without truncation checks write permissions without changing bytes.
-func checkInstructionWritable(root *os.Root, expected fs.FileInfo) error {
+func checkInstructionWritable(root *os.Root, before instructionSnapshot) error {
+	expected := before.info
 	if expected.Mode().Perm()&0o222 == 0 {
 		return fmt.Errorf("target is read-only: %w", fs.ErrPermission)
 	}
-	file, err := root.OpenFile(genericInstructions, os.O_WRONLY, 0)
+	file, err := root.OpenFile(before.name, os.O_WRONLY, 0)
 	if errors.Is(err, fs.ErrPermission) {
 		return fmt.Errorf("target is read-only: %w", err)
 	}
@@ -231,7 +165,7 @@ func applyInstructions(root *os.Root, project string, before instructionSnapshot
 		return err
 	}
 	if after == nil {
-		return root.Remove(genericInstructions)
+		return root.Remove(before.name)
 	}
 	tempName := ".erga-setup-" + rand.Text()
 	tempMode := mode
@@ -245,7 +179,7 @@ func applyInstructions(root *os.Root, project string, before instructionSnapshot
 	defer func() { _ = root.Remove(tempName) }()
 	_, writeErr := file.Write(after)
 	if writeErr == nil {
-		writeErr = preserveSetupPermissions(root, before.info, file)
+		writeErr = preserveSetupPermissions(root, before, file)
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
@@ -255,28 +189,28 @@ func applyInstructions(root *os.Root, project string, before instructionSnapshot
 		return err
 	}
 	if before.info == nil {
-		return publishNewInstructions(root, tempName, after, mode)
+		return publishNewSetupFile(root, tempName, before.name, after, mode)
 	}
-	return root.Rename(tempName, genericInstructions)
+	return root.Rename(tempName, before.name)
 }
 
-func publishNewInstructions(root *os.Root, name string, data []byte, mode fs.FileMode) error {
-	err := renameNewInstructions(root, name)
+func publishNewSetupFile(root *os.Root, name, target string, data []byte, mode fs.FileMode) error {
+	err := renameNewInstructions(root, name, target)
 	if !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
-	err = root.Link(name, genericInstructions)
+	err = root.Link(name, target)
 	if !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) && !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
-	return writeNewInstructions(root, data, mode)
+	return writeNewInstructions(root, target, data, mode)
 }
 
 // Some filesystems (including exFAT on macOS) provide neither exclusive
 // rename nor hard links. O_EXCL still guarantees that a concurrent create
 // cannot be overwritten. Remove our file if writing it fails.
-func writeNewInstructions(root *os.Root, data []byte, mode fs.FileMode) error {
-	file, err := root.OpenFile(genericInstructions, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+func writeNewInstructions(root *os.Root, name string, data []byte, mode fs.FileMode) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
@@ -286,19 +220,20 @@ func writeNewInstructions(root *os.Root, data []byte, mode fs.FileMode) error {
 	}
 	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		if current, statErr := root.Lstat(genericInstructions); statErr == nil && os.SameFile(info, current) {
-			return errors.Join(err, root.Remove(genericInstructions))
+		if current, statErr := root.Lstat(name); statErr == nil && os.SameFile(info, current) {
+			return errors.Join(err, root.Remove(name))
 		}
 		return err
 	}
 	return nil
 }
 
-func preserveSetupPermissions(root *os.Root, expected fs.FileInfo, dest *os.File) error {
+func preserveSetupPermissions(root *os.Root, before instructionSnapshot, dest *os.File) error {
+	expected := before.info
 	if expected == nil {
 		return nil
 	}
-	source, err := root.Open(genericInstructions)
+	source, err := root.Open(before.name)
 	if err != nil {
 		return err
 	}
@@ -329,10 +264,14 @@ func checkInstructions(root *os.Root, project string, before instructionSnapshot
 	if !os.SameFile(pinned, currentProject) {
 		return errors.New("project directory changed after the proposal")
 	}
-	current, err := readInstructions(root)
+	current, err := readSetupFile(root, before.name)
 	if err != nil {
 		return err
 	}
+	return checkSetupSnapshot(before, current)
+}
+
+func checkSetupSnapshot(before, current instructionSnapshot) error {
 	if before.info == nil && current.info == nil {
 		return nil
 	}

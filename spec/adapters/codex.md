@@ -281,7 +281,11 @@ malformed targets or an ineffective exclusion for generated local files.
 a project hook inherited from the main checkout of a linked work tree may
 only capture when the exact erga group is present in the independently
 selected physical project's own hook file. a hook loaded from another project
-cannot authorize writes here. [OpenAI's hook discovery and config shape][hook-config]
+cannot authorize writes here. the fixed command and the Codex hook payload
+do not identify the configuration that invoked them. if a user configures
+the same hook globally, a project with the exact local group still authorizes
+the invocation. a project without the matching local group captures nothing.
+[OpenAI's hook discovery and config shape][hook-config]
 
 show the exact changes before applying them. label tracked targets, support
 `--dry-run` and explicit interactive or `--yes` approval, and write nothing
@@ -297,9 +301,12 @@ and leaves other settings, entries, and Git excludes intact. look for the
 marked block in both instruction files at that directory so a later
 override does not strand a previously installed block. if both contain
 blocks, report ambiguity before writing. remove files with no remaining
-content under the shared removal rules. hand removal uses the same markers
-and hook group shapes. repeat setup and repeat removal are byte-identical
-no-ops when already in the requested state.
+content under the shared removal rules. an unchanged configuration that
+contained neither erga group before setup returns to its original bytes,
+or remains absent after removal if setup created it. an exact group is
+removed even if it predates setup. hand removal uses the same markers and
+hook group shapes. repeat setup and repeat removal are byte-identical no-ops
+when already in the requested state.
 
 ## synthetic fixture plan
 

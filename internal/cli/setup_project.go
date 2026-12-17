@@ -1,0 +1,285 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/erga-sh/erga/internal/agent"
+	"github.com/erga-sh/erga/internal/code"
+	"github.com/erga-sh/erga/internal/diff"
+)
+
+type setupTarget struct {
+	root             *os.Root
+	dir, name, label string
+	before           instructionSnapshot
+	after            []byte
+	gitState         string
+	exclude          bool
+}
+
+func setupProject(ctx context.Context, in invocation, root *os.Root, project string, adapter agent.ProjectSetup, remove, dryRun, yes bool) error {
+	readTargets := make(map[string]*setupTarget)
+	read := func(path string) ([]byte, error) {
+		path = filepath.FromSlash(path)
+		if prior := readTargets[path]; prior != nil {
+			return prior.before.data, nil
+		}
+		target := &setupTarget{root: root, dir: filepath.Dir(path), name: filepath.Base(path), label: filepath.ToSlash(path)}
+		before, err := target.read()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		target.before = before
+		readTargets[path] = target
+		return before.data, nil
+	}
+	var edits []agent.SetupEdit
+	if adapter == nil {
+		before, err := read(genericInstructions)
+		if err != nil {
+			return err
+		}
+		after, err := agent.EditProtocol(before, remove)
+		if err != nil {
+			return fmt.Errorf("%s: %w", genericInstructions, err)
+		}
+		edits = []agent.SetupEdit{{Path: genericInstructions, After: after}}
+	} else {
+		var err error
+		edits, err = adapter.PlanProjectSetup(read, remove)
+		if err != nil {
+			return err
+		}
+	}
+	var targets []*setupTarget
+	var generated *setupTarget
+	var excludePath, excludeRule string
+	for _, edit := range edits {
+		path := filepath.FromSlash(edit.Path)
+		target := readTargets[path]
+		if target == nil {
+			return fmt.Errorf("setup target was not read: %s", path)
+		}
+		target.after = edit.After
+		var err error
+		target.gitState, err = code.PathState(ctx, project, path)
+		if err != nil {
+			return err
+		}
+		if edit.Exclude {
+			generated = target
+			excludePath, excludeRule, err = code.SetupExclude(ctx, project, path)
+			if err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			if excludePath != "" {
+				target, err := planSetupExclude(project, excludePath, excludeRule)
+				if err != nil {
+					return fmt.Errorf("%s: %w", excludePath, err)
+				}
+				defer func() { _ = target.root.Close() }()
+				// Install the exclude before creating the file it protects.
+				targets = append([]*setupTarget{target}, targets...)
+			}
+		}
+		targets = append(targets, target)
+	}
+	var changes []*setupTarget
+	for _, target := range targets {
+		action := instructionAction(target.before.data, target.after, remove)
+		if _, err := fmt.Fprintf(in.stderr, "%s: %s (project, %s)\n", target.label, action, target.gitState); err != nil {
+			return err
+		}
+		if action == "unchanged" {
+			continue
+		}
+		changes = append(changes, target)
+		patchMode := uint32(0o100644)
+		if target.mode()&0o100 != 0 {
+			patchMode = 0o100755
+		}
+		if err := diff.WriteTextPatch(in.stdout, target.label, patchMode, target.before.data, target.after); err != nil {
+			return err
+		}
+		if target.before.info != nil {
+			if err := target.checkWritable(); err != nil {
+				if !dryRun || !errors.Is(err, fs.ErrPermission) {
+					return fmt.Errorf("%s: %w", target.label, err)
+				}
+				if _, err := fmt.Fprintf(in.stderr, "warning: %s is read-only\n", target.label); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if adapter != nil && !remove {
+		if _, err := exec.LookPath("erga"); err != nil {
+			if _, err := fmt.Fprintln(in.stderr, "warning: erga is not on PATH; installed hooks will not run until it is"); err != nil {
+				return err
+			}
+		}
+	}
+	if dryRun || len(changes) == 0 {
+		return nil
+	}
+	if !yes {
+		if !in.stdinIsTerminal() {
+			return usageError("pending setup changes require --yes or --dry-run")
+		}
+		if err := approveSetup(in); err != nil {
+			return err
+		}
+	}
+	// Recheck both edited files and the read-only inputs that selected them.
+	for _, target := range readTargets {
+		if err := target.verify(); err != nil {
+			return fmt.Errorf("%s: %w", target.label, err)
+		}
+	}
+	for _, target := range targets {
+		if target.exclude {
+			if err := target.verify(); err != nil {
+				return fmt.Errorf("%s: %w", target.label, err)
+			}
+			continue
+		}
+		if state, err := code.PathState(ctx, project, filepath.FromSlash(target.label)); err != nil {
+			return err
+		} else if state != target.gitState {
+			return fmt.Errorf("%s: target changed Git state after the proposal", target.label)
+		}
+	}
+	if generated != nil {
+		path, rule, err := code.SetupExclude(ctx, project, filepath.FromSlash(generated.label))
+		if err != nil {
+			return fmt.Errorf("%s: %w", generated.label, err)
+		}
+		if path != excludePath || rule != excludeRule {
+			return errors.New("approved Git exclusion changed after the proposal")
+		}
+	}
+
+	for _, target := range changes {
+		if err := target.apply(); err != nil {
+			return fmt.Errorf("%s: %w", target.label, err)
+		}
+	}
+	return nil
+}
+
+func planSetupExclude(project, path, rule string) (*setupTarget, error) {
+	parent := filepath.Dir(path)
+	root, err := os.OpenRoot(filepath.Dir(parent))
+	if err != nil {
+		return nil, err
+	}
+	label, err := filepath.Rel(project, path)
+	if err != nil {
+		label = path
+	}
+	target := &setupTarget{root: root, dir: filepath.Base(parent), name: filepath.Base(path), label: filepath.ToSlash(label), gitState: "not in Git", exclude: true}
+	target.before, err = target.read()
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	target.after = bytes.Clone(target.before.data)
+	if len(target.after) > 0 && target.after[len(target.after)-1] != '\n' {
+		target.after = append(target.after, '\n')
+	}
+	target.after = append(target.after, rule+"\n"...)
+	return target, nil
+}
+
+func (t *setupTarget) mode() fs.FileMode {
+	if t.before.info == nil {
+		return 0o666
+	}
+	return t.before.info.Mode().Perm()
+}
+
+func (t *setupTarget) openDir(create bool) (*os.Root, error) {
+	if t.dir != "." {
+		info, err := t.root.Lstat(t.dir)
+		if create && errors.Is(err, fs.ErrNotExist) {
+			if err := t.root.Mkdir(t.dir, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+				return nil, err
+			}
+			info, err = t.root.Lstat(t.dir)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("target parent is not a real directory")
+		}
+		dir, err := t.root.OpenRoot(t.dir)
+		if err != nil {
+			return nil, err
+		}
+		pinned, err := dir.Stat(".")
+		if err != nil || !os.SameFile(info, pinned) {
+			_ = dir.Close()
+			return nil, errors.New("target parent changed while opening it")
+		}
+		return dir, nil
+	}
+	return t.root.OpenRoot(".")
+}
+
+func (t *setupTarget) read() (instructionSnapshot, error) {
+	dir, err := t.openDir(false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return instructionSnapshot{name: t.name}, nil
+	}
+	if err != nil {
+		return instructionSnapshot{}, err
+	}
+	defer func() { _ = dir.Close() }()
+	return readSetupFile(dir, t.name)
+}
+
+func (t *setupTarget) verify() error {
+	current, err := t.read()
+	if err != nil {
+		return err
+	}
+	return checkSetupSnapshot(t.before, current)
+}
+
+func (t *setupTarget) checkWritable() error {
+	dir, err := t.openDir(false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return checkInstructionWritable(dir, t.before)
+}
+
+func (t *setupTarget) apply() error {
+	dir, err := t.openDir(t.after != nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if t.exclude {
+		// Respect the lock used by erga init to change this same file.
+		name := t.name + ".lock"
+		lock, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Remove(name) }()
+		if err := lock.Close(); err != nil {
+			return err
+		}
+	}
+	return applyInstructions(dir, filepath.Join(t.root.Name(), t.dir), t.before, t.after, t.mode())
+}

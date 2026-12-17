@@ -2,11 +2,65 @@ package codex
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/erga-sh/erga/internal/agent"
 )
+
+// AuthorizeProjectHook requires the resolved project to own a matching hook.
+// The fixed command and the vendor payload do not identify their config layer.
+func (Adapter) AuthorizeProjectHook(ctx context.Context, project string, data []byte) bool {
+	var payload struct {
+		Event string `json:"hook_event_name"`
+	}
+	if ctx.Err() != nil || decode(data, &payload) != nil || !slices.Contains(hookEvents, payload.Event) {
+		return false
+	}
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	parent := filepath.Dir(hooksFile)
+	info, err := root.Lstat(parent)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	dir, err := root.OpenRoot(parent)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = dir.Close() }()
+	pinned, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, pinned) {
+		return false
+	}
+	name := filepath.Base(hooksFile)
+	f, opened, err := openRegular(dir, name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	config, err := io.ReadAll(f)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	current, err := root.Lstat(hooksFile)
+	if err != nil || !os.SameFile(current, opened) || current.Size() != opened.Size() ||
+		!current.ModTime().Equal(opened.ModTime()) {
+		return false
+	}
+	tree, err := parseHooks(config)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(tree.groups[payload.Event], func(group jsonEntry) bool {
+		return exactGroup(config[group.start:group.end])
+	})
+}
 
 // ResolveHook maps a validated local hook event to its rollout.
 func (Adapter) ResolveHook(ctx context.Context, project string, data []byte) (agent.SessionRef, error) {
@@ -84,6 +138,24 @@ func (Adapter) ResolveHook(ctx context.Context, project string, data []byte) (ag
 	origin, err := physicalDir(meta.CWD)
 	if err != nil || !within(project, origin) || meta.ID != payload.ID || !matchesFilename(path, meta.ID) {
 		return agent.SessionRef{}, errSource
+	}
+	if err := walkRollouts(ctx, root, func(candidate string) error {
+		if candidate == rel || !matchesFilename(candidate, meta.ID) {
+			return nil
+		}
+		other, err := sourceIdentity(ctx, root, candidate)
+		if err != nil {
+			return err
+		}
+		if other.ID == meta.ID {
+			otherOrigin, err := physicalDir(other.CWD)
+			if err == nil && within(project, otherOrigin) {
+				return errSource
+			}
+		}
+		return nil
+	}); err != nil {
+		return agent.SessionRef{}, err
 	}
 	return meta.ref(origin, path), nil
 }
