@@ -67,13 +67,16 @@ type CaptureDiagnostic string
 func (e CaptureDiagnostic) Error() string { return string(e) }
 
 // SessionRef identifies one run within an adapter and erga repository.
-// Key is opaque. Project and Source are absolute paths.
+// Key is opaque. Project and Source are absolute paths. Sessions sets
+// Diagnostic, with empty Key and VendorID, for an associated run whose start
+// is known but whose identity is unusable. Such a ref is never captured.
 type SessionRef struct {
-	Key       string
-	VendorID  string
-	Project   string
-	Source    string
-	StartedAt time.Time
+	Key        string
+	VendorID   string
+	Project    string
+	Source     string
+	StartedAt  time.Time
+	Diagnostic CaptureDiagnostic
 }
 
 // Captured is the core's result after publishing a validated capture.

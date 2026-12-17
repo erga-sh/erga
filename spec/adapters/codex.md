@@ -127,7 +127,12 @@ the selected source profile is unsupported, report the format error.
 association checks, and capture repeats those checks under the lock. manual
 discovery treats a UUID recorded in more than one rollout in the store as
 ambiguous only when it is the selected run; other runs stay selectable. `--latest` must not silently fall back to an
-older run. [hook input fields][hook-input] · [App Server
+older run. when a rollout's metadata establishes a project origin and start time but no
+usable session UUID (the `id` is missing, not a string, or not a UUID), `Sessions` lists it in order without a key or vendor id,
+carrying the content-free diagnostic `could not identify codex rollout`. if
+`--latest` selects it, capture fails with that diagnostic and records nothing.
+explicit `--session` never matches it. the origin and order are never inferred
+from the filename or the invocation directory. [hook input fields][hook-input] · [App Server
 lifecycle][app-server] · [tagged metadata][events]
 
 the tagged writer appends newline-terminated records and flushes them. an

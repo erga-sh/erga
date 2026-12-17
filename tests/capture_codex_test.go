@@ -158,6 +158,48 @@ func TestCaptureCodexSelectsBeforeCheckingFormat(t *testing.T) {
 	capture("--session", supported).wantCode(t, 0)
 }
 
+func TestCaptureCodexLatestRejectsUnidentifiableNewestRollout(t *testing.T) {
+	const olderID = "00000000-0000-4000-8000-000000000083"
+	for _, id := range []string{`"private-invalid-id"`, `123`, `null`, `{"private":"id"}`, `["private-id"]`} {
+		t.Run(id, func(t *testing.T) {
+			f := newCommitFixture(t)
+			project, err := filepath.EvalSymlinks(f.opts.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projectJSON, err := json.Marshal(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := t.TempDir()
+			f.opts.env = append(f.opts.env, "CODEX_HOME="+home)
+			dir := filepath.Join("sessions", "2026", "12", "05")
+			if err := os.MkdirAll(filepath.Join(home, dir), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const olderFile = "rollout-2026-12-05T10-00-00-" + olderID + ".jsonl"
+			const newerFile = "rollout-2026-12-05T11-00-00-00000000-0000-4000-8000-000000000084.jsonl"
+			fixture := readFixture(t, filepath.Join("fixtures", "codex", "metadata", "source", dir, olderFile))
+			older := strings.ReplaceAll(fixture, `"@PROJECT@"`, string(projectJSON))
+			newer := strings.NewReplacer(`"id":"`+olderID+`"`, `"id":`+id, olderID, "private-invalid-id", "T10:00:00Z", "T11:00:00Z").Replace(older)
+			writeCommitFixtureFile(t, filepath.Join(home, dir, olderFile), []byte(older))
+			writeCommitFixtureFile(t, filepath.Join(home, dir, newerFile), []byte(newer))
+
+			r := ergaWith(t, f.opts, "capture", "--agent", "codex", "--latest")
+			r.wantCode(t, 1)
+			r.wantStdout(t)
+			r.wantStderr(t, "could not identify codex rollout")
+			if strings.Contains(r.stderr, "private") || strings.Contains(r.stderr, newerFile) {
+				t.Error("capture diagnostic exposed rollout data")
+			}
+			catalog := ergaWith(t, f.opts, "session", "list", "--json")
+			catalog.wantCode(t, 0)
+			catalog.wantStdout(t, "[]")
+			ergaWith(t, f.opts, "capture", "--agent", "codex", "--session", olderID).wantCode(t, 0)
+		})
+	}
+}
+
 func TestCaptureCodexSelectsAssociatedUnambiguousRun(t *testing.T) {
 	f := newCommitFixture(t)
 	project, err := filepath.EvalSymlinks(f.opts.dir)

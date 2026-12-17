@@ -157,7 +157,7 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 	var refs []agent.SessionRef
 	var unidentified error
 	if err := walkRollouts(ctx, root, func(rel string) error {
-		meta, err := sourceIdentity(ctx, root, rel)
+		meta, err := sourceMetadata(ctx, root, rel)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -171,7 +171,13 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 		if err != nil || !within(project, origin) {
 			return nil
 		}
-		refs = append(refs, meta.ref(origin, filepath.Join(home, rel)))
+		ref := meta.ref(origin, filepath.Join(home, rel))
+		if !uuidRE.MatchString(meta.ID) {
+			// Keep the run's place in the order so --latest cannot fall back
+			// past it, but never key or capture it.
+			ref.Key, ref.VendorID, ref.Diagnostic = "", "", errSource
+		}
+		refs = append(refs, ref)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -238,6 +244,18 @@ func matchesFilename(path, id string) bool {
 // sourceIdentity reads only the fields needed for association and ordering.
 // In particular, future and child rollouts can have a different source shape.
 func sourceIdentity(ctx context.Context, root *os.Root, rel string) (metadataIdentity, error) {
+	identity, err := sourceMetadata(ctx, root, rel)
+	if err != nil {
+		return metadataIdentity{}, err
+	}
+	if !uuidRE.MatchString(identity.ID) {
+		return metadataIdentity{}, errRollout
+	}
+	return identity, nil
+}
+
+// sourceMetadata validates origin and start time but not the run identity.
+func sourceMetadata(ctx context.Context, root *os.Root, rel string) (metadataIdentity, error) {
 	line, err := sourceHeader(ctx, root, rel)
 	if err != nil {
 		return metadataIdentity{}, err
@@ -246,12 +264,22 @@ func sourceIdentity(ctx context.Context, root *os.Root, rel string) (metadataIde
 		Type    string         `json:"type"`
 		Payload jsontext.Value `json:"payload"`
 	}
-	var identity metadataIdentity
+	// The id is decoded separately so that a non-string id leaves the run
+	// ordered but unidentified rather than unreadable.
+	var meta struct {
+		ID      jsontext.Value `json:"id"`
+		CWD     string         `json:"cwd"`
+		Started string         `json:"timestamp"`
+	}
 	if decode(line, &e) != nil || e.Type != "session_meta" || e.Payload.Kind() != '{' ||
-		decode(e.Payload, &identity) != nil || !uuidRE.MatchString(identity.ID) || !filepath.IsAbs(identity.CWD) {
+		decode(e.Payload, &meta) != nil || !filepath.IsAbs(meta.CWD) {
 		return metadataIdentity{}, errRollout
 	}
-	if _, err := parseTime(identity.Started); err != nil {
+	if _, err := parseTime(meta.Started); err != nil {
+		return metadataIdentity{}, errRollout
+	}
+	identity := metadataIdentity{CWD: meta.CWD, Started: meta.Started}
+	if meta.ID.Kind() == '"' && decode(meta.ID, &identity.ID) != nil {
 		return metadataIdentity{}, errRollout
 	}
 	return identity, nil

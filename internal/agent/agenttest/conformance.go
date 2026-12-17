@@ -178,7 +178,9 @@ func checkDetection(name string, d agent.Detection) error {
 }
 
 func validRef(ref agent.SessionRef) bool {
-	return ref.Key != "" && filepath.IsAbs(ref.Project) && filepath.IsAbs(ref.Source)
+	identified := ref.Key != "" && ref.Diagnostic == ""
+	unidentified := ref.Key == "" && ref.VendorID == "" && ref.Diagnostic != "" && !ref.StartedAt.IsZero()
+	return (identified || unidentified) && filepath.IsAbs(ref.Project) && filepath.IsAbs(ref.Source)
 }
 
 func compareRefs(a, b agent.SessionRef) int {
