@@ -91,6 +91,9 @@ func TestCodexSetupRejectsInvalidConfigurationBeforeWriting(t *testing.T) {
 		{"malformed JSON", "hooks.json", `{"hooks":`},
 		{"unknown standalone setting", "hooks.json", `{"unrecognized":true}`},
 		{"missing command", "hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}`},
+		{"mis-cased command", "hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","Command":"echo local"}]}]}}`},
+		{"mis-cased type", "hooks.json", `{"hooks":{"Stop":[{"hooks":[{"Type":"command","command":"echo local"}]}]}}`},
+		{"mis-cased mcp server", "hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","Server":"local","tool":"inspect"}]}]}}`},
 		{"malformed inline group", "config.toml", "[hooks]\nStop = true\n"},
 		{"malformed TOML", "config.toml", `[hooks`},
 		{"different group shape", "hooks.json", `{"hooks":{"Stop":[{"matcher":"", "hooks":[{"type":"command","command":"erga capture --hook codex","timeout":1}]}]}}`},
@@ -284,6 +287,14 @@ func TestCodexSetupAndRemovalWithInstructionOverride(t *testing.T) {
 	run().wantCode(t, 0)
 	protocol := readFixture(t, path)
 	writeFixture(t, override, "# later override\n")
+	hooks := filepath.Join(f.opts.dir, codexHookFile)
+	installed := readFixture(t, hooks)
+	conflict := run()
+	conflict.wantCode(t, 1)
+	conflict.wantStderr(t, "AGENTS.md", "AGENTS.override.md", "--remove")
+	if readFixture(t, path) != protocol || readFixture(t, override) != "# later override\n" || readFixture(t, hooks) != installed {
+		t.Fatal("setup changed files when a new override shadowed the installed protocol")
+	}
 	run("--remove").wantCode(t, 0)
 	if readFixture(t, path) != "# local guidance\n" || readFixture(t, override) != "# later override\n" {
 		t.Fatal("removal left or changed instruction bytes")
@@ -298,7 +309,7 @@ func TestCodexSetupAndRemovalWithInstructionOverride(t *testing.T) {
 	writeFixture(t, path, protocol)
 	r := run("--remove")
 	r.wantCode(t, 1)
-	r.wantStderr(t, "both instruction files")
+	r.wantStderr(t, "both instruction files", "manually remove one", "--remove")
 	if readFixture(t, path) != protocol {
 		t.Fatal("removal changed ambiguous instruction files")
 	}

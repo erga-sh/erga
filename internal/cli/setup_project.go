@@ -166,8 +166,25 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 		}
 	}
 
+	// Prepare every replacement before publishing any approved target.
+	// Keep the destination directories pinned and any exclude lock held.
+	prepared := make([]*preparedSetupTarget, 0, len(changes))
 	for _, target := range changes {
-		if err := target.apply(); err != nil {
+		item, err := target.prepare()
+		if err != nil {
+			return fmt.Errorf("%s: %w", target.label, err)
+		}
+		defer item.close()
+		prepared = append(prepared, item)
+	}
+	for _, item := range prepared {
+		if err := checkInstructions(item.dir, item.path, item.target.before); err != nil {
+			return fmt.Errorf("%s: %w", item.target.label, err)
+		}
+	}
+	for _, item := range prepared {
+		target := item.target
+		if err := publishSetupFile(item.dir, item.path, item.temp, target.before, target.after, target.mode()); err != nil {
 			return fmt.Errorf("%s: %w", target.label, err)
 		}
 	}
@@ -205,15 +222,10 @@ func (t *setupTarget) mode() fs.FileMode {
 	return t.before.info.Mode().Perm()
 }
 
-func (t *setupTarget) openDir(create bool) (*os.Root, error) {
+func (t *setupTarget) openDir() (*os.Root, error) {
 	if t.dir != "." {
 		info, err := t.root.Lstat(t.dir)
-		if create && errors.Is(err, fs.ErrNotExist) {
-			if err := t.root.Mkdir(t.dir, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-				return nil, err
-			}
-			info, err = t.root.Lstat(t.dir)
-		}
+
 		if err != nil {
 			return nil, err
 		}
@@ -235,7 +247,7 @@ func (t *setupTarget) openDir(create bool) (*os.Root, error) {
 }
 
 func (t *setupTarget) read() (instructionSnapshot, error) {
-	dir, err := t.openDir(false)
+	dir, err := t.openDir()
 	if errors.Is(err, fs.ErrNotExist) {
 		return instructionSnapshot{name: t.name}, nil
 	}
@@ -255,7 +267,7 @@ func (t *setupTarget) verify() error {
 }
 
 func (t *setupTarget) checkWritable() error {
-	dir, err := t.openDir(false)
+	dir, err := t.openDir()
 	if err != nil {
 		return err
 	}
@@ -263,23 +275,68 @@ func (t *setupTarget) checkWritable() error {
 	return checkInstructionWritable(dir, t.before)
 }
 
-func (t *setupTarget) apply() error {
-	dir, err := t.openDir(t.after != nil)
-	if err != nil {
-		return err
+type preparedSetupTarget struct {
+	target           *setupTarget
+	dir              *os.Root
+	path, temp, lock string
+	createdDir       fs.FileInfo
+}
+
+func (t *setupTarget) prepare() (_ *preparedSetupTarget, err error) {
+	item := &preparedSetupTarget{target: t, path: filepath.Join(t.root.Name(), t.dir)}
+	defer func() {
+		if err != nil {
+			item.close()
+		}
+	}()
+	item.dir, err = t.openDir()
+	if errors.Is(err, fs.ErrNotExist) && t.after != nil {
+		if err = t.root.Mkdir(t.dir, 0o777); err == nil {
+			item.createdDir, err = t.root.Lstat(t.dir)
+		}
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		item.dir, err = t.openDir()
 	}
-	defer func() { _ = dir.Close() }()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkInstructions(item.dir, item.path, t.before); err != nil {
+		return nil, err
+	}
 	if t.exclude {
 		// Respect the lock used by erga init to change this same file.
 		name := t.name + ".lock"
-		lock, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		lock, err := item.dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer func() { _ = dir.Remove(name) }()
+		item.lock = name
 		if err := lock.Close(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return applyInstructions(dir, filepath.Join(t.root.Name(), t.dir), t.before, t.after, t.mode())
+	item.temp, err = prepareSetupFile(item.dir, t.before, t.after, t.mode())
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (p *preparedSetupTarget) close() {
+	if p.dir != nil {
+		if p.temp != "" {
+			_ = p.dir.Remove(p.temp)
+		}
+		if p.lock != "" {
+			_ = p.dir.Remove(p.lock)
+		}
+		_ = p.dir.Close()
+	}
+	if p.createdDir != nil {
+		if current, err := p.target.root.Lstat(p.target.dir); err == nil && os.SameFile(p.createdDir, current) {
+			_ = p.target.root.Remove(p.target.dir)
+		}
+	}
 }

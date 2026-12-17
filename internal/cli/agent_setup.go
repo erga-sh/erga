@@ -160,33 +160,38 @@ func approveSetup(in invocation) error {
 	}
 }
 
-func applyInstructions(root *os.Root, project string, before instructionSnapshot, after []byte, mode fs.FileMode) error {
-	if err := checkInstructions(root, project, before); err != nil {
-		return err
-	}
-	if after == nil {
-		return root.Remove(before.name)
-	}
+func prepareSetupFile(root *os.Root, before instructionSnapshot, after []byte, mode fs.FileMode) (string, error) {
 	tempName := ".erga-setup-" + rand.Text()
 	tempMode := mode
 	if before.info != nil {
 		tempMode = 0o600
 	}
-	file, err := createInstructionTemp(root, tempName, tempMode, before.info != nil)
+	replacing := before.info != nil && after != nil
+	file, err := createInstructionTemp(root, tempName, tempMode, replacing)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer func() { _ = root.Remove(tempName) }()
-	_, writeErr := file.Write(after)
-	if writeErr == nil {
-		writeErr = preserveSetupPermissions(root, before, file)
+	var writeErr error
+	if after != nil {
+		_, writeErr = file.Write(after)
+		if writeErr == nil {
+			writeErr = preserveSetupPermissions(root, before, file)
+		}
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return err
+		_ = root.Remove(tempName)
+		return "", err
 	}
+	return tempName, nil
+}
+
+func publishSetupFile(root *os.Root, project, tempName string, before instructionSnapshot, after []byte, mode fs.FileMode) error {
 	// Recheck the approved bytes immediately before replacing the target.
 	if err := checkInstructions(root, project, before); err != nil {
 		return err
+	}
+	if after == nil {
+		return root.Remove(before.name)
 	}
 	if before.info == nil {
 		return publishNewSetupFile(root, tempName, before.name, after, mode)

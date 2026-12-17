@@ -2,11 +2,21 @@ package cli
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func applyInstructions(root *os.Root, project string, before instructionSnapshot, after []byte, mode fs.FileMode) error {
+	temp, err := prepareSetupFile(root, before, after, mode)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Remove(temp) }()
+	return publishSetupFile(root, project, temp, before, after, mode)
+}
 
 func TestApplyInstructionsDetectsChangedProposal(t *testing.T) {
 	t.Parallel()

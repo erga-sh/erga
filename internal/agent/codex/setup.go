@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/erga-sh/erga/internal/agent"
-	"github.com/pelletier/go-toml/v2"
+	"github.com/pelletier/go-toml/v2" // Read and validate config.toml only. Never serialize it.
 )
 
 const (
@@ -35,25 +35,27 @@ func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool) 
 	if err != nil {
 		return nil, err
 	}
+	standardRemoved, err := agent.EditProtocol(standard, true)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", instructions, err)
+	}
+	overrideRemoved, err := agent.EditProtocol(over, true)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", override, err)
+	}
+	hasStandard := !bytes.Equal(standard, standardRemoved)
+	hasOverride := !bytes.Equal(over, overrideRemoved)
+	if hasStandard && hasOverride {
+		return nil, errors.New("both instruction files contain an erga protocol block; manually remove one marked block, then rerun erga agent setup codex --remove")
+	}
+	if !remove && hasStandard && len(over) > 0 {
+		return nil, fmt.Errorf("%s shadows the protocol in %s; run erga agent setup codex --remove before reinstalling", override, instructions)
+	}
 	target, data := instructions, standard
-	if remove {
-		standardRemoved, err := agent.EditProtocol(standard, true)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", instructions, err)
-		}
-		overrideRemoved, err := agent.EditProtocol(over, true)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", override, err)
-		}
-		if !bytes.Equal(standard, standardRemoved) && !bytes.Equal(over, overrideRemoved) {
-			return nil, errors.New("both instruction files contain an erga protocol block")
-		}
-		if !bytes.Equal(over, overrideRemoved) || (bytes.Equal(standard, standardRemoved) && len(over) > 0) {
-			target, data = override, over
-		}
-	} else if len(over) > 0 {
+	if hasOverride || (!hasStandard && len(over) > 0) {
 		target, data = override, over
 	}
+
 	protocol, err := agent.EditProtocol(data, remove)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", target, err)
@@ -303,7 +305,8 @@ func validateGroup(group []byte) (bool, error) {
 			OnFailure              *string `json:"onFailure"`
 			AdditionalContextLimit *uint64 `json:"additionalContextLimit"`
 		}
-		if json.Unmarshal(group[handler.start:handler.end], &spec) != nil ||
+		// decode uses exact JSON property names, as Codex does.
+		if decode(group[handler.start:handler.end], &spec) != nil ||
 			(spec.OnFailure != nil && *spec.OnFailure != "continue" && *spec.OnFailure != "block") {
 			return false, errMalformedHooks
 		}
