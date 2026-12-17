@@ -74,7 +74,13 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 		if err != nil {
 			return err
 		}
-		if edit.Exclude {
+		if edit.Exclude && remove {
+			// Removal keeps local exclusions as they are and never adds
+			// one, but it must not delete or edit a tracked local file.
+			if target.gitState == "tracked" {
+				return fmt.Errorf("%s: generated file is tracked", target.label)
+			}
+		} else if edit.Exclude {
 			generated = append(generated, target)
 			excludeFile, rule, err := code.SetupExclude(ctx, project, path)
 			if err != nil {

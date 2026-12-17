@@ -175,3 +175,17 @@ func TestDetectAdvertisesHookCaptureWithStore(t *testing.T) {
 		t.Fatalf("detection %+v, %v", d, err)
 	}
 }
+
+func TestDecodeObjectRejectsTrailingBytes(t *testing.T) {
+	t.Parallel()
+	for _, data := range []string{`{"a":1} garbage`, `{"a":1} {}`, `{"a":1}]`} {
+		var v map[string]any
+		if err := decodeObject([]byte(data), &v); err == nil {
+			t.Errorf("%q decoded", data)
+		}
+	}
+	var v map[string]any
+	if err := decodeObject([]byte("{\"a\":1}\n"), &v); err != nil {
+		t.Fatalf("valid payload with a trailing newline: %v", err)
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -81,7 +83,7 @@ func decodeObject(data []byte, target any) error {
 	if err := json.Unmarshal(value, target); err != nil {
 		return err
 	}
-	if _, err := decoder.ReadToken(); err == nil {
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
 		return errSource
 	}
 	return nil

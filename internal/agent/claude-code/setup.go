@@ -48,8 +48,8 @@ func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool
 		return nil, fmt.Errorf("%w: settings exceed %d bytes, the limit hook capture reads", errSettings, maxSettingsSize)
 	}
 	// The hook target must stay local. Marking every existing or written
-	// settings file, including one removal deletes, keeps the shared
-	// planner's tracked-file rejection in force.
+	// settings file, including one removal deletes, lets the shared planner
+	// reject a tracked target; on removal it adds no exclusion.
 	return []agent.SetupEdit{
 		{Path: instructionFile, After: protocol, Exclude: instructions == nil && protocol != nil},
 		{Path: settingsFile, After: hooks, Exclude: hooks != nil || settings != nil},

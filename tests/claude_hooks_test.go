@@ -196,6 +196,37 @@ func TestClaudeCodeRemovalRejectsTrackedHookTarget(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeRemovalNeverAddsExclusion(t *testing.T) {
+	for name, gitignore := range map[string]string{"unexcluded": "", "re-included by .gitignore": "!/.claude/settings.local.json\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newCommitFixture(t)
+			installClaudeProbe(t, &f.opts)
+			settings := filepath.Join(f.opts.dir, claudeSettings)
+			if err := os.Mkdir(filepath.Dir(settings), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const original = "{\n  \"model\": \"x\"\n}\n"
+			writeFixture(t, settings, original)
+			// Setup before git init leaves the settings file unexcluded.
+			ergaWith(t, f.opts, "agent", "setup", "claude-code", "--yes").wantCode(t, 0)
+			f.gitCommand(t, exec.Command(f.git, "init"))
+			if gitignore != "" {
+				writeFixture(t, filepath.Join(f.opts.dir, ".gitignore"), gitignore)
+			}
+			exclude := filepath.Join(f.opts.dir, ".git", "info", "exclude")
+			excludeBefore := readFixture(t, exclude)
+			r := ergaWith(t, f.opts, "agent", "setup", "claude-code", "--remove", "--yes")
+			r.wantCode(t, 0)
+			if strings.Contains(r.stdout, "info/exclude") || readFixture(t, exclude) != excludeBefore {
+				t.Fatalf("removal changed the exclude file:\n%s", r.stdout)
+			}
+			if readFixture(t, settings) != original {
+				t.Fatalf("removal left settings %q", readFixture(t, settings))
+			}
+		})
+	}
+}
+
 func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	f := newCommitFixture(t)
 	other := newCommitFixture(t)
