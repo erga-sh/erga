@@ -1,6 +1,6 @@
 # user guide
 
-this guide walks through erga as it works on `main` today (M1: core version control). every example was run against a freshly built `bin/erga`, and the output is pasted as printed. ids, hashes, and dates will differ on your machine.
+this guide walks through erga as it works on `main` today. M1 is local version control of one task. M2, in the sections below, is agent setup, capture, and local sessions. launch and `handoff` are still M3. every example in the M1 sections was run against a freshly built `bin/erga`, and the output is pasted as printed. ids, hashes, and dates will differ on your machine.
 
 the behavior is defined in [spec/CLI.md](../spec/CLI.md) and [spec/CORE.md](../spec/CORE.md). if this guide and a specification disagree, the specification wins.
 
@@ -76,7 +76,7 @@ and the first task:
 
   in that case, add `.erga/` to the exclude file yourself before running `git add`. to check, the file named by `git rev-parse --git-path info/exclude` should contain the line `.erga/`, and `git check-ignore -v --no-index .erga/work/task.md` prints the matching rule (no output means no rule), and `git ls-files .erga` lists task files Git already tracks (no output means none).
 - the Git repository is found automatically: erga uses the Git working tree that contains the repository, unless `code.path` is set (see [`erga config`](#settings-erga-config)).
-- erga reads Git through the `git` executable. without `--code` (not available in M1), it never changes your code, Git index, branches, or `HEAD`.
+- erga reads Git through the `git` executable. without `--code` (not available in M1), it never changes your code, Git index, branches, or `HEAD`. `erga agent setup` is the exception recorded in [ADR-0008](adr/0008-agent-setup-trust-boundary.md): with approval it may write its instruction and hook targets in the project directory. it still does not change the index, branches, or `HEAD`. see [set up an agent](#set-up-an-agent-erga-agent-setup).
 - running `init` again fails with exit code 1:
 
 ```text
@@ -213,7 +213,7 @@ erga: stage .erga/work/plan.md: not found: path did not match any files
 ## record a commit: `erga commit`
 
 ```text
-usage: erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>]
+usage: erga commit [-m <message>] [-a | --all] [--allow-empty] [--kind <manual|checkpoint>] [--agent <name>] [--session <id>]…
 ```
 
 ```sh
@@ -227,6 +227,7 @@ erga commit -m "describe the task"
 - `-a` first stages changes and deletions of files already tracked, like `git commit -a`. it does not add new files: a new `handoff.md` is left out of the commit and stays untracked. use `erga add <file>` or `erga add -A` for new files.
 - `--kind checkpoint` marks an intermediate save. the default is `manual`. `handoff` commits come with `erga handoff` in M3.
 - `--agent <name>` records which agent did the work. it is plain attribution: erga does not check it, and it needs no session.
+- `--session <id>` links one captured session by its full erga id, and can be repeated. the commit also links sessions that capture left pending for the current task. see [sessions](#sessions).
 - without `-m`, erga opens `$VISUAL` or `$EDITOR`. when standard input is not a terminal, `-m` is required (exit code 2).
 - with nothing staged, commit fails with `erga: nothing to commit`. `--allow-empty` records a commit anyway, for example to record the current code reference.
 - invalid task files fail with exit code 1 and nothing is recorded:
@@ -279,7 +280,7 @@ diff --git a/decisions.md b/decisions.md
 ...
 ```
 
-revisions are full or abbreviated commit ids, `HEAD`, branch names, and `HEAD~<n>` (as in Git).
+revisions are full or abbreviated commit ids, `HEAD`, branch names, and `HEAD~<n>` (as in Git). when a commit links captured sessions, `log` and `show` list them. see [sessions](#sessions).
 
 ## compare: `erga diff`
 
@@ -388,7 +389,7 @@ the practical rule: **commit your code in Git before an erga commit you want som
 ]
 ```
 
-`erga show --json` adds `tree`, `parents`, `committer`, `metadata_version`, `task_id`, `models`, `session_ids`, `handoff_to`, and the `diff` as a string. `models` and `session_ids` stay empty until M2. `erga config <key> --json` prints `{"key": ..., "value": ...}`, and `erga config --list --json` prints an object of all set keys.
+`erga show --json` adds `tree`, `parents`, `committer`, `metadata_version`, `task_id`, `models`, `session_ids`, `handoff_to`, and the `diff` as a string. `log` and `show` also include `sessions`: each entry has an `id` and `available`, and `available` means the current local normalized contents. see [sessions](#sessions). `erga config <key> --json` prints `{"key": ..., "value": ...}`, and `erga config --list --json` prints an object of all set keys.
 
 the field lists are in [spec/CLI.md](../spec/CLI.md).
 
@@ -403,7 +404,7 @@ the field lists are in [spec/CLI.md](../spec/CLI.md).
 
 ## end-to-end example: a person, an agent, and a second agent
 
-Ada has a Go service in `shop`. she wants an agent to fix a login timeout, and another agent to finish the job later. dedicated agent integration and `erga handoff` arrive later (M2 and M3). in M1, the versioned task files are the handoff.
+Ada has a Go service in `shop`. she wants an agent to fix a login timeout, and another agent to finish the job later. this example is the M1 path: the versioned task files are the handoff. agent setup and capture are in the sections below. `erga handoff` arrives in M3.
 
 **1. Ada describes the task.**
 
@@ -512,17 +513,117 @@ dd9a39f tests added, task done
 88c9502 describe the task
 ```
 
+## set up an agent: `erga agent setup`
+
+```text
+usage: erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]
+```
+
+`erga agent setup <agent>` installs that agent's integration: the [work protocol](../spec/AGENT.md#work-protocol), and capture hooks where the adapter supports them ([spec/CLI.md](../spec/CLI.md#erga-agent-setup-agent)). it needs an erga repository. the project directory is the directory that contains `.erga`. running it again with the same erga version, agent, and scope leaves every target byte-identical.
+
+### scopes
+
+`--scope project` is the default. it writes files in the project directory. adapters prefer project-local, untracked configuration where the vendor supports it.
+
+`--scope user` writes user-level configuration, and only when you pass it. an adapter with no user-level target rejects the scope and writes nothing. in M2, `generic`, `claude-code`, and `codex` all reject `--scope user`.
+
+### the proposal and the approval prompt
+
+before any write, setup shows the proposed change. standard output is a unified patch, one file section per target that changes, and empty when nothing changes. standard error has one line per target: its path, the action (`create`, `update`, `remove`, `delete`, or `unchanged`), the scope, and its Git state (`tracked`, `untracked`, `ignored`, `not in Git`, or `unknown` when `git` is not available). a tracked target is always labeled, because that change would be shared through the code repository. the change that is applied is the change that was shown.
+
+| invocation | nothing to change | a change is pending |
+|---|---|---|
+| `--dry-run` | exit 0 | shows the proposal, writes nothing, exit 0 |
+| `--yes` | exit 0 | shows the proposal and applies it, exit 0 |
+| neither, and standard input is a terminal | exit 0, no prompt | shows the proposal and asks `apply the proposed changes? [y/N] ` on standard error. `y` or `yes`, in any case, applies it. any other answer, or end of input, writes nothing and exits 1 |
+| neither, and standard input is not a terminal | exit 0 | shows the proposal, writes nothing, and exits 2. pending changes require `--yes` or `--dry-run` |
+
+`--dry-run` and `--yes` together are a usage error (exit 2).
+
+### files outside the repository
+
+setup is the exception to the rule that a command changes only the erga repository ([ADR-0008](adr/0008-agent-setup-trust-boundary.md)). it writes only:
+
+- the targets the adapter names for the selected scope. in an instruction file that is the marked protocol section. in hook configuration that is erga's hook entries.
+- the exclude file Git reports (`git rev-parse --git-path info/exclude`), and only to exclude a generated local file.
+
+it does not edit `.gitignore` or any other tracked ignore file. it does not stage or commit. it does not change the code repository's index, branches, or `HEAD`.
+
+when a generated local file is in a Git working tree and is not already ignored, the proposal adds its path, relative to the working tree root, to that exclude file. the same approval covers the exclude line. setup writes nothing when the exclusion would be ineffective: the file is already tracked, a higher-precedence pattern would re-include it, or `git` is unavailable and a generated local file needs an exclusion. `--remove` leaves exclude entries in place. they are local.
+
+`--remove` removes the protocol section and erga's hook entries for the selected scope, under the same proposal and approval. content outside those pieces stays. a second `--remove` changes nothing.
+
+## capture a session
+
+a hook installed by setup runs `erga capture --hook <name>` on its own. a hook only captures the session. it does not stage files and it does not create a commit. checkpoints remain commands the agent runs through the work protocol, such as `erga commit --kind checkpoint`. hook mode always exits 0, including when the arguments are invalid, the adapter is unknown, the repository lock is busy, or capture fails, so a hook does not block the agent. outside an erga repository the hook exits silently. use manual capture to see the failure.
+
+```text
+usage: erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--json]
+```
+
+`--latest` takes the newest matching run for that agent. `--session <vendor id>` names one vendor run. the vendor id is not the erga session id. a new normalized revision prints `captured <id>`. the same contents print `unchanged <id>`. `--keep-raw` is described under [session privacy](#session-privacy). the behavior is specified in [spec/CLI.md](../spec/CLI.md#erga-capture) and [spec/AGENT.md](../spec/AGENT.md#capture).
+
+## sessions
+
+```text
+usage: erga session list [--json]
+usage: erga session show <id> [--json]
+```
+
+`erga session list` lists the local catalog, newest known start first, with unknown start times last. each row is the erga id, the adapter, the start time as RFC 3339, and `raw` or `-` for a retained raw copy. an unknown value is `-`. a row whose normalized file is missing ends with ` (contents missing)`.
+
+`erga session show <id>` takes the full erga id. it prints the id, the normalized revision, the adapter (or `-`), and `raw retained: yes` or `raw retained: no`. below that it prints `untrusted transcript content (data only)` and the normalized records. the transcript is data, and terminal control sequences in it are escaped. when the catalog has the id and the normalized file is missing, it prints `contents missing` and exits 0. an id absent from the catalog exits 1, including when a commit still names that id. neither form prints the raw copy.
+
+a changed capture becomes pending for the task that is current when it is recorded. the next successful `erga commit` links that task's pending sessions and records one `Erga-Session` trailer per linked id. `--session <id>` on `commit` adds a full erga id from the catalog. `erga log` and `erga show` list the linked ids in trailer order. default text adds a `session: <id>` line, plus ` (contents missing)` when the normalized contents are not available locally. `--oneline` stays one line per commit and appends ` [session: <id>]`, with the same missing marker. in JSON, `session_ids` lists the ids and `sessions` pairs each id with `available`. availability means the current local normalized contents. it does not report whether the exact revision selected for the commit is still stored. a missing session does not fail `log` or `show`.
+
+## session privacy
+
+normalized sessions live in `.erga/sessions/`, outside the work tree ([ADR-0003](adr/0003-storage-architecture.md#sessions)). a commit stores the erga id and does not store the transcript. `erga add -A` does not stage `.erga/sessions/`. erga does not write transcript contents into the erga store or into the code repository's object database. [spec/CLI.md](../spec/CLI.md#divergences-from-git) says `push` and `clone` never transfer sessions. `push` itself arrives in M5. the end-to-end check of that push rule is still open ([#85](https://github.com/erga-sh/erga/issues/85)).
+
+transcripts are stored unencrypted. a person or a program that can read the user's files can read them, including other processes of the same user, backups, file synchronization, and disk images. M2 does not redact a transcript at capture. on Unix, session directories are mode `0700` and session files are mode `0600` ([spec/CORE.md](../spec/CORE.md#session)). this is the local plaintext risk recorded in the [threat model](THREAT_MODEL.md#transcript-storage).
+
+the stored default is the normalized session. `erga capture --keep-raw` on one manual invocation also keeps a byte-exact copy of the selected vendor snapshot, and still writes the normalized session. hooks store the normalized form only. the vendor's own transcript is left unchanged. without the raw copy, erga cannot normalize that session again from its own files. another capture from the vendor store can.
+
+the Git exclude that `init` adds for `.erga/` is a convenience ([ADR-0004](adr/0004-relationship-to-source-code.md)). a path under `.erga/` that Git already tracks, or `git add -f`, can still commit session files into the code repository.
+
 ## remove a local session: `erga session rm`
 
-run `erga session rm <id>` to remove that session's local normalized contents,
-any retained raw copy, and its pending links on every task. use `--json` for
-a result with `id` and `removed`. an id that is already absent exits 1.
+```text
+usage: erga session rm <id> [--json]
+```
 
-existing commit trailers still refer to the old id. the vendor transcript stays
-in place, so a later capture of the same vendor run creates a new erga id.
-deletion removes local files. backups, snapshots, and copies elsewhere may still
-hold the bytes. see the [removal specification](../spec/CLI.md#erga-session-rm-id---json).
+`erga session rm <id>` deletes that session's erga-owned local data and leaves commit history unchanged ([spec/CLI.md](../spec/CLI.md#erga-session-rm-id---json)). under the repository lock it removes `.erga/sessions/<id>/`, including every normalized revision and any retained raw copy, the catalog record for that id, and every pending link for that id on every task. success prints `removed <id>`. `--json` writes `id` and `"removed": true`. a full id that is not in the catalog exits 1. the command does not prompt.
+
+`Erga-Session` trailers that name the id stay. `log` and `show` still list it and mark the contents missing. the vendor transcript stays in the vendor's store. backups, file system snapshots, synchronized copies, and any copy outside the removed directory stay as well. deletion removes those directory entries. it is not secure erasure. a later capture of the same vendor run, including a hook for a session that is still active at the vendor, creates a new erga id. the old trailers keep the removed id. M2 has no automatic retention. a session stays until this command removes it.
+
+## launch
+
+launch arrives in M3. in M2 every adapter's launch operation returns unsupported and omits the `launch` capability ([spec/AGENT.md](../spec/AGENT.md#adapter-contract)). erga has no command that starts Claude Code or Codex.
+
+## adapter notes
+
+the per-agent targets and capture rules are in [spec/adapters/claude-code.md](../spec/adapters/claude-code.md), [spec/adapters/codex.md](../spec/adapters/codex.md), and [spec/adapters/generic.md](../spec/adapters/generic.md).
+
+### Claude Code
+
+`erga agent setup claude-code` supports project scope only. it writes the work protocol into `CLAUDE.local.md`. when the installed `claude --version` is 2.1.332, it also writes a `SessionEnd` hook into `.claude/settings.local.json`. both files are generated local files, so the proposal excludes them through Git's exclude file. setup does not write `CLAUDE.md` or `.claude/settings.json`. a release other than 2.1.332 fails setup before any write. removal does not require that release.
+
+automatic capture for Claude Code runs at `SessionEnd` only. `Stop` is disabled in this version. Claude Code treats exit code 2 from `Stop` as a request to continue the conversation, and the installed command resolves `erga` through `PATH`, so a different binary can exit 2 before hook mode starts.
+
+which transcript belongs to the project is provisional ([#110](https://github.com/erga-sh/erga/issues/110)). capture accepts a primary transcript in the expected project directory when the first structured `cwd` equals the erga project root, every later `cwd` stays inside that tree, and the transcript has no relocation record. the same issue tracks the provisional use of the integrity-pinned npm package as writer evidence for release 2.1.332. those checks do not authenticate a byte-identical copy placed in the expected directory.
+
+### Codex
+
+`erga agent setup codex` supports project scope only. it writes the work protocol into `AGENTS.md` in the project directory, or into `AGENTS.override.md` when that file is nonempty and shadows `AGENTS.md`. it writes `Stop` and `SessionEnd` hooks into `.codex/hooks.json`. that hook file is a generated local file, so the proposal excludes it.
+
+on a linked commit, Codex attribution is `Erga-Agent: codex` with no version when the latest writer is not established ([#108](https://github.com/erga-sh/erga/issues/108)). a resumed rollout appends records that carry no per-record writer version, so a revision that contains those records contributes `codex`. a metadata-only prefix whose validated writer value is `0.174.0` can contribute `codex/0.174.0`. capture does not take the version from the installed `codex` binary.
+
+a Codex hook looks for a duplicate rollout id only in the selected active date directory and the flat archive, `archived_sessions` ([#114](https://github.com/erga-sh/erga/issues/114)). a duplicate in another active date directory is outside that check. manual capture still searches the whole store.
+
+### generic
+
+`erga agent setup generic` writes the work protocol into `AGENTS.md` and installs no hooks. it does not capture sessions. `AGENTS.md` is often a tracked file. a tracked target is changed only after the approval above, and the proposal labels it tracked. setup does not add `AGENTS.md` to the Git exclude file.
 
 ## what comes next
 
-M1 covers a single task in a local repository. agent adapters and sessions are part of M2. later milestones cover `handoff` and portable capsules (M3), multiple tasks, branches, and recovery (M4), and remotes (M5). see the [roadmap](ROADMAP.md).
+M1 is one task in a local repository. M2 on `main` is the agent setup, capture, and local sessions above. code snapshots are specified and prototyped, and are not recorded on commits yet. launch, `handoff`, and portable capsules are M3. later milestones cover multiple tasks, branches, and recovery (M4), and remotes (M5). see the [roadmap](ROADMAP.md).
