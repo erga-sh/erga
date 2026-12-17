@@ -42,7 +42,7 @@ do not silently resolve contradictory specifications. identify the conflict and 
 
 - keep the core usable without a cloud account or a specific agent vendor.
 - keep task state, agent sessions, and source code conceptually distinct.
-- the storage architecture is decided in ADR-0003. do not choose a license without an explicit project decision.
+- the storage architecture is decided in ADR-0003. erga is licensed under the MIT License (see LICENSE).
 - propose CLI, capsule, adapter, and recovery semantics in specifications before implementation.
 - do not promise that external side effects can be undone by restoring local state.
 - do not store credentials, secrets, or private session content in shared artifacts.
