@@ -62,6 +62,12 @@ func captureProject(ctx context.Context, repo *repository.Repository, selected, 
 }
 
 func sameCaptureWorkTree(ctx context.Context, root, project string) bool {
+	// The callers already resolved both directories physically. A single
+	// physical directory cannot belong to two Git worktrees. Avoid launching
+	// Git for this case on the hook's deadline path.
+	if sameCapturePath(root, project) {
+		return true
+	}
 	base, err := code.Discover(ctx, root, "")
 	if errors.Is(err, code.ErrGitUnavailable) {
 		// Projects without Git still support capture. With a repository
@@ -70,9 +76,6 @@ func sameCaptureWorkTree(ctx context.Context, root, project string) bool {
 	}
 	if err != nil {
 		return false
-	}
-	if sameCapturePath(root, project) {
-		return true
 	}
 	origin, err := code.Discover(ctx, project, "")
 	if err != nil {

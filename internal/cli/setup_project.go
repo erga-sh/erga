@@ -34,7 +34,7 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 		target := &setupTarget{root: root, dir: filepath.Dir(path), name: filepath.Base(path), label: filepath.ToSlash(path)}
 		before, err := target.read()
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("%s: %w", target.label, err)
 		}
 		target.before = before
 		readTargets[path] = target
@@ -77,7 +77,7 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 			generated = target
 			excludePath, excludeRule, err = code.SetupExclude(ctx, project, path)
 			if err != nil {
-				return fmt.Errorf("%s: %w", path, err)
+				return fmt.Errorf("%s: %w", target.label, err)
 			}
 			if excludePath != "" {
 				target, err := planSetupExclude(project, excludePath, excludeRule)
