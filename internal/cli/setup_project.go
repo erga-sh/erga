@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/erga-sh/erga/internal/agent"
 	"github.com/erga-sh/erga/internal/code"
@@ -58,9 +59,9 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 			return err
 		}
 	}
-	var targets []*setupTarget
-	var generated *setupTarget
-	var excludePath, excludeRule string
+	var targets, generated []*setupTarget
+	var excludePath string
+	var excludeRules []string
 	for _, edit := range edits {
 		path := filepath.FromSlash(edit.Path)
 		target := readTargets[path]
@@ -73,23 +74,33 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 		if err != nil {
 			return err
 		}
-		if edit.Exclude {
-			generated = target
-			excludePath, excludeRule, err = code.SetupExclude(ctx, project, path)
+		if edit.Exclude && remove {
+			// Removal keeps local exclusions as they are and never adds
+			// one, but it must not delete or edit a tracked local file.
+			if target.gitState == "tracked" {
+				return fmt.Errorf("%s: generated file is tracked", target.label)
+			}
+		} else if edit.Exclude {
+			generated = append(generated, target)
+			excludeFile, rule, err := code.SetupExclude(ctx, project, path)
 			if err != nil {
 				return fmt.Errorf("%s: %w", target.label, err)
 			}
-			if excludePath != "" {
-				target, err := planSetupExclude(project, excludePath, excludeRule)
-				if err != nil {
-					return fmt.Errorf("%s: %w", excludePath, err)
-				}
-				defer func() { _ = target.root.Close() }()
-				// Install the exclude before creating the file it protects.
-				targets = append([]*setupTarget{target}, targets...)
+			if excludeFile != "" {
+				excludePath = excludeFile
+				excludeRules = append(excludeRules, rule)
 			}
 		}
 		targets = append(targets, target)
+	}
+	if excludePath != "" {
+		target, err := planSetupExclude(project, excludePath, excludeRules)
+		if err != nil {
+			return fmt.Errorf("%s: %w", excludePath, err)
+		}
+		defer func() { _ = target.root.Close() }()
+		// Install the exclude before creating the files it protects.
+		targets = append([]*setupTarget{target}, targets...)
 	}
 	var changes []*setupTarget
 	for _, target := range targets {
@@ -156,14 +167,21 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 			return fmt.Errorf("%s: target changed Git state after the proposal", target.label)
 		}
 	}
-	if generated != nil {
-		path, rule, err := code.SetupExclude(ctx, project, filepath.FromSlash(generated.label))
+	var rules []string
+	for _, target := range generated {
+		path, rule, err := code.SetupExclude(ctx, project, filepath.FromSlash(target.label))
 		if err != nil {
-			return fmt.Errorf("%s: %w", generated.label, err)
+			return fmt.Errorf("%s: %w", target.label, err)
 		}
-		if path != excludePath || rule != excludeRule {
-			return errors.New("approved Git exclusion changed after the proposal")
+		if path != "" {
+			if path != excludePath {
+				return errors.New("approved Git exclusion changed after the proposal")
+			}
+			rules = append(rules, rule)
 		}
+	}
+	if !slices.Equal(rules, excludeRules) {
+		return errors.New("approved Git exclusion changed after the proposal")
 	}
 
 	// Prepare every replacement before publishing any approved target.
@@ -191,7 +209,7 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 	return nil
 }
 
-func planSetupExclude(project, path, rule string) (*setupTarget, error) {
+func planSetupExclude(project, path string, rules []string) (*setupTarget, error) {
 	parent := filepath.Dir(path)
 	root, err := os.OpenRoot(filepath.Dir(parent))
 	if err != nil {
@@ -211,7 +229,9 @@ func planSetupExclude(project, path, rule string) (*setupTarget, error) {
 	if len(target.after) > 0 && target.after[len(target.after)-1] != '\n' {
 		target.after = append(target.after, '\n')
 	}
-	target.after = append(target.after, rule+"\n"...)
+	for _, rule := range rules {
+		target.after = append(target.after, rule+"\n"...)
+	}
 	return target, nil
 }
 
