@@ -52,6 +52,19 @@ func openInstructionTemp(dir *os.File, name string, access, disposition uint32) 
 	return handle, err
 }
 
+func checkSetupDeleteAccess(root *os.Root, name string) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	handle, err := openInstructionTemp(dir, name, windows.DELETE, windows.FILE_OPEN)
+	if err != nil {
+		return err
+	}
+	return windows.CloseHandle(handle)
+}
+
 func renameNewInstructions(root *os.Root, name, target string) error {
 	dir, err := root.Open(".")
 	if err != nil {

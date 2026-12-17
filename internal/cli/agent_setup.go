@@ -161,6 +161,11 @@ func approveSetup(in invocation) error {
 }
 
 func prepareSetupFile(root *os.Root, before instructionSnapshot, after []byte, mode fs.FileMode) (string, error) {
+	if after == nil {
+		if err := checkSetupDeleteAccess(root, before.name); err != nil {
+			return "", fmt.Errorf("check target deletion: %w", err)
+		}
+	}
 	tempName := ".erga-setup-" + rand.Text()
 	tempMode := mode
 	if before.info != nil {

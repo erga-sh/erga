@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -98,7 +100,7 @@ func checkInlineHooks(value any) error {
 	// The inline configuration also stores review and enablement state. It
 	// affects Codex's permissions and is not part of the hook declaration.
 	delete(hooks, "state")
-	data, err := json.Marshal(map[string]any{"hooks": hooks})
+	data, err := json.Marshal(map[string]any{"hooks": preserveTOMLFloats(hooks)})
 	if err != nil {
 		return errMalformedHooks
 	}
@@ -117,6 +119,24 @@ func checkInlineHooks(value any) error {
 		}
 	}
 	return nil
+}
+
+// Keep TOML floats distinct from integers when validating the converted
+// hook declarations. The default JSON encoder can omit the decimal point.
+func preserveTOMLFloats(value any) any {
+	switch value := value.(type) {
+	case float64:
+		return json.Number(strconv.FormatFloat(value, 'e', -1, 64))
+	case map[string]any:
+		for key, child := range value {
+			value[key] = preserveTOMLFloats(child)
+		}
+	case []any:
+		for i, child := range value {
+			value[i] = preserveTOMLFloats(child)
+		}
+	}
+	return value
 }
 
 // An inserted group's JSON whitespace records which containers setup created.
@@ -322,7 +342,7 @@ func validateGroup(group []byte) (bool, error) {
 			if spec.Server == nil || spec.Tool == nil {
 				return false, errMalformedHooks
 			}
-			if i := namedEntry(fields, "input"); i >= 0 && group[fields[i].start] != '{' {
+			if i := namedEntry(fields, "input"); i >= 0 && !validMCPInput(group[fields[i].start:fields[i].end]) {
 				return false, errMalformedHooks
 			}
 		case "prompt", "agent":
@@ -331,6 +351,42 @@ func validateGroup(group []byte) (bool, error) {
 		}
 	}
 	return found, nil
+}
+
+// The tagged Codex deserializer requires values representable as TOML for
+// trust hashing. In particular it rejects nulls and unsigned-only integers.
+func validMCPInput(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var input map[string]any
+	return d.Decode(&input) == nil && input != nil && representableMCPValue(input)
+}
+
+func representableMCPValue(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case json.Number:
+		if unsigned, err := strconv.ParseUint(string(value), 10, 64); err == nil {
+			return unsigned <= math.MaxInt64
+		}
+		// Codex parses numbers outside its integer range as finite floats.
+		_, err := value.Float64()
+		return err == nil
+	case []any:
+		for _, item := range value {
+			if !representableMCPValue(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, item := range value {
+			if !representableMCPValue(item) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func exactGroup(data []byte) bool {

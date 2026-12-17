@@ -26,3 +26,34 @@ func TestEditHooksPreservesEmptyContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPHookAcceptsRepresentableInput(t *testing.T) {
+	const input = `{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"local","tool":"inspect","input":{"values":[true,9223372036854775807,9223372036854775808.0,{"label":"fixture"}]}}]}]}}`
+	edited, err := editHooks([]byte(input), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := editHooks(edited, true)
+	if err != nil || string(removed) != input {
+		t.Fatalf("valid MCP input changed after setup and removal: %s (%v)", removed, err)
+	}
+}
+
+func TestPlanProjectSetupAcceptsTOMLFloatMCPInput(t *testing.T) {
+	const input = `[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "mcp_tool"
+server = "local"
+tool = "inspect"
+input = { metadata = { count = 9223372036854775808.0 } }
+`
+	_, err := (Adapter{}).PlanProjectSetup(func(name string) ([]byte, error) {
+		if name == inlineFile {
+			return []byte(input), nil
+		}
+		return nil, nil
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
