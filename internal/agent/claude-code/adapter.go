@@ -78,14 +78,9 @@ func (Adapter) Detect(ctx context.Context) (agent.Detection, error) {
 	}
 	if store != "" {
 		d.SessionStore = store
-		d.Capabilities = append(d.Capabilities, "capture.import", "usage")
+		d.Capabilities = append(d.Capabilities, "capture.import", "capture.hook", "usage")
 	}
 	return d, nil
-}
-
-// ResolveHook is unavailable until Claude Code hook dispatch is verified.
-func (Adapter) ResolveHook(context.Context, string, []byte) (agent.SessionRef, error) {
-	return agent.SessionRef{}, agent.ErrNotSupported
 }
 
 // Launch is deferred to M3.

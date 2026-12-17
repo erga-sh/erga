@@ -35,7 +35,11 @@ func TestMain(m *testing.M) {
 		if len(os.Args) != 2 || os.Args[1] != "--version" {
 			os.Exit(3)
 		}
-		fmt.Println("2.1.332 (Claude Code)")
+		version := os.Getenv("ERGA_TEST_CLAUDE_VERSION")
+		if version == "" {
+			version = "2.1.332"
+		}
+		fmt.Println(version + " (Claude Code)")
 		os.Exit(0)
 	}
 	if name := filepath.Base(os.Args[0]); name == "git" || name == "git.exe" {
