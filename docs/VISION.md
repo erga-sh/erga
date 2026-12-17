@@ -73,6 +73,6 @@ decisions are recorded as ADRs in [adr/](adr/):
 - how task history relates to source code history: [ADR-0004](adr/0004-relationship-to-source-code.md).
 - work tree layout and task file formats: [ADR-0005](adr/0005-work-tree-and-task-files.md).
 
-still open: license and contribution terms.
+still open: contribution terms.
 
 this document states direction, not a finished specification.

@@ -39,3 +39,7 @@ make build   # builds bin/erga
 ```
 
 see [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+
+## license
+
+MIT, see LICENSE.
