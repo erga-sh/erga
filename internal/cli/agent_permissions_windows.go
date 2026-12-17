@@ -52,7 +52,20 @@ func openInstructionTemp(dir *os.File, name string, access, disposition uint32) 
 	return handle, err
 }
 
-func renameNewInstructions(root *os.Root, name string) error {
+func checkSetupDeleteAccess(root *os.Root, name string) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	handle, err := openInstructionTemp(dir, name, windows.DELETE, windows.FILE_OPEN)
+	if err != nil {
+		return err
+	}
+	return windows.CloseHandle(handle)
+}
+
+func renameNewInstructions(root *os.Root, name, target string) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
@@ -65,17 +78,23 @@ func renameNewInstructions(root *os.Root, name string) error {
 	defer func() { _ = windows.CloseHandle(handle) }()
 	// FILE_RENAME_INFORMATION with ReplaceIfExists set to false. The
 	// destination is a basename relative to the same pinned directory.
+	encoded, err := windows.UTF16FromString(target)
+	if err != nil {
+		return err
+	}
+	encoded = encoded[:len(encoded)-1]
 	var info struct {
 		ReplaceIfExists uint32
 		RootDirectory   windows.Handle
 		FileNameLength  uint32
-		FileName        [len(genericInstructions)]uint16
+		FileName        [256]uint16
 	}
 	info.RootDirectory = windows.Handle(dir.Fd())
-	info.FileNameLength = uint32(len(info.FileName) * 2)
-	for i := range info.FileName {
-		info.FileName[i] = uint16(genericInstructions[i])
+	if len(encoded) > len(info.FileName) {
+		return windows.ERROR_FILENAME_EXCED_RANGE
 	}
+	info.FileNameLength = uint32(len(encoded) * 2)
+	copy(info.FileName[:], encoded)
 	return windows.NtSetInformationFile(handle, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)),
 		uint32(unsafe.Offsetof(info.FileName))+info.FileNameLength, windows.FileRenameInformation)
 }

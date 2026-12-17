@@ -297,3 +297,39 @@ func TestResolveHookRejectsUntrustedFields(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveHookKeepsUnrelatedHistoryOutsideTheWorkerBudget(t *testing.T) {
+	s := prepareFixture(t, "paginated")
+	source := s.Fixtures[0].Ref.Source
+	history := filepath.Join(s.VendorRoot, "sessions", "2025")
+	for day := range 31 {
+		dir := filepath.Join(history, "01", fmt.Sprintf("%02d", day+1))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for session := range 96 {
+			name := fmt.Sprintf("rollout-2025-01-%02dT10-00-00-00000000-0000-4000-8000-%012d.jsonl", day+1, 1000+session)
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() > 0 {
+		unrelated := filepath.Join(history, "01", "01")
+		if err := os.Chmod(unrelated, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Chmod(unrelated, 0700); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// The system worker has 150 ms for association and capture together.
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	ref, err := s.Adapter.ResolveHook(ctx, s.Project, s.Fixtures[0].Hook)
+	if err != nil || ref.Source != source || ctx.Err() != nil {
+		t.Fatalf("hook resolution exceeded its budget or missed the selected source: %v, %v", err, ctx.Err())
+	}
+}

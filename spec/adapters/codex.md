@@ -124,9 +124,9 @@ fails capture. `Sessions` returns only project matches in contract order, using
 the metadata start time. when validated metadata identifies a matching run but
 the selected source profile is unsupported, report the format error.
 `--latest` takes the newest run that passes the repository and work-tree
-association checks, and capture repeats those checks under the lock. a UUID
-recorded in more than one rollout is ambiguous only when it is the selected
-run; other runs stay selectable. `--latest` must not silently fall back to an
+association checks, and capture repeats those checks under the lock. manual
+discovery treats a UUID recorded in more than one rollout in the store as
+ambiguous only when it is the selected run; other runs stay selectable. `--latest` must not silently fall back to an
 older run. [hook input fields][hook-input] · [App Server
 lifecycle][app-server] · [tagged metadata][events]
 
@@ -193,8 +193,12 @@ before opening any payload-derived path, and recheck identity on the opened
 handle. require the initial metadata id to match the hook id and run the
 same profile check as manual import. a null, missing, ambiguous, or
 mismatched source gives a content-free failure with manual capture as the
-fallback. payload fields are data and are never used as shell commands.
-[OpenAI's common hook input fields][hook-input]
+fallback. hook capture checks for a duplicate UUID only in the selected
+active date directory and the flat archive. for an archive payload, use the
+date in the rollout basename to select the active directory. a duplicate
+in a different active date directory is outside this check, but manual
+capture detects it. payload fields are data and are never used as shell
+commands. [OpenAI's common hook input fields][hook-input]
 
 the installed hook follows the contract's 200 ms caller budget and 150 ms
 worker deadline. its vendor-facing response is exit 0 with `{}` on standard
@@ -281,7 +285,11 @@ malformed targets or an ineffective exclusion for generated local files.
 a project hook inherited from the main checkout of a linked work tree may
 only capture when the exact erga group is present in the independently
 selected physical project's own hook file. a hook loaded from another project
-cannot authorize writes here. [OpenAI's hook discovery and config shape][hook-config]
+cannot authorize writes here. the fixed command and the Codex hook payload
+do not identify the configuration that invoked them. if a user configures
+the same hook globally, a project with the exact local group still authorizes
+the invocation. a project without the matching local group captures nothing.
+[OpenAI's hook discovery and config shape][hook-config]
 
 show the exact changes before applying them. label tracked targets, support
 `--dry-run` and explicit interactive or `--yes` approval, and write nothing
@@ -297,9 +305,12 @@ and leaves other settings, entries, and Git excludes intact. look for the
 marked block in both instruction files at that directory so a later
 override does not strand a previously installed block. if both contain
 blocks, report ambiguity before writing. remove files with no remaining
-content under the shared removal rules. hand removal uses the same markers
-and hook group shapes. repeat setup and repeat removal are byte-identical
-no-ops when already in the requested state.
+content under the shared removal rules. an unchanged configuration that
+contained neither erga group before setup returns to its original bytes,
+or remains absent after removal if setup created it. an exact group is
+removed even if it predates setup. hand removal uses the same markers and
+hook group shapes. repeat setup and repeat removal are byte-identical no-ops
+when already in the requested state.
 
 ## synthetic fixture plan
 

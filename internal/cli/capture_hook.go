@@ -272,26 +272,28 @@ const (
 	hookLocked
 	hookCaptureFailed
 	hookWorkerFailed
+	hookProjectUnauthorized
 )
 
 var hookDiagnostics = [...]string{
-	hookArguments:       "invalid hook arguments",
-	hookUnknownAdapter:  "unknown adapter",
-	hookRepository:      "could not verify the hook repository",
-	hookRedirect:        "hook repository override would redirect capture",
-	hookInput:           "could not read hook payload",
-	hookMalformed:       "malformed hook payload",
-	hookPayloadTooLarge: "hook payload exceeds 64 KiB",
-	hookTimeout:         "hook capture timed out",
-	hookUnsupported:     "adapter does not support capture",
-	hookResolve:         "could not resolve hook session",
-	hookProject:         "could not verify session project association",
-	hookSource:          "could not verify or read session source",
-	hookSourceTooLarge:  "session source exceeds 64 MiB",
-	hookOutputTooLarge:  "normalized session output exceeds 64 MiB",
-	hookLocked:          "repository is locked",
-	hookCaptureFailed:   "could not capture session (check current task, transcript format, and storage)",
-	hookWorkerFailed:    "could not run the hook capture worker",
+	hookArguments:           "invalid hook arguments",
+	hookUnknownAdapter:      "unknown adapter",
+	hookRepository:          "could not verify the hook repository",
+	hookRedirect:            "hook repository override would redirect capture",
+	hookInput:               "could not read hook payload",
+	hookMalformed:           "malformed hook payload",
+	hookPayloadTooLarge:     "hook payload exceeds 64 KiB",
+	hookTimeout:             "hook capture timed out",
+	hookUnsupported:         "adapter does not support capture",
+	hookResolve:             "could not resolve hook session",
+	hookProject:             "could not verify session project association",
+	hookSource:              "could not verify or read session source",
+	hookSourceTooLarge:      "session source exceeds 64 MiB",
+	hookOutputTooLarge:      "normalized session output exceeds 64 MiB",
+	hookLocked:              "repository is locked",
+	hookCaptureFailed:       "could not capture session (check current task, transcript format, and storage)",
+	hookWorkerFailed:        "could not run the hook capture worker",
+	hookProjectUnauthorized: "no matching project hook configuration",
 }
 
 func printCaptureHook(stdout, stderr io.Writer, response string, result hookResult) {
@@ -304,6 +306,12 @@ func printCaptureHook(stdout, stderr io.Writer, response string, result hookResu
 }
 
 func captureHook(ctx context.Context, adapter agent.Adapter, repo *repository.Repository, payload []byte) hookResult {
+	if authorizer, ok := adapter.(agent.ProjectHookAuthorizer); ok && !authorizer.AuthorizeProjectHook(ctx, repo.Root(), payload) {
+		if ctx.Err() != nil {
+			return hookTimeout
+		}
+		return hookProjectUnauthorized
+	}
 	project, err := captureProjectRoot(ctx, repo)
 	if err != nil {
 		return captureHookResult(ctx, err, hookProject)

@@ -95,3 +95,22 @@ type Command struct {
 	Args []string
 	Dir  string
 }
+
+// ProjectSetup plans adapter-owned project edits without writing any files.
+type ProjectSetup interface {
+	PlanProjectSetup(read func(string) ([]byte, error), remove bool) ([]SetupEdit, error)
+}
+
+// SetupEdit is a proposed project-relative file replacement. A nil After
+// deletes the target. Exclude marks a newly generated local file.
+type SetupEdit struct {
+	Path    string
+	After   []byte
+	Exclude bool
+}
+
+// ProjectHookAuthorizer checks adapter-specific configuration at the
+// independently discovered erga project before vendor data is opened.
+type ProjectHookAuthorizer interface {
+	AuthorizeProjectHook(ctx context.Context, ergaRoot string, payload []byte) bool
+}

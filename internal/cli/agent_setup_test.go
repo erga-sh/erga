@@ -2,11 +2,21 @@ package cli
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func applyInstructions(root *os.Root, project string, before instructionSnapshot, after []byte, mode fs.FileMode) error {
+	temp, err := prepareSetupFile(root, before, after, mode)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Remove(temp) }()
+	return publishSetupFile(root, project, temp, before, after, mode)
+}
 
 func TestApplyInstructionsDetectsChangedProposal(t *testing.T) {
 	t.Parallel()
@@ -20,7 +30,7 @@ func TestApplyInstructionsDetectsChangedProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	before, err := readInstructions(root)
+	before, err := readSetupFile(root, genericInstructions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +99,7 @@ func TestPublishNewInstructionsDoesNotReplace(t *testing.T) {
 	if err := root.WriteFile(genericInstructions, []byte("concurrent edit"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishNewInstructions(root, temp, []byte("proposed"), 0o600); err == nil {
+	if err := publishNewSetupFile(root, temp, genericInstructions, []byte("proposed"), 0o600); err == nil {
 		t.Fatal("publication overwrote a newly created target")
 	}
 	if got, err := root.ReadFile(genericInstructions); err != nil || string(got) != "concurrent edit" {
@@ -98,7 +108,7 @@ func TestPublishNewInstructionsDoesNotReplace(t *testing.T) {
 	if err := root.Remove(genericInstructions); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishNewInstructions(root, temp, []byte("proposed"), 0o600); err != nil {
+	if err := publishNewSetupFile(root, temp, genericInstructions, []byte("proposed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := root.ReadFile(genericInstructions); err != nil || string(got) != "proposed" {

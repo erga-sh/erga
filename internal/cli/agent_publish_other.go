@@ -7,6 +7,6 @@ import (
 	"os"
 )
 
-func renameNewInstructions(*os.Root, string) error {
+func renameNewInstructions(*os.Root, string, string) error {
 	return errors.ErrUnsupported
 }

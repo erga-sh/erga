@@ -156,13 +156,47 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 	defer func() { _ = root.Close() }()
 	var refs []agent.SessionRef
 	var unidentified error
+	if err := walkRollouts(ctx, root, func(rel string) error {
+		meta, err := sourceIdentity(ctx, root, rel)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if unidentified == nil {
+				unidentified = err
+			}
+			return nil
+		}
+		origin, err := physicalDir(meta.CWD)
+		if err != nil || !within(project, origin) {
+			return nil
+		}
+		refs = append(refs, meta.ref(origin, filepath.Join(home, rel)))
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if len(refs) == 0 && unidentified != nil {
+		return nil, unidentified
+	}
+	slices.SortFunc(refs, func(a, b agent.SessionRef) int {
+		if !a.StartedAt.Equal(b.StartedAt) {
+			return b.StartedAt.Compare(a.StartedAt)
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	return refs, ctx.Err()
+}
+
+// walkRollouts enumerates plain rollout candidates without following links.
+func walkRollouts(ctx context.Context, root *os.Root, visit func(string) error) error {
 	for _, subtree := range []string{"sessions", "archived_sessions"} {
 		info, err := root.Lstat(subtree)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, errStore
+			return errStore
 		}
 		if !info.IsDir() {
 			continue
@@ -188,38 +222,13 @@ func (Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionRef
 			if !strings.HasSuffix(path, ".jsonl") {
 				return nil
 			}
-			rel := filepath.FromSlash(path)
-			meta, err := sourceIdentity(ctx, root, rel)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if unidentified == nil {
-					unidentified = err
-				}
-				return nil
-			}
-			origin, err := physicalDir(meta.CWD)
-			if err != nil || !within(project, origin) {
-				return nil
-			}
-			refs = append(refs, meta.ref(origin, filepath.Join(home, rel)))
-			return nil
+			return visit(filepath.FromSlash(path))
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if len(refs) == 0 && unidentified != nil {
-		return nil, unidentified
-	}
-	slices.SortFunc(refs, func(a, b agent.SessionRef) int {
-		if !a.StartedAt.Equal(b.StartedAt) {
-			return b.StartedAt.Compare(a.StartedAt)
-		}
-		return strings.Compare(a.Key, b.Key)
-	})
-	return refs, ctx.Err()
+	return nil
 }
 
 func matchesFilename(path, id string) bool {
@@ -249,19 +258,11 @@ func sourceIdentity(ctx context.Context, root *os.Root, rel string) (metadataIde
 }
 
 func sourceHeader(ctx context.Context, root *os.Root, rel string) ([]byte, error) {
-	before, err := root.Lstat(rel)
-	if err != nil || !before.Mode().IsRegular() {
-		return nil, errSource
-	}
-	f, err := root.OpenFile(rel, readFlags, 0)
+	f, after, err := openRegular(root, rel)
 	if err != nil {
-		return nil, errSource
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	after, err := f.Stat()
-	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
-		return nil, errSource
-	}
 	line, err := readMetadataLine(ctx, bufio.NewReader(f))
 	if err != nil {
 		return nil, err
@@ -271,6 +272,23 @@ func sourceHeader(ctx context.Context, root *os.Root, rel string) ([]byte, error
 		return nil, errSource
 	}
 	return line, nil
+}
+
+func openRegular(root *os.Root, rel string) (*os.File, os.FileInfo, error) {
+	before, err := root.Lstat(rel)
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, nil, errSource
+	}
+	f, err := root.OpenFile(rel, readFlags, 0)
+	if err != nil {
+		return nil, nil, errSource
+	}
+	after, err := f.Stat()
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		_ = f.Close()
+		return nil, nil, errSource
+	}
+	return f, after, nil
 }
 
 // SnapshotSource restricts reopening to the supported store layout.
