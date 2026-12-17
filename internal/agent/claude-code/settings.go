@@ -38,11 +38,12 @@ type container struct {
 // editSettings installs or removes erga's SessionEnd group, changing no other
 // bytes. data is nil for a missing file; a nil result deletes the file.
 func editSettings(data []byte, remove bool) ([]byte, error) {
+	created := markerExistingEvent
 	if data == nil {
 		if remove {
 			return nil, nil
 		}
-		data = []byte("{}\n")
+		data, created = []byte("{}\n"), markerCreatedFile
 	}
 	root, err := parseDocument(data)
 	if err != nil {
@@ -62,21 +63,46 @@ func editSettings(data []byte, remove bool) ([]byte, error) {
 	case remove && index < 0:
 		return data, nil
 	case remove:
-		return removeGroup(data, root, hooks, events, index), nil
+		return removeGroup(data, root, *hooks, *events, index), nil
 	case index >= 0:
 		return data, nil
 	}
-	group := value{object: []member{{"hooks", value{array: []value{{object: []member{
-		{"type", value{text: "command"}}, {"command", value{text: hookCommand}},
-	}}}}}}}
+	group := func(marker int) value {
+		return value{marker: strings.Repeat("\t", marker), object: []member{{"hooks", value{array: []value{{object: []member{
+			{"type", value{text: "command"}}, {"command", value{text: hookCommand}},
+		}}}}}}}
+	}
 	switch {
 	case events != nil:
-		return insert(data, *events, "", group), nil
+		return insert(data, *events, "", group(markerExistingEvent)), nil
 	case hooks != nil:
-		return insert(data, *hooks, "SessionEnd", value{array: []value{group}}), nil
+		return insert(data, *hooks, "SessionEnd", value{array: []value{group(markerCreatedEvent)}}), nil
 	default:
-		return insert(data, root, "hooks", value{object: []member{{"SessionEnd", value{array: []value{group}}}}}), nil
+		created = max(created, markerCreatedHooks)
+		return insert(data, root, "hooks", value{object: []member{{"SessionEnd", value{array: []value{group(created)}}}}}), nil
 	}
+}
+
+// Tabs right after the installed group's opening brace record which
+// containers setup created. JSON and Claude Code ignore them, and group
+// recognition compares parsed values. Removal deletes only those containers,
+// so pre-existing empty ones come back byte for byte.
+const (
+	markerExistingEvent = iota
+	markerCreatedEvent
+	markerCreatedHooks
+	markerCreatedFile
+)
+
+func groupMarker(group []byte) int {
+	tabs := 0
+	for tabs < markerCreatedFile && 1+tabs < len(group) && group[1+tabs] == '\t' {
+		tabs++
+	}
+	if next := 1 + tabs; tabs > 0 && next < len(group) && strings.IndexByte("\r\n\"", group[next]) < 0 {
+		return markerExistingEvent
+	}
+	return tabs
 }
 
 func parseDocument(data []byte) (container, error) {
@@ -181,6 +207,11 @@ func findReserved(events *container) (int, error) {
 		if err := json.Unmarshal(entry.value, &group); err != nil {
 			return -1, err
 		}
+		if object, ok := group.(map[string]any); !ok {
+			return -1, fmt.Errorf("%w: hook group is not an object", errSettings)
+		} else if _, ok := object["hooks"].([]any); !ok {
+			return -1, fmt.Errorf("%w: hook group has no \"hooks\" array", errSettings)
+		}
 		if reflect.DeepEqual(group, reservedGroup) {
 			if index >= 0 {
 				return -1, fmt.Errorf("%w: duplicate erga hook group", errSettings)
@@ -204,19 +235,48 @@ func runsErga(group any) bool {
 	return false
 }
 
-// removeGroup deletes erga's group and every container that setup could have
-// created for it and that it leaves empty.
-func removeGroup(data []byte, root container, hooks, events *container, index int) []byte {
-	if len(events.entries) > 1 {
-		return cut(data, *events, index)
+// removeGroup deletes erga's group and the containers its marker says setup
+// created, as long as they hold nothing else.
+func removeGroup(data []byte, root, hooks, events container, index int) []byte {
+	level := groupMarker(events.entries[index].value)
+	if level >= markerCreatedEvent && len(events.entries) > 1 {
+		level = markerExistingEvent
 	}
-	if len(hooks.entries) > 1 {
-		return cut(data, *hooks, entryIndex(*hooks, "SessionEnd"))
+	if level >= markerCreatedHooks && len(hooks.entries) > 1 {
+		level = markerCreatedEvent
 	}
-	if len(root.entries) > 1 {
-		return cut(data, root, entryIndex(root, "hooks"))
+	if level == markerCreatedFile && len(root.entries) > 1 {
+		level = markerCreatedHooks
 	}
-	return nil
+	switch level {
+	case markerCreatedFile:
+		return nil
+	case markerCreatedHooks:
+		return removeEntry(data, root, entryIndex(root, "hooks"))
+	case markerCreatedEvent:
+		return removeEntry(data, hooks, entryIndex(hooks, "SessionEnd"))
+	}
+	return removeEntry(data, events, index)
+}
+
+// removeEntry reverses insert: it cuts one of several entries, or strips a
+// sole entry with the line break and indentation insert added around it.
+func removeEntry(data []byte, c container, i int) []byte {
+	if len(c.entries) > 1 {
+		return cut(data, c, i)
+	}
+	entry := c.entries[0]
+	end := entry.end
+	leading := string(data[c.open+1 : entry.start])
+	for _, newline := range []string{"\r\n", "\n"} {
+		if strings.HasPrefix(leading, newline) {
+			if trailing := newline + lineIndent(data, c.open); bytes.HasPrefix(data[end:c.close], []byte(trailing)) {
+				end += len(trailing)
+			}
+			break
+		}
+	}
+	return append(append([]byte{}, data[:c.open+1]...), data[end:]...)
 }
 
 func entryIndex(c container, name string) int {
@@ -253,7 +313,7 @@ func insert(data []byte, c container, key string, v value) []byte {
 		indent := lineIndent(data, c.open)
 		f := format{newline: newline, unit: unit}
 		text = newline + indent + unit + f.entry(key, v, indent+unit) + newline + indent
-		return splice(data, c.open+1, c.close, text)
+		return splice(data, c.open+1, c.open+1, text)
 	}
 	last := c.entries[len(c.entries)-1]
 	space := precedingSpace(data, last.start)
@@ -308,6 +368,7 @@ func indentUnit(data []byte) string {
 
 // value is the small JSON tree that setup writes.
 type value struct {
+	marker string // whitespace right after an object's opening brace
 	text   string
 	object []member
 	array  []value
@@ -339,7 +400,7 @@ func (f format) render(v value, indent string) string {
 	inner := indent + f.unit
 	switch {
 	case v.object != nil:
-		opening, closing = "{", "}"
+		opening, closing = "{"+v.marker, "}"
 		for _, m := range v.object {
 			entries = append(entries, f.entry(m.name, m.value, inner))
 		}

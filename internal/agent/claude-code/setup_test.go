@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/erga-sh/erga/internal/agent"
@@ -51,7 +52,9 @@ func TestPlanProjectSetupTargets(t *testing.T) {
 		t.Fatalf("setup with existing instructions = %+v, %v", edits, err)
 	}
 	removed, err := Adapter{}.PlanProjectSetup(reader(map[string][]byte{"CLAUDE.local.md": protocol.After, ".claude/settings.local.json": hooks.After}), true)
-	if err != nil || removed[0].After != nil || removed[1].After != nil || removed[0].Exclude || removed[1].Exclude {
+	// Deleting an existing settings file keeps the local-file check, so the
+	// shared planner rejects a tracked hook target before removal deletes it.
+	if err != nil || removed[0].After != nil || removed[1].After != nil || removed[0].Exclude || !removed[1].Exclude {
 		t.Fatalf("removal = %+v, %v", removed, err)
 	}
 	if _, err := (Adapter{}).PlanProjectSetup(reader(map[string][]byte{".claude/settings.local.json": []byte("{")}), false); err == nil {
@@ -60,6 +63,16 @@ func TestPlanProjectSetupTargets(t *testing.T) {
 	failing := func(string) ([]byte, error) { return nil, fs.ErrPermission }
 	if _, err := (Adapter{}).PlanProjectSetup(failing, false); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("read error = %v", err)
+	}
+}
+
+func TestPlanProjectSetupRejectsSettingsHookAuthorizationCannotRead(t *testing.T) {
+	installProbe(t, "2.1.332 (Claude Code)")
+	for name, size := range map[string]int{"already too large": maxSettingsSize, "crosses the limit": maxSettingsSize - 20} {
+		settings := []byte(`{"model":"` + strings.Repeat("x", size) + `"}`)
+		if _, err := (Adapter{}).PlanProjectSetup(reader(map[string][]byte{".claude/settings.local.json": settings}), false); err == nil {
+			t.Errorf("%s: setup accepted settings that authorization cannot read", name)
+		}
 	}
 }
 

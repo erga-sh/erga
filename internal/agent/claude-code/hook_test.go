@@ -93,6 +93,8 @@ func TestResolveHookRejectsUntrustedPayloads(t *testing.T) {
 		"other event":          func(p map[string]any) { p["hook_event_name"] = "PreCompact" },
 		"missing event":        func(p map[string]any) { delete(p, "hook_event_name") },
 		"missing id":           func(p map[string]any) { delete(p, "session_id") },
+		"case-folded id name":  func(p map[string]any) { p["Session_ID"] = p["session_id"]; delete(p, "session_id") },
+		"case-folded event":    func(p map[string]any) { p["Hook_Event_Name"] = p["hook_event_name"]; delete(p, "hook_event_name") },
 		"non-string id":        func(p map[string]any) { p["session_id"] = 1 },
 		"invalid id":           func(p map[string]any) { p["session_id"] = "not-a-uuid" },
 		"upper-case id":        func(p map[string]any) { p["session_id"] = "ABCDEF00-0000-4000-8000-000000000001" },

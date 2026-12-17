@@ -180,6 +180,22 @@ func TestClaudeCodeSetupRejectsTrackedHookTarget(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeRemovalRejectsTrackedHookTarget(t *testing.T) {
+	f := newCommitFixture(t)
+	installClaudeProbe(t, &f.opts)
+	f.gitCommand(t, exec.Command(f.git, "init"))
+	ergaWith(t, f.opts, "agent", "setup", "claude-code", "--yes").wantCode(t, 0)
+	settings := filepath.Join(f.opts.dir, claudeSettings)
+	installed := readFixture(t, settings)
+	f.gitCommand(t, exec.Command(f.git, "add", "-f", "--", claudeSettings))
+	r := ergaWith(t, f.opts, "agent", "setup", "claude-code", "--remove", "--yes")
+	r.wantCode(t, 1)
+	r.wantStderr(t, claudeSettings, "tracked")
+	if readFixture(t, settings) != installed {
+		t.Fatal("removal changed a tracked hook target")
+	}
+}
+
 func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	f := newCommitFixture(t)
 	other := newCommitFixture(t)

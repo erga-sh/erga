@@ -9,7 +9,7 @@ import (
 const newSettings = `{
   "hooks": {
     "SessionEnd": [
-      {
+      {			
         "hooks": [
           {
             "type": "command",
@@ -31,14 +31,14 @@ func TestEditSettingsInstallAndRemove(t *testing.T) {
 		{
 			name:   "unrelated settings",
 			before: "{\n  \"permissions\": {\n    \"allow\": [\"Bash(ls)\"]\n  }\n}\n",
-			after: "{\n  \"permissions\": {\n    \"allow\": [\"Bash(ls)\"]\n  },\n  \"hooks\": {\n    \"SessionEnd\": [\n      {\n" +
+			after: "{\n  \"permissions\": {\n    \"allow\": [\"Bash(ls)\"]\n  },\n  \"hooks\": {\n    \"SessionEnd\": [\n      {\t\t\n" +
 				"        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"erga capture --hook claude-code\"\n" +
 				"          }\n        ]\n      }\n    ]\n  }\n}\n",
 		},
 		{
 			name:   "other events, tabs and CRLF",
 			before: "{\r\n\t\"hooks\": {\r\n\t\t\"Stop\": []\r\n\t}\r\n}",
-			after: "{\r\n\t\"hooks\": {\r\n\t\t\"Stop\": [],\r\n\t\t\"SessionEnd\": [\r\n\t\t\t{\r\n\t\t\t\t\"hooks\": [\r\n\t\t\t\t\t{\r\n" +
+			after: "{\r\n\t\"hooks\": {\r\n\t\t\"Stop\": [],\r\n\t\t\"SessionEnd\": [\r\n\t\t\t{\t\r\n\t\t\t\t\"hooks\": [\r\n\t\t\t\t\t{\r\n" +
 				"\t\t\t\t\t\t\"type\": \"command\",\r\n\t\t\t\t\t\t\"command\": \"erga capture --hook claude-code\"\r\n\t\t\t\t\t}\r\n" +
 				"\t\t\t\t]\r\n\t\t\t}\r\n\t\t]\r\n\t}\r\n}",
 		},
@@ -51,7 +51,20 @@ func TestEditSettingsInstallAndRemove(t *testing.T) {
 		{
 			name:   "empty object",
 			before: "{}\n",
-			after:  newSettings,
+			after: "{\n  \"hooks\": {\n    \"SessionEnd\": [\n      {\t\t\n        \"hooks\": [\n          {\n" +
+				"            \"type\": \"command\",\n            \"command\": \"erga capture --hook claude-code\"\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+		},
+		{
+			name:   "existing empty SessionEnd array",
+			before: `{"model":"x","hooks":{"SessionEnd":[]}}`,
+			after: "{\"model\":\"x\",\"hooks\":{\"SessionEnd\":[\n  {\n    \"hooks\": [\n      {\n        \"type\": \"command\",\n" +
+				"        \"command\": \"erga capture --hook claude-code\"\n      }\n    ]\n  }\n]}}",
+		},
+		{
+			name:   "existing empty hooks object with inner space",
+			before: "{\"model\":\"x\",\"hooks\":{ }}",
+			after: "{\"model\":\"x\",\"hooks\":{\n  \"SessionEnd\": [\n    {\t\n      \"hooks\": [\n        {\n          \"type\": \"command\",\n" +
+				"          \"command\": \"erga capture --hook claude-code\"\n        }\n      ]\n    }\n  ]\n }}",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,9 +85,6 @@ func TestEditSettingsInstallAndRemove(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := before
-			if tc.name == "empty object" {
-				want = nil // a settings object left without members is deleted
-			}
 			if string(removed) != string(want) || (removed == nil) != (want == nil) {
 				t.Fatalf("remove = %q, want %q", removed, want)
 			}
@@ -91,7 +101,9 @@ func TestEditSettingsRecognizesReservedGroupByValue(t *testing.T) {
 	if after, err := editSettings([]byte(installed), false); err != nil || string(after) != installed {
 		t.Fatalf("reordered reserved group was not recognized: %q, %v", after, err)
 	}
-	if after, err := editSettings([]byte(installed), true); err != nil || after != nil {
+	// A hand-installed group carries no creation marker: removal deletes it
+	// and keeps every container around it.
+	if after, err := editSettings([]byte(installed), true); err != nil || string(after) != "{ \"hooks\" : { \"SessionEnd\" : [ ] } }" {
 		t.Fatalf("removal = %q, %v", after, err)
 	}
 	middle := `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"a"}]},` +
@@ -122,6 +134,10 @@ func TestEditSettingsRejectsAmbiguousOrMalformed(t *testing.T) {
 		"modified group":   `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"erga capture --hook claude-code","timeout":5}]}]}}`,
 		"matcher group":    `{"hooks":{"SessionEnd":[{"matcher":"x","hooks":[{"type":"command","command":"erga capture --hook claude-code"}]}]}}`,
 		"shared group":     `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"erga capture --hook claude-code"},{"type":"command","command":"x"}]}]}}`,
+		"non-object group": `{"hooks":{"SessionEnd":[42]}}`,
+		"group sans hooks": `{"hooks":{"SessionEnd":[{"matcher":""}]}}`,
+		"hooks not array":  `{"hooks":{"SessionEnd":[{"hooks":{}}]}}`,
+		"case-folded name": `{"hooks":{"SessionEnd":[{"Hooks":[]}]}}`,
 		"byte order mark":  "\ufeff{}",
 		"invalid utf-8":    "{\"a\":\"\xff\"}",
 	} {

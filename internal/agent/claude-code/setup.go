@@ -13,6 +13,9 @@ import (
 
 const instructionFile = "CLAUDE.local.md"
 
+// maxSettingsSize bounds the settings file that hook authorization reads.
+const maxSettingsSize = 1 << 20
+
 // PlanProjectSetup edits CLAUDE.local.md and the local SessionEnd group.
 // Installing requires the verified release; removal works with any release.
 func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool) ([]agent.SetupEdit, error) {
@@ -41,9 +44,15 @@ func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool
 	if err != nil {
 		return nil, err
 	}
+	if len(hooks) > maxSettingsSize {
+		return nil, fmt.Errorf("%w: settings exceed %d bytes, the limit hook capture reads", errSettings, maxSettingsSize)
+	}
+	// The hook target must stay local. Marking every existing or written
+	// settings file, including one removal deletes, keeps the shared
+	// planner's tracked-file rejection in force.
 	return []agent.SetupEdit{
 		{Path: instructionFile, After: protocol, Exclude: instructions == nil && protocol != nil},
-		{Path: settingsFile, After: hooks, Exclude: hooks != nil},
+		{Path: settingsFile, After: hooks, Exclude: hooks != nil || settings != nil},
 	}, nil
 }
 
@@ -95,11 +104,11 @@ func readProjectSettings(project string) ([]byte, error) {
 	if err != nil || !os.SameFile(before, opened) {
 		return nil, errSettings
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxHookPayload*16+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxSettingsSize+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxHookPayload*16 {
+	if len(data) > maxSettingsSize {
 		return nil, errors.New("settings too large")
 	}
 	return data, nil
