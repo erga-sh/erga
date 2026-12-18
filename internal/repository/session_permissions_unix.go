@@ -12,6 +12,11 @@ func makeSessionDir(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil {
 		return err
 	}
+	// Restore owner bits masked at creation, before creating anything inside.
+	if err := os.Chmod(path, 0700); err != nil {
+		_ = os.Remove(path)
+		return ErrSessionProtection
+	}
 	if err := verifySessionPath(path, true); err != nil {
 		_ = os.Remove(path)
 		return err
@@ -20,7 +25,15 @@ func makeSessionDir(path string) error {
 }
 
 func createSessionFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Chmod(0600); err != nil {
+		discardSessionFile(file)
+		return nil, ErrSessionProtection
+	}
+	return file, nil
 }
 
 func verifySessionProtection(_ string, info fs.FileInfo, dir bool) error {

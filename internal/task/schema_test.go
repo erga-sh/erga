@@ -27,6 +27,9 @@ func TestSchemaFixtures(t *testing.T) {
 			for _, fixture := range fixtures {
 				t.Run(fixture.Name(), func(t *testing.T) {
 					kind, _, ok := strings.Cut(fixture.Name(), ".")
+					if ok && kind == "session" {
+						return // The session codec tests validate session fixtures.
+					}
 					if !ok || (kind != "task" && kind != "artifacts") {
 						t.Fatalf("fixture name must start with task. or artifacts.: %s", fixture.Name())
 					}

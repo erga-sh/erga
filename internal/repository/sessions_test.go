@@ -22,6 +22,23 @@ import (
 
 const privateText = "synthetic transcript that must stay local"
 
+func TestSessionCatalogRejectsInvalidPendingTaskID(t *testing.T) {
+	repo := sessionRepo(t)
+	captured := capture(t, repo, privateText)
+	dir := filepath.Join(repo.Dir(), "sessions")
+	catalog, err := loadSessionCatalog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Pending["t_01JD6X3Q8Y9K2M4N5P6R7S8T9U"] = map[string]string{captured.ID: captured.Revision}
+	if _, err := publishSessionCatalog(t.Context(), dir, catalog, lock.ReplaceFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSessionCatalog(dir); !errors.Is(err, errSessionCatalog) {
+		t.Fatalf("load catalog with invalid pending task ID = %v", err)
+	}
+}
+
 func sessionRepo(t *testing.T) *Repository {
 	t.Helper()
 	repo, err := Init(t.Context(), t.TempDir(), InitOptions{NoExclude: true})

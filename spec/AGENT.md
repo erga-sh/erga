@@ -208,6 +208,8 @@ the header requires `type`, `version`, `id`, `agent`, `vendor_format`, and `proj
 
 every event requires `type: "event"`, a `kind`, and a positive integer `seq`. when present, `role` is `user`, `assistant`, or `system`. `seq` starts at 1 and increases by 1. sequence numbers and token counts are bounded by 9223372036854775807 (the signed 64-bit maximum). timestamps are RFC 3339 in UTC with an uppercase `Z` suffix and seconds from `00` through `59`. omit `time` if the vendor did not record it.
 
+external schema validators that use float64 numbers may round the signed 64-bit maximum and accept out-of-range integers. the erga decoder enforces this bound exactly.
+
 | `kind` | required payload | optional payload |
 |---|---|---|
 | `message` | `role` (`user`, `assistant`, or `system`), `text` (string) | |

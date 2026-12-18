@@ -18,14 +18,15 @@ var (
 	idPattern = regexp.MustCompile(`^t_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`)
 )
 
-func validID(id string) bool {
+// ValidID reports whether id matches the task ID format.
+func ValidID(id string) bool {
 	return idPattern.MatchString(id)
 }
 
 // CanonicalID uppercases the ULID of a valid task ID. It leaves other values
 // unchanged so older commit metadata can still be read.
 func CanonicalID(id string) string {
-	if !validID(id) {
+	if !ValidID(id) {
 		return id
 	}
 	return "t_" + strings.ToUpper(id[len("t_"):])

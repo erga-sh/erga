@@ -7,9 +7,64 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 )
+
+func TestSessionCaptureUnderRestrictiveUmask(t *testing.T) {
+	const dirEnv = "ERGA_TEST_SESSION_UMASK_DIR"
+	dir := os.Getenv(dirEnv)
+	if dir == "" {
+		repo := sessionRepo(t)
+		// Recreate the session root as well as the per-capture entries.
+		if err := os.Remove(filepath.Join(repo.Dir(), "sessions")); err != nil {
+			t.Fatal(err)
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestSessionCaptureUnderRestrictiveUmask$")
+		cmd.Env = append(os.Environ(), dirEnv+"="+repo.Dir())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("capture subprocess: %v\n%s", err, out)
+		}
+		return
+	}
+
+	repo, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := syscall.Umask(0277)
+	defer syscall.Umask(old)
+	captured, err := repo.CaptureSession(t.Context(), "codex", "private", true,
+		normalize(repo.Root(), privateText, strings.NewReader(privateText)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "sessions")
+	for _, path := range []string{root, filepath.Join(root, captured.ID),
+		filepath.Join(root, captured.ID, "normalized"), filepath.Join(root, captured.ID, "raw")} {
+		if err := verifySessionPath(path, true); err != nil {
+			t.Fatalf("directory protection for %s: %v", path, err)
+		}
+	}
+	rawEntries, err := os.ReadDir(filepath.Join(root, captured.ID, "raw"))
+	if err != nil || len(rawEntries) != 1 {
+		t.Fatalf("raw entries = %v, %v", rawEntries, err)
+	}
+	for _, path := range []string{filepath.Join(root, sessionCatalogName),
+		sessionRevisionPath(root, captured.ID, captured.Revision, false),
+		sessionRevisionPath(root, captured.ID, rawEntries[0].Name(), true)} {
+		if err := verifySessionPath(path, false); err != nil {
+			t.Fatalf("file protection for %s: %v", path, err)
+		}
+	}
+}
 
 func TestSessionCaptureRejectsInsecureDirectory(t *testing.T) {
 	repo := sessionRepo(t)

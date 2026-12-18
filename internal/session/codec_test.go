@@ -90,6 +90,31 @@ func TestExamplesAndWriterRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSchemaRejectsTimestampBoundsWithoutFormatAssertion(t *testing.T) {
+	schema, err := jsonschema.NewCompiler().Compile("../../spec/schemas/session.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "../../spec/schemas/examples/invalid/session.bad-timestamp.json"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(record); err == nil {
+		t.Fatal("schema accepted the out-of-range timestamp example")
+	}
+	for _, timestamp := range []string{"2026-13-05T10:00:00Z", "2026-12-45T10:00:00Z", "2026-12-05T99:00:00Z", "2026-12-05T10:60:00Z", "2026-12-05T23:59:59Z"} {
+		record.(map[string]any)["time"] = timestamp
+		if err := schema.Validate(record); (err == nil) != (timestamp == "2026-12-05T23:59:59Z") {
+			t.Errorf("schema validation of %s: %v", timestamp, err)
+		}
+	}
+}
+
 func TestReaderCompatibility(t *testing.T) {
 	lines := examples(t)
 	input := strings.Replace(lines[0], `"type":`, `"New":false,"type":`, 1) + "\r\n" +
@@ -128,7 +153,8 @@ func TestInvalidRecords(t *testing.T) {
 	}{
 		{"empty", "", session.ErrHeader},
 		{"header first", prefix + `"kind":"note","text":""}`, session.ErrHeader},
-		{"second header", h + "\n" + h, session.ErrHeader},
+		{"second header", h + "\n" + h, session.ErrRecord},
+		{"wrong event type", h + "\n" + `{"type":"other","seq":1,"kind":"note","text":""}`, session.ErrRecord},
 		{"version", strings.Replace(h, "0.1", "secret", 1), session.ErrHeader},
 		{"id", strings.Replace(h, "s_01", "s_81", 1), session.ErrRecord},
 		{"agent", strings.Replace(h, "claude-code", "claude--code", 1), session.ErrRecord},

@@ -166,7 +166,7 @@ func decodeHeader(data []byte, line int64) (Header, error) {
 func decodeEvent(data []byte, previous, line int64) (Event, error) {
 	o := readObject(data, line, "")
 	if o.text("type", true, false, ErrRecord) != "event" {
-		o.fieldError(ErrHeader, "type")
+		o.fieldError(ErrRecord, "type")
 	}
 	seq := o.integer("seq", true, ErrSequence)
 	e := Event{
