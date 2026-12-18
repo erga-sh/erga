@@ -250,6 +250,23 @@ a run spanning tasks keeps one erga session id while its catalog mapping exists.
 - read a stable prefix of the open file, bounded by its length at opening. when the vendor appends, a later capture can add the new records. omit an incomplete trailing record only when the adapter recognizes the input as in progress and can distinguish an incomplete final record from corruption. a requested raw copy preserves the entire selected byte prefix, including any incomplete tail. when the observed source is replaced, truncated, or rewritten during capture, fail and leave the previous capture in place. the adapter spec must document how it checks its vendor's write pattern.
 - hook mode always exits 0, including for invalid arguments, unknown adapters, malformed or oversized payloads, wrong-project references, unsupported input, timeout, lock contention, and unsafe storage. outside an erga repository it writes nothing. inside a repository standard output carries only the recognized adapter's fixed neutral response, when defined. report failed or skipped captures on standard error using content-free diagnostics. use manual capture for diagnostic exit codes. a failure before publication leaves the previous capture intact. if the catalog replacement has already completed when cancellation is observed, the complete capture remains recorded. retrying is safe.
 
+#### Windows hook timing
+
+the [#124 timing run](https://github.com/erga-sh/erga/actions/runs/50241010051/job/154953482077)
+used GitHub's `windows-latest` runner (Windows Server 2025, image
+`windows-2025-vs2026` version `20261213.340.1`, Go 1.27.0 on amd64).
+the caller returned in 5.8 ms under lock contention, 185.7 ms with a stalled
+adapter, and 169.7 ms with blocked standard input. the stalled worker observed
+cancellation 0.6 ms after its 150 ms deadline.
+
+the end-to-end suite passed, including a capture of the small synthetic Claude
+Code transcript. a separate timed rerun of that test returned a hook timeout
+after 202.9 ms of wall-clock time, including process startup. Windows hook
+timeouts can occur even for small transcripts when startup and protected file
+writes consume the available time. this run gives examples of elapsed time.
+estimating how often timeouts occur compared with other platforms would require
+repeated measurements under comparable conditions.
+
 ### identity and local storage
 
 on the first successful capture of an `(adapter id, SessionRef.Key)` pair in a repository, generate a random-backed ULID with the `s_` prefix. use uppercase Crockford Base32 and retry under the repository lock if that id is already present in the catalog. while the catalog still maps the pair, later captures reuse its id, regardless of task, branch, project subdirectory, or hook versus manual capture. that reuse is the idempotent capture of a session that is still stored. `session rm` deletes the mapping and does not reserve the id. the next capture of the same pair generates a new id by this procedure and does not scan commit history for the removed one. trailers that already name the removed id stay as they are. using a generated id keeps vendor values out of filesystem names and commit trailers.

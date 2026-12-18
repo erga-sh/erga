@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 const (
@@ -302,9 +301,7 @@ func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	invoke(f.opts, otherRoot, source).wantStderr(t, "could not resolve hook session")
 	ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
 
-	started := time.Now()
 	invoke(f.opts, root, source).wantStderr(t)
-	t.Logf("fresh Claude Code hook capture returned in %s", time.Since(started))
 	invoke(f.opts, root, source).wantStderr(t)
 	list := ergaWith(t, f.opts, "session", "list", "--json")
 	list.wantCode(t, 0)
