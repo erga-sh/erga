@@ -42,6 +42,17 @@ func TestMain(m *testing.M) {
 		fmt.Println(version + " (Claude Code)")
 		os.Exit(0)
 	}
+	if name := filepath.Base(os.Args[0]); name == "codex" || name == "codex.exe" {
+		if len(os.Args) != 2 || os.Args[1] != "--version" {
+			os.Exit(3)
+		}
+		version := os.Getenv("ERGA_TEST_CODEX_VERSION")
+		if version == "" {
+			version = "0.174.0"
+		}
+		fmt.Println("codex-cli " + version)
+		os.Exit(0)
+	}
 	if name := filepath.Base(os.Args[0]); name == "git" || name == "git.exe" {
 		os.Exit(runCommitGitHelper())
 	}

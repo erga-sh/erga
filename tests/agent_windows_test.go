@@ -41,6 +41,7 @@ func TestAgentSetupApprovedUpdatePreservesDACL(t *testing.T) {
 
 func TestCodexSetupChecksDeleteSharingBeforeRemoval(t *testing.T) {
 	opts := agentProject(t)
+	installCodexProbe(t, &opts)
 	ergaWith(t, opts, "agent", "setup", "codex", "--yes").wantCode(t, 0)
 	hooks := filepath.Join(opts.dir, codexHookFile)
 	instructions := filepath.Join(opts.dir, "AGENTS.md")

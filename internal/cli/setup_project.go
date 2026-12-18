@@ -25,7 +25,17 @@ type setupTarget struct {
 	exclude          bool
 }
 
-func setupProject(ctx context.Context, in invocation, root *os.Root, project string, adapter agent.ProjectSetup, remove, dryRun, yes bool) error {
+func setupProject(ctx context.Context, in invocation, root *os.Root, project string, adapter agent.ProjectSetup, req agent.SetupRequest, dryRun, yes bool) error {
+	remove := req.Remove
+	if req.ProtocolOnly && adapter != nil {
+		// The adapter has hook targets; state that this selection leaves
+		// all of them unchanged, so coverage is not overstated.
+		if _, err := fmt.Fprintln(in.stderr, "protocol-only: this leaves hook configuration unchanged. it neither installs nor removes hooks, "+
+			"and hook entries already present, including erga's own from an earlier setup, can still run and capture sessions. "+
+			"--remove without --protocol-only also removes erga's hook entries."); err != nil {
+			return err
+		}
+	}
 	readTargets := make(map[string]*setupTarget)
 	read := func(path string) ([]byte, error) {
 		path = filepath.FromSlash(path)
@@ -54,7 +64,7 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 		edits = []agent.SetupEdit{{Path: genericInstructions, After: after}}
 	} else {
 		var err error
-		edits, err = adapter.PlanProjectSetup(read, remove)
+		edits, err = adapter.PlanProjectSetup(read, req)
 		if err != nil {
 			return err
 		}
@@ -130,7 +140,7 @@ func setupProject(ctx context.Context, in invocation, root *os.Root, project str
 			}
 		}
 	}
-	if adapter != nil && !remove {
+	if adapter != nil && !remove && !req.ProtocolOnly {
 		if _, err := exec.LookPath("erga"); err != nil {
 			if _, err := fmt.Fprintln(in.stderr, "warning: erga is not on PATH; installed hooks will not run until it is"); err != nil {
 				return err

@@ -14,6 +14,7 @@ const codexHookFile = ".codex/hooks.json"
 
 func TestCodexHookSetupRoundTrip(t *testing.T) {
 	f := newCommitFixture(t)
+	installCodexProbe(t, &f.opts)
 	hooks := filepath.Join(f.opts.dir, codexHookFile)
 	instructions := filepath.Join(f.opts.dir, "AGENTS.md")
 	if err := os.Mkdir(filepath.Dir(hooks), 0700); err != nil {
@@ -105,6 +106,7 @@ func TestCodexSetupRejectsInvalidConfigurationBeforeWriting(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newCommitFixture(t)
+			installCodexProbe(t, &f.opts)
 			path := filepath.Join(f.opts.dir, ".codex", test.file)
 			if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
 				t.Fatal(err)
@@ -137,6 +139,7 @@ func TestCodexHookCapturesOnlyAuthorizedProject(t *testing.T) {
 	}
 	home := t.TempDir()
 	f.opts.env = []string{"CODEX_HOME=" + home}
+	installCodexProbe(t, &f.opts)
 	setup := ergaWith(t, f.opts, "agent", "setup", "codex", "--yes")
 	setup.wantCode(t, 0)
 	setup.wantStdout(t, "info/exclude")
@@ -262,6 +265,7 @@ func TestCodexSetupChecksGeneratedFileExclusion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newCommitFixture(t)
+			installCodexProbe(t, &f.opts)
 			runGit := func(args ...string) {
 				t.Helper()
 				f.gitCommand(t, exec.Command(f.git, args...))
@@ -299,6 +303,7 @@ func TestCodexSetupChecksGeneratedFileExclusion(t *testing.T) {
 
 func TestCodexSetupAndRemovalWithInstructionOverride(t *testing.T) {
 	f := newCommitFixture(t)
+	installCodexProbe(t, &f.opts)
 	path := filepath.Join(f.opts.dir, "AGENTS.md")
 	override := filepath.Join(f.opts.dir, "AGENTS.override.md")
 	writeFixture(t, path, "# local guidance\n")

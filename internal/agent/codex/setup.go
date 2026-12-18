@@ -26,9 +26,22 @@ const (
 
 var hookEvents = []string{"Stop", "SessionEnd"}
 
+// HookSetupRequirement requires the release verified for capture.hook. The
+// instruction target is release-independent, so protocol-only setup has no
+// release requirement.
+func (Adapter) HookSetupRequirement(d agent.Detection) error {
+	if d.Version != release {
+		return fmt.Errorf("hook setup requires Codex %s", release)
+	}
+	return nil
+}
+
 // PlanProjectSetup uses the caller's snapshots for all reads, so a change
 // observed during planning can invalidate the whole proposal before approval.
-func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool) ([]agent.SetupEdit, error) {
+// A protocol-only request never reads hook configuration, so its contents
+// cannot affect the result.
+func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), req agent.SetupRequest) ([]agent.SetupEdit, error) {
+	remove := req.Remove
 	standard, err := read(instructions)
 	if err != nil {
 		return nil, err
@@ -61,6 +74,9 @@ func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool) 
 	protocol, err := agent.EditProtocol(data, remove)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", target, err)
+	}
+	if req.ProtocolOnly {
+		return []agent.SetupEdit{{Path: target, After: protocol}}, nil
 	}
 
 	inline, err := read(inlineFile)

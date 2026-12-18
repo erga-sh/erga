@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ const (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println("codex-cli " + release)
+		fmt.Println("codex-cli " + cmp.Or(os.Getenv("ERGA_TEST_CODEX_VERSION"), release))
 		return
 	}
 	os.Exit(m.Run())

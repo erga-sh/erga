@@ -100,7 +100,9 @@ func check(ctx context.Context, s Suite) (err error) {
 		return errors.New("Launch must return ErrNotSupported and an empty command")
 	}
 	imports := slices.Contains(d.Capabilities, "capture.import")
-	hooks := slices.Contains(d.Capabilities, "capture.hook")
+	// An unverified hook capability still resolves payloads: hook entries
+	// installed earlier keep running after an upgrade.
+	hooks := d.Status("capture.hook") != agent.Unsupported
 	refs, err := s.Adapter.Sessions(ctx, project)
 	switch {
 	case !imports:
@@ -151,28 +153,26 @@ func check(ctx context.Context, s Suite) (err error) {
 }
 
 func checkDetection(name string, d agent.Detection) error {
-	if !d.Installed && (d.Version != "" || d.SessionStore != "" || len(d.Capabilities) != 0) {
+	if !d.Installed && (d.Version != "" || d.SessionStore != "" || len(d.Capabilities) != 0 || len(d.Unverified) != 0) {
 		return errors.New("Detect returned installation metadata for an absent adapter")
 	}
 	if d.SessionStore != "" && !filepath.IsAbs(d.SessionStore) {
 		return errors.New("Detect returned a non-absolute session store path")
 	}
-	if name == "generic" && (!d.Installed || d.Version != "" || d.SessionStore != "" || !slices.Equal(d.Capabilities, []string{"protocol"})) {
-		return errors.New("generic must report only protocol, with no vendor version or session store")
+	if name == "generic" && (!d.Installed || d.Version != "" || d.SessionStore != "" || !slices.Equal(d.Capabilities, []string{"protocol"}) || len(d.Unverified) != 0) {
+		return errors.New("generic must report only protocol, with no vendor version, session store, or unverified capability")
 	}
 	seen := make(map[string]bool)
-	for _, capability := range d.Capabilities {
-		switch capability {
-		case "launch":
-			return errors.New("M2 adapter advertised the launch capability")
-		case "protocol", "capture.import", "capture.hook", "usage":
-			if seen[capability] {
-				return fmt.Errorf("duplicate capability %q", capability)
-			}
-			seen[capability] = true
-		default:
+	for _, capability := range slices.Concat(d.Capabilities, d.Unverified) {
+		switch {
+		case capability == "launch":
+			return errors.New("M2 adapter reported the launch capability as supported or unverified")
+		case !slices.Contains(agent.Capabilities, capability):
 			return fmt.Errorf("unknown capability %q", capability)
+		case seen[capability]:
+			return fmt.Errorf("capability %q reported twice or with two statuses", capability)
 		}
+		seen[capability] = true
 	}
 	return nil
 }

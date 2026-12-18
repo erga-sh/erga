@@ -69,8 +69,13 @@ func (Adapter) Detect(ctx context.Context) (agent.Detection, error) {
 	if match := versionOutput.FindStringSubmatch(strings.TrimSpace(string(output))); match != nil {
 		d.Version = match[1]
 	}
-	if d.Version == release {
+	// protocol and capture.hook are release-specific; import and usage
+	// depend only on the local store and each transcript's own profile.
+	verified := d.Version == release
+	if verified {
 		d.Capabilities = append(d.Capabilities, "protocol")
+	} else {
+		d.Unverified = append(d.Unverified, "protocol")
 	}
 	store, err := sessionStore()
 	if err != nil {
@@ -78,7 +83,13 @@ func (Adapter) Detect(ctx context.Context) (agent.Detection, error) {
 	}
 	if store != "" {
 		d.SessionStore = store
-		d.Capabilities = append(d.Capabilities, "capture.import", "capture.hook", "usage")
+		d.Capabilities = append(d.Capabilities, "capture.import", "usage")
+	}
+	switch {
+	case !verified:
+		d.Unverified = append(d.Unverified, "capture.hook")
+	case store != "":
+		d.Capabilities = append(d.Capabilities, "capture.hook")
 	}
 	return d, nil
 }

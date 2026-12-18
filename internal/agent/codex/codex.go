@@ -70,13 +70,17 @@ func (Adapter) Detect(ctx context.Context) (agent.Detection, error) {
 	if m := versionRE.FindSubmatch(output); m != nil {
 		d.Version = string(m[1])
 	}
-	if home, err := codexHome(); err == nil {
+	home, err := codexHome()
+	if err == nil {
 		d.SessionStore = home
-		d.Capabilities = append(d.Capabilities, "capture.import")
-		if d.Version == release {
-			d.Capabilities = append(d.Capabilities, "capture.hook")
-		}
-		d.Capabilities = append(d.Capabilities, "usage")
+		d.Capabilities = append(d.Capabilities, "capture.import", "usage")
+	}
+	// capture.hook is release-specific; protocol is release-independent.
+	switch {
+	case d.Version != release:
+		d.Unverified = append(d.Unverified, "capture.hook")
+	case err == nil:
+		d.Capabilities = append(d.Capabilities, "capture.hook")
 	}
 	return d, nil
 }

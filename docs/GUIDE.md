@@ -516,10 +516,18 @@ dd9a39f tests added, task done
 ## set up an agent: `erga agent setup`
 
 ```text
-usage: erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]
+usage: erga agent setup <agent> [--scope <project|user>] [--protocol-only] [--remove] [--dry-run | --yes]
 ```
 
-`erga agent setup <agent>` installs that agent's integration: the [work protocol](../spec/AGENT.md#work-protocol), and capture hooks where the adapter supports them ([spec/CLI.md](../spec/CLI.md#erga-agent-setup-agent)). it needs an erga repository. the project directory is the directory that contains `.erga`. running it again with the same erga version, agent, and scope leaves every target byte-identical.
+`erga agent setup <agent>` installs that agent's integration: the [work protocol](../spec/AGENT.md#work-protocol), and capture hooks where the adapter supports them ([spec/CLI.md](../spec/CLI.md#erga-agent-setup-agent)). it needs an erga repository. the project directory is the directory that contains `.erga`. running it again with the same erga version, agent, scope, and selection leaves every target byte-identical.
+
+### what setup installs
+
+`erga agent list` shows, for each adapter, which capabilities are `supported`, `unverified`, or `unsupported` for the installed release. `--json` adds a `capability_status` object with one member per capability. `unverified` means erga has no evidence for that release, not that the feature is broken.
+
+without `--protocol-only`, setup installs the protocol section and, where the adapter has them, erga's hook entries. it requires `protocol` to be `supported` and the adapter's hook setup requirements, such as a verified release, to be met. otherwise it exits 1 before showing a proposal or writing anything, the protocol section included, and names the agent, the unmet requirement, and the capability status. it never falls back to installing the protocol alone.
+
+`--protocol-only` is the explicit choice to install, or with `--remove` remove, only the protocol section. it requires only `protocol` to be `supported`. it leaves hook configuration byte-identical: it neither installs nor removes hooks, and hook entries already present, including erga's own from an earlier setup, can still run and capture sessions. without hook entries, sessions are captured with `erga capture`. removal runs no detection and needs no verified release.
 
 ### scopes
 
@@ -551,7 +559,7 @@ it does not edit `.gitignore` or any other tracked ignore file. it does not stag
 
 when a generated local file is in a Git working tree and is not already ignored, the proposal adds its path, relative to the working tree root, to that exclude file. the same approval covers the exclude line. setup writes nothing when the exclusion would be ineffective: the file is already tracked, a higher-precedence pattern would re-include it, or `git` is unavailable and a generated local file needs an exclusion. `--remove` leaves exclude entries in place. they are local.
 
-`--remove` removes the protocol section, the `<!-- erga:separator -->` line that setup added immediately before it, and erga's hook entries for the selected scope, under the same proposal and approval. content outside the section and that separator line stays. a second `--remove` changes nothing.
+`--remove` removes the protocol section, the `<!-- erga:separator -->` line that setup added immediately before it, and erga's hook entries for the selected scope, under the same proposal and approval. `--remove --protocol-only` removes only the protocol section and leaves every hook target unchanged, erga's hook entries included. content outside the section and that separator line stays. a second `--remove` changes nothing.
 
 ## capture a session
 
@@ -610,7 +618,7 @@ the per-agent targets and capture rules are in [spec/adapters/claude-code.md](..
 
 ### Claude Code
 
-`erga agent setup claude-code` supports project scope only. it writes the work protocol into `CLAUDE.local.md`. Git's exclude file gains `CLAUDE.local.md` only when setup creates that file. an existing `CLAUDE.local.md` is edited in place and is not added to the exclude file. when the installed `claude --version` is 2.1.332, it also writes a `SessionEnd` hook into `.claude/settings.local.json`, which stays marked for exclusion. setup does not write `CLAUDE.md` or `.claude/settings.json`. a release other than 2.1.332 fails setup before any write. removal does not require that release.
+`erga agent setup claude-code` supports project scope only. it writes the work protocol into `CLAUDE.local.md`. Git's exclude file gains `CLAUDE.local.md` only when setup creates that file. an existing `CLAUDE.local.md` is edited in place and is not added to the exclude file. a full setup also writes a `SessionEnd` hook into `.claude/settings.local.json`, which stays marked for exclusion. setup does not write `CLAUDE.md` or `.claude/settings.json`. both the protocol target and the hook are verified only for release 2.1.332, so on any other release setup fails before any write, with or without `--protocol-only`. on 2.1.332, `--protocol-only` leaves `.claude/settings.local.json` unchanged. removal does not require that release.
 
 automatic capture for Claude Code runs at `SessionEnd` only. `Stop` is disabled in this version. Claude Code treats exit code 2 from `Stop` as a request to continue the conversation, and the installed command resolves `erga` through `PATH`, so a different binary can exit 2 before hook mode starts.
 
@@ -618,7 +626,7 @@ which transcript belongs to the project is provisional ([#110](https://github.co
 
 ### Codex
 
-`erga agent setup codex` supports project scope only. it writes the work protocol into `AGENTS.md`, or into `AGENTS.override.md` when that file is nonempty and `AGENTS.md` has no protocol section. when installing, if `AGENTS.md` already has the protocol and `AGENTS.override.md` is nonempty, setup reports that the override shadows the protocol and writes nothing. `--remove` still removes the protocol from `AGENTS.md` in that state. if both files already contain a protocol section, setup writes nothing. it writes `Stop` and `SessionEnd` hooks into `.codex/hooks.json`. Git's exclude file gains `.codex/hooks.json` only when setup creates that file. an existing `.codex/hooks.json` is updated and is not added to the exclude file.
+`erga agent setup codex` supports project scope only. it writes the work protocol into `AGENTS.md`, or into `AGENTS.override.md` when that file is nonempty and `AGENTS.md` has no protocol section. when installing, if `AGENTS.md` already has the protocol and `AGENTS.override.md` is nonempty, setup reports that the override shadows the protocol and writes nothing. `--remove` still removes the protocol from `AGENTS.md` in that state. if both files already contain a protocol section, setup writes nothing. a full setup also writes `Stop` and `SessionEnd` hooks into `.codex/hooks.json`, and requires release 0.174.0, the release verified for hooks. the instruction target is release-independent, so `--protocol-only` works on any installed release and leaves `.codex/hooks.json` unchanged. Git's exclude file gains `.codex/hooks.json` only when setup creates that file. an existing `.codex/hooks.json` is updated and is not added to the exclude file.
 
 on a linked commit, Codex attribution is `Erga-Agent: codex` with no version when the latest writer is not established ([#108](https://github.com/erga-sh/erga/issues/108)). a resumed rollout appends records that carry no per-record writer version, so a revision that contains those records contributes `codex`. a metadata-only prefix whose validated writer value is `0.174.0` can contribute `codex/0.174.0`. capture does not take the version from the installed `codex` binary.
 
