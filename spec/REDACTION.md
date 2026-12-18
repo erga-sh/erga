@@ -49,6 +49,7 @@ a secret assignment is a name, an assignment operator, and a value.
 - **text form.** the name, optional spaces and tabs, an optional closing quote (`"` or `'`), one of `=`, `:`, or `:=`, optional spaces and tabs, an optional opening quote, and a value of one or more characters other than whitespace, `"`, and `'`. this covers shell and `.env` lines, YAML and similar key-value lines, and quoted keys in other formats.
 - **JSON form.** in a [JSON-aware](#scanned-units) unit, an object member whose whole key is a name and whose value is a string. the whole string is the value.
 - **value conditions.** the value is a finding only if all of these hold:
+  - the length and entropy conditions are evaluated over the value with every valid [replacement marker](#matching) removed, so marker bytes neither add length nor entropy. for example, the value `x/[REDACTED:github-token]` is evaluated as `x/`. the redacted part is still the whole value.
   - it is at least 8 bytes long.
   - its Shannon entropy over byte frequencies is at least 3.0 bits per byte: `H = −Σ p(b) log2 p(b)` over the distinct bytes `b` of the value.
   - it does not start with `$`, `%`, `<`, or `{`, which mark variable references and placeholders such as `${DB_PASSWORD}`, `%TOKEN%`, or `<password>`.
@@ -71,7 +72,7 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 - every rule runs over the whole unit. rules do not depend on file names, extensions, or position in the capsule.
 - each rule runs independently over the original unit, never over another rule's output. within one rule, matches are found from left to right and do not overlap: after a match, the search continues at its end.
 - every match of every rule is a finding, even when it overlaps a match of another rule. a match never suppresses another rule's match.
-- a match whose redacted part is exactly one valid [replacement marker](#replacement) is not a finding. a valid marker is `[REDACTED:`, one or more rule ids of the current rules version in table order without repetition, separated by `,`, and `]`. any other match is a finding, including one whose redacted part starts or ends with marker text, so text shaped like a marker cannot hide a value next to it and is not an inline allow mechanism.
+- a match whose redacted part consists entirely of one or more valid [replacement markers](#replacement) is not a finding. a valid marker is `[REDACTED:`, one or more rule ids of the current rules version in table order without repetition, separated by `,`, and `]`. any other match is a finding, including one whose redacted part has any other text before, between, or after markers, so text shaped like a marker cannot hide a value next to it and is not an inline allow mechanism.
 - matching uses no randomness, clock, locale, environment, or network. results do not depend on the operating system or on map iteration order.
 
 ### replacement
@@ -247,7 +248,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - no leakage: no fixture secret value, and no part of one beyond its fixed rule prefix (such as `ghp_`), appears in standard output, standard error, the report, or the capsule.
   - JSON validity: redacted `capsule.json`, task files, and sessions are valid JSON and JSON Lines, records without findings are byte-identical, and escaped secrets are found.
   - idempotence: rescanning a redacted capsule gives no findings.
-  - marker text: a value that is exactly a valid marker is not a finding; `https://user:[REDACTED:url-credentials]extra@host.example` and a marker with an unknown rule id are findings.
+  - marker text: a value made only of valid markers is not a finding; `PASSWORD=x/` directly followed by a synthetic `ghp_` token with a low-entropy body redacts only the token, and rescanning the result gives no finding; `https://user:[REDACTED:url-credentials]extra@host.example` and a marker with an unknown rule id are findings.
   - secret-bearing names: an optional binary file whose name contains a synthetic token blocks export, and its name appears only in redacted form in the finding, the omission entry, and every warning, in both report forms.
   - growth: a session record just under the line bound whose markers push it over the bound is refused with `limit-after-redaction` and no capsule is written.
   - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
