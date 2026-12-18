@@ -15,12 +15,18 @@ tagged writer, record definitions, and lifecycle code. this verification used
 no private transcripts and did not exercise live model turns or run on Linux
 or Windows.
 
-| capability | when reported |
-| --- | --- |
-| `protocol` | the detected Codex installation supports the documented [instruction discovery][instructions] |
-| `capture.import` | a readable local store can be located and this adapter has a reader for its supported format. each candidate still requires its own format check |
-| `capture.hook` | the detected release is verified for both the documented [command hooks][hooks] and the local source profile below, and a local store can be resolved. project trust, hook approval, and source availability are checked separately |
-| `usage` | a supported capture mode reads the usage records in the mapping below. a session can contain no such records |
+evidence is recorded per capability ([capability evidence](../AGENT.md#capability-evidence)).
+when Codex is not installed, every capability is `unsupported`.
+
+| capability | evidence | `supported` when | `unverified` when |
+| --- | --- | --- | --- |
+| `protocol` | release-independent: the documented [instruction discovery][instructions] establishes the target, its precedence, and its scope ([instruction discovery](#instruction-discovery)), independently of the hook contract | Codex is installed, whatever the release | never |
+| `capture.import` | the local store and the [format compatibility](#local-store-and-format-compatibility) rules. each candidate still requires its own format check | a readable local store can be located and this adapter has a reader for its supported format | never. an unknown installed release is handled per candidate by the format rules |
+| `capture.hook` | release-specific: the documented [command hooks][hooks] and the local source profile below, verified for 0.174.0 | the installed release is 0.174.0 and a local store can be resolved. project trust, hook approval, and source availability are checked separately | the installed release is not 0.174.0 or its version is unknown |
+| `usage` | the usage mapping below | a supported capture mode reads the usage records in the mapping below. a session can contain no such records | never |
+| `launch` | none in M2 | never | never |
+
+any other case is `unsupported`.
 
 resolve `codex` on `PATH` and run the executable directly with `--version`.
 a missing executable gives the zero detection. a failed probe is an error.
@@ -278,6 +284,14 @@ follow Q5, the accepted [ADR-0008][setup-adr], and the shared
 | project (default) | in the directory containing `.erga`, write the versioned work protocol marker block in `AGENTS.md`. if a nonempty `AGENTS.override.md` shadows it in that directory, target that file instead. write the two erga hook entries in `.codex/hooks.json`. for a generated local hook file in a Git work tree, add its anchored path to the Git exclude file if needed, subject to the exclusion checks in the shared setup rules. |
 | user | proposed unsupported scope in M2. `--scope user` returns the shared unsupported-scope error before any write. no global instruction file or user/system hook is installed. |
 
+the instruction target is release-independent, so `--protocol-only` setup
+writes only the protocol marker block in `AGENTS.md`, or in the shadowing
+`AGENTS.override.md`, on any installed release. it leaves `.codex/hooks.json` unchanged, and the
+contents of that file do not affect the result. full setup has one hook setup requirement: the installed
+release is 0.174.0, the release verified for `capture.hook`. on any other
+release, or an unknown version, full setup fails before writing anything, the
+instruction file included, and never falls back to protocol-only setup.
+
 project setup uses the documented standalone file and does not change
 `config.toml`. insert one dedicated matcher group with no matcher in each
 of `hooks.Stop` and `hooks.SessionEnd`, each containing one command handler
@@ -305,7 +319,10 @@ the user can review new or changed definitions via Codex's documented
 `/hooks` interface. if project trust or policy disallows hooks, manual
 capture is still available for eligible files. [OpenAI's hook trust rules][hook-trust]
 
-`erga agent setup codex --remove` uses the same approval, removes only the
+`erga agent setup codex --remove --protocol-only` removes only the protocol
+marker block, under the rules below, and leaves `.codex/hooks.json`
+byte-identical. `erga agent setup codex --remove` uses the same approval,
+needs no verified release, removes only the
 protocol marker block and the exact erga groups from the project targets,
 and leaves other settings, entries, and Git excludes intact. look for the
 marked block in both instruction files at that directory so a later

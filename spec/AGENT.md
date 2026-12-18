@@ -90,6 +90,22 @@ a target is one of:
 
 setup writes no other files: nothing outside the targets the adapter spec names for the selected scope, apart from the Git exclude file for generated local files. it does not change permissions of existing files, stage files, create commits, or change the code repository's index, branches, or `HEAD`.
 
+### selection
+
+setup installs one of two selections ([ADR-0009](../docs/adr/0009-adapter-compatibility.md)):
+
+- **full** (the default): the protocol section and, where the adapter spec names hook targets for the selected scope, erga's hook entries.
+- **protocol-only**, selected only with `--protocol-only`: the protocol section alone. hook targets are not written, and their contents do not affect the result.
+
+rules for both selections:
+
+- **protocol requirement.** setup requires `protocol` to be `supported` for the detected installation ([capability status](#capability-status)). otherwise it fails with exit code 1 before writing anything and before showing a proposal, and names the agent and the status of `protocol`. if the adapter spec cannot establish the instruction contract for the installed release, setup refuses the vendor-specific write; it never substitutes another target, such as `AGENTS.md` through `generic`.
+- **hook requirement.** full setup also requires the hook setup requirements that the adapter spec states for the installed release. when they are not met, full setup fails with exit code 1 before writing anything, the protocol section included, and before showing a proposal. it names the agent, the unmet requirement, and the status of `capture.hook`, and may mention `--protocol-only` as an explicit choice.
+- **no silent fallback.** protocol-only setup is never selected implicitly: not by an unverified or unknown release, a missing hook mechanism, a configuration value, or an environment variable. a hook setup request either installs its hooks or fails.
+- **reduced coverage is reported.** protocol-only setup states, with the proposal, that no hooks are installed, so sessions are not captured automatically. sessions can still be captured with `erga capture` where `capture.import` is `supported`. session linking depends on that capture.
+- **existing hooks are kept.** protocol-only setup leaves erga's hook entries from an earlier full setup in place. it never removes, adds, or validates hook entries.
+- an adapter with no hook targets for the selected scope, such as `generic`, writes the same change for both selections.
+
 ### rules for every target
 
 these rules restate #65 Q5 for implementers.
@@ -100,12 +116,12 @@ these rules restate #65 Q5 for implementers.
 - **user scope.** user-level configuration is written only with `--scope user`. user-level hooks must not capture unrelated projects or sessions: a user-scope hook entry identifies the project it was installed for, and `erga capture --hook` captures nothing for a payload from any other project. the identification and the capture side are specified in the adapter specs and with `capture`.
 - **preserve existing content.** content outside the protocol section and outside erga's hook entries is preserved byte for byte, including line endings. existing instructions, hooks, and configuration are never removed, reordered, or rewritten.
 - **never weaken permissions.** setup never adds, removes, or changes a vendor permission, approval, or sandbox setting, and never overwrites unrelated configuration.
-- **idempotent.** running setup again with the same erga version, agent, and scope writes nothing: every file stays byte-identical.
-- **removal.** `--remove` removes what setup installed, with the same proposal and approval rules ([removal](#removal)).
+- **idempotent.** running setup again with the same erga version, agent, scope, and selection, while detection reports the same installation, writes nothing: every file stays byte-identical. a protocol-only run after a full setup also writes nothing.
+- **removal.** `--remove` removes what setup installed, with the same proposal and approval rules and the same selection ([removal](#removal)).
 
 ### hooks
 
-vendor hook installation is part of the same setup operation as the protocol: the adapter supplies the hook configuration changes for the selected scope, and they are shown, approved, and applied together with the protocol section. the vendor file formats, events, and how erga's entries are recognized are defined in the adapter specs (`claude-code`: #71, `codex`: #72). every adapter follows these rules:
+in a full setup, vendor hook installation is part of the same setup operation as the protocol: the adapter supplies the hook configuration changes for the selected scope, and they are shown, approved, and applied together with the protocol section. the vendor file formats, events, and how erga's entries are recognized are defined in the adapter specs (`claude-code`: #71, `codex`: #72). every adapter follows these rules:
 
 - hooks only capture. a hook entry runs `erga capture --hook <name>` and is never configured to stage files or create commits (Q3).
 - setup parses the existing configuration and adds only erga's entries. malformed configuration is an error, and nothing is written.
@@ -129,7 +145,9 @@ generated local files must be excluded from source control without silently modi
 
 ### removal
 
-`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules. a file that becomes empty is deleted. the exact byte-level rules are in [CLI.md](CLI.md#removal).
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules. `erga agent setup <agent> --remove --protocol-only` removes only the protocol section and leaves every hook target unchanged, erga's own hook entries included. a file that becomes empty is deleted. the exact byte-level rules are in [CLI.md](CLI.md#removal).
+
+removal removes only erga's own content: the marked protocol section, the `<!-- erga:separator -->` line immediately before it, and erga's hook entries as the adapter spec identifies them, even an entry that predates setup. it never removes or rewrites other instructions, hooks, or configuration. removal does not depend on detection: it needs no installed agent and no verified release, so an integration can be removed after the agent is upgraded or uninstalled.
 
 without erga, the integration can be removed by hand:
 
@@ -160,7 +178,7 @@ type Adapter interface {
 |---|---|
 | `SessionRef` | `Key string`, a stable, nonempty identity within the adapter and erga repository; `VendorID string`, empty if the vendor has no id; `Project string`, the absolute originating project directory; `Source string`, the absolute transcript path; `StartedAt time.Time`, zero when unknown; `Diagnostic CaptureDiagnostic`, empty for an identified run. an associated run with a known start but no usable identity may be listed with empty `Key` and `VendorID` and a content-free `Diagnostic`, so `--latest` fails on it instead of falling back to an older run. the core never captures or matches such a reference. the adapter documents how it derives the same key for manual discovery and hooks, using a documented vendor identity and its namespace. when it cannot identify a run reliably, it fails capture. keys are opaque and are never interpreted as paths. |
 | `Captured` | the core's successful capture result, with `ID string` (the erga id), `Revision string` (the normalized content digest), and `Changed bool` (whether a new normalized revision became current). the adapter writes the normalized data through the provided writer. the result carries no transcript bytes. |
-| `Detection` | `Installed bool`, `Version string` (empty if unknown), `SessionStore string` (absolute directory or empty if unknown or unavailable), and `Capabilities []string` (distinct capability identifiers). capabilities report what works with the detected installation. |
+| `Detection` | `Installed bool`, `Version string` (empty if unknown), `SessionStore string` (absolute directory or empty if unknown or unavailable), `Capabilities []string` (distinct capability identifiers with status `supported`), and `Unverified []string` (distinct capability identifiers with status `unverified`). the two lists are disjoint. every other capability is `unsupported` ([capability status](#capability-status)). |
 | `Handoff` | `Project string` and `BriefPath string`, both absolute paths selected by the caller. the brief is a task file. |
 | `Command` | `Path string` for the executable, `Args []string` for arguments excluding the executable, and `Dir string` for the absolute working directory. arguments are passed directly to the process. |
 | `ErrNotSupported` | sentinel error for an unavailable operation. callers recognize it even when wrapped with `errors.Is`. returns that include an error carry no usable result. |
@@ -169,7 +187,7 @@ type Adapter interface {
 - `Detect` returns a zero detection and no error for a missing installation. it returns an error if probing fails. `Sessions` lists only sessions associated with the project, newest known start time first, unknown starts last, breaking ties by ascending key. a supported listing with no matches succeeds with an empty list.
 - `ResolveHook` validates the vendor envelope and resolves the referenced run. the core gives it a bounded payload and an independently discovered project. this operation only resolves a reference. it may consult validated vendor metadata and must not open a payload-supplied transcript path before core validation. unsupported operations return `ErrNotSupported` and are omitted from capabilities. malformed payloads, wrong-project references, missing sources, and unsupported vendor format versions are capture errors. format errors identify the adapter and the unsupported format or version, if known, without quoting transcript data.
 - `Capture` reads one validated source snapshot and streams normalized JSON Lines. the core opens and bounds the validated source, supplies the header id, and owns the output writers. the adapter reads only the supplied source and writes the normalized result. if raw retention is requested, the core copies the selected input bytes before normalization or truncation. a read, parse, write, or context error aborts publication. the core publishes only after all requested output passes validation.
-- `Launch` only describes a command. every M2 adapter returns `ErrNotSupported` from `Launch` and omits the `launch` capability.
+- `Launch` only describes a command. every M2 adapter returns `ErrNotSupported` from `Launch` and reports `launch` as `unsupported`.
 - adapters honor context cancellation during local I/O and parsing. capture and detection never execute transcript content, change the vendor's files, or use the network. configuration changes through `agent setup` follow the rules in [agent setup](#agent-setup).
 
 an adapter that needs a neutral hook response on standard output supplies a fixed response through `HookResponse`. this response is available without a vendor installation probe and never depends on payload data or the capture result. adapters that emit nothing omit it.
@@ -186,9 +204,50 @@ streaming into core-owned writers keeps transcript buffers and storage policy ou
 | `launch` | M3: the agent can be started non-interactively with an initial prompt |
 | `usage` | captured sessions include token usage |
 
+### capability status
+
+detection assigns every capability in the table above exactly one status for the detected installation ([ADR-0009](../docs/adr/0009-adapter-compatibility.md)):
+
+| status | meaning |
+|---|---|
+| `supported` | the adapter implements the capability, the agent is installed, and the capability's evidence covers the installed release and every other condition the adapter spec names is met. |
+| `unverified` | the adapter implements the capability and the agent is installed, but the capability's evidence is tied to releases that do not include the installed one, or the installed version is unknown. |
+| `unsupported` | every other case: the adapter does not implement the capability, the agent is not installed, or a condition other than release evidence is not met, for example the session store is unavailable. |
+
+- each capability is evaluated against its own evidence. a missing or unverified capability never makes another capability `unverified`; the adapter spec states any dependency between capabilities, such as `usage` on a capture capability.
+- a capability whose evidence the adapter spec establishes independently of the release is never `unverified`. it is `supported` or `unsupported`.
+- when the installed release is not covered and another condition is also unmet, the status is `unverified`.
+- the status describes what erga may rely on for the installed release, for example whether setup may install hooks. it does not relax a runtime check: capture still validates every payload and transcript as specified in [capture](#capture), whatever the status.
+
+### capability evidence
+
+each adapter spec records evidence separately for each capability it implements, and states whether that evidence is tied to verified releases or established independently of the release. evidence for one capability is never inferred from another.
+
+| capability | evidence the adapter spec must establish | release-independent when |
+|---|---|---|
+| `protocol` | the instruction target, its precedence among the agent's other instruction files, and the scope in which writing it takes effect | the vendor documents that contract independently of any release-specific hook contract, and the adapter spec cites it. otherwise only verified releases are covered |
+| `capture.hook` | for the installed release: the hook events, the payload, the configuration location and shape, and the authorization rules, such as project trust and hook approval | never. a verified hook profile may be reused for another release only after that release's applicable contract is verified |
+| `capture.import` | the session store and the transcript formats | the format is recognized as described in [release-independent format recognition](#release-independent-format-recognition). each transcript still passes its own format check |
+| `usage` | the mapping from recognized records to `usage` events | as for the capture capability it depends on |
+| `launch` | M3: the non-interactive start contract, evidenced separately from the other capabilities ([#152](https://github.com/erga-sh/erga/issues/152)) | as stated by the adapter spec that supports it |
+
+### release-independent format recognition
+
+capture may accept a transcript written by a release that no verified profile covers only through recognition that the adapter spec establishes independently of the release. an adapter spec may claim such recognition for a format only when it:
+
+1. cites vendor-backed evidence, such as release-tagged source, an official release package where the evidence rule allows it, or a documented format contract, that establishes the grammar and the meaning of the records, including what happens when a session is resumed.
+2. names the format markers or documented fields that identify the format. matching a familiar shape or accepting a version range is not evidence.
+3. covers the recognition path with sanitized conformance fixtures: positive fixtures, unsupported records and payloads, and at least one negative fixture.
+
+where recognition depends on the creating release or other release-specific metadata, exact-release evidence remains required. in either case:
+
+- capture validates every complete record in the bounded source snapshot before publishing, and applies only the profile's documented rules for ignorable input and incomplete tails.
+- unsupported or ambiguous input is rejected without publishing a revision or a pending link.
+- origin checks and writer attribution remain independent of format recognition. a recognized format supplies no writer version by itself.
+
 ### detection
 
-`erga agent list` reports `Detection` for each built-in adapter. import and hook capabilities are independent. each vendor's adapter spec lists verified agent releases and transcript formats, the documented fields or format markers used to recognize them, and the supported hook events.
+`erga agent list` reports `Detection` for each built-in adapter, with the status of every capability ([CLI.md](CLI.md#erga-agent-list---json)). import and hook capabilities are independent. each vendor's adapter spec lists verified agent releases and transcript formats, the documented fields or format markers used to recognize them, the supported hook events, and which capabilities are release-specific.
 
 ## normalized session
 
@@ -229,7 +288,7 @@ external schema validators that use float64 numbers may round the signed 64-bit 
 - `erga capture --agent <name> --latest` captures the newest matching session. skip a candidate only when the association checks establish that it belongs to a different project. if any candidate checked before selection has an association error that prevents verification, fail with a content-free diagnostic and publish nothing. `erga capture --agent <name> --session <vendor id>` captures a named run. missing or ambiguous matches fail. manual capture may explicitly request byte-exact raw retention. hooks capture normalized data only.
 - `erga capture --hook <name>` reads one vendor payload from standard input. it never stages files or creates commits. M2 has no automatic checkpoint configuration.
 - use documented, stable vendor hooks. prefer completed-turn and session-end events. capture before compaction only when needed to prevent transcript loss. never capture on every tool invocation. manual capture remains available for supported formats when hooks are unavailable or fail.
-- check a supported format before normalizing. an unknown or unsupported format or major version fails capture in both modes. an unknown agent release is acceptable only if the adapter can positively identify a supported transcript format independently. the adapter records the known release and the recognized format. refusing unrecognized formats avoids producing a plausible but incorrect transcript.
+- check a supported format before normalizing. an unknown or unsupported format or major version fails capture in both modes. an unknown agent release is acceptable only if the adapter can positively identify a supported transcript format independently, under the rules in [release-independent format recognition](#release-independent-format-recognition). the adapter records the known release and the recognized format. refusing unrecognized formats avoids producing a plausible but incorrect transcript.
 
 ### repository and task association
 
@@ -331,7 +390,7 @@ the shared suite must check:
 1. given the same source, canonical project and fixed erga id, two captures produce identical normalized bytes and match the expected fixture. validate the header and events with the schema, exactly one header first and event sequence starting at 1 with no gaps.
 2. adding an unknown vendor field to a known record does not change recognized values or sequencing. for a normalized 0.1 fixture, adding unknown fields or an unknown event kind preserves the known fields and sequence, with the unknown kind read as an inert note. reject an unknown-kind record with an invalid envelope and a known-kind record with an invalid payload.
 3. run detection, manual discovery, hook resolution, and capture with network access denied and fail on any attempt to use the network. assert the vendor files are byte-identical afterward, including after failure. verify normalized-only default capture and byte-exact opt-in raw retention.
-4. verify supported fixture formats capture successfully and an unsupported or unrecognized format produces the expected safe failure with no published change. every M2 adapter returns an error matching `ErrNotSupported` from `Launch`, has no usable command, and omits `launch` from detection.
+4. verify supported fixture formats capture successfully and an unsupported or unrecognized format produces the expected safe failure with no published change. every M2 adapter returns an error matching `ErrNotSupported` from `Launch`, has no usable command, and reports `launch` as `unsupported`. detection reports every capability with exactly one status, and a capability whose evidence is tied to releases is `unverified`, not `unsupported`, for an installed release that the evidence does not cover or an unknown version.
 5. for hook-capable adapters, confirm hook and manual discovery resolve the same run key. repeat an event and verify one record. force a capture failure and verify the installed hook lets the agent continue, including when wait expires. check that hook capture never changes the index or commit history.
 6. exercise oversized payloads, oversized input and output, record limits, and tool-output truncation at a multibyte boundary. append a partial record and then complete it, and verify recapture of that stored session updates the same record with consecutive sequence numbers. simulate protection failure and confirm there is no partial publication or link and the previous capture is intact. on Windows, test below a parent whose inherited ACL grants `Users` read access. verify the owner and protected owner-only DACL on every created session object, including temporary objects before the first sensitive write, or expect exit 1 with no partial publication or link. reject an existing session object that inherits an additional grant.
 7. use synchronization barriers to exercise every capture, commit, switch, and `session rm` order in the [linking table](#linking-to-commits). verify explicit links, task selection, repeated capture and failed commit behavior. interrupt between publishing the ref and clearing the commit receipt, then verify recovery consumes each recorded pending revision once. for an unexpected ref tip, test proven publication, proven non-publication, and inconclusive evidence against the documented repair rules. verify that removal deletes that session's pending links on every task, leaves trailers unchanged, and that a later capture of the removed vendor key publishes a new id.

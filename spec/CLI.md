@@ -253,13 +253,22 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 
 detects agents without requiring an erga repository. runs each built-in adapter's
 [detection](AGENT.md#detection), including adapters for absent agents. reports
-only capabilities available for the detected installation. detection is local
+the [status](AGENT.md#capability-status) of every capability for the detected
+installation: `supported`, `unverified`, or `unsupported`. detection is local
 and read-only.
 
 text output has one line per adapter, sorted by adapter id in ascending byte
 order. show the id, installation state (`installed` or `not installed`),
-version, session store directory, and capabilities. display `-` for an empty
-version, store, or capabilities list. list capabilities in ascending byte order.
+version, session store directory, and then the capabilities in three labeled
+groups, in this order: `supported:`, `unverified:`, and `unsupported:`. each
+group lists its capabilities in ascending byte order, separated by commas.
+display `-` for an empty version, store, or group. for example:
+
+```text
+claude-code  installed      2.1.345  /home/user/.claude/projects  supported: capture.import,usage  unverified: capture.hook,protocol  unsupported: launch
+codex        not installed  -        -                            supported: -  unverified: -  unsupported: capture.hook,capture.import,launch,protocol,usage
+generic      installed      -        -                            supported: protocol  unverified: -  unsupported: capture.hook,capture.import,launch,usage
+```
 
 `--json` writes an array in the same order. each object has these fields:
 
@@ -269,7 +278,27 @@ version, store, or capabilities list. list capabilities in ascending byte order.
 | `installed` | boolean from `Detection.Installed` |
 | `version` | version string, empty when unknown |
 | `session_store` | absolute directory string, empty when unknown or unavailable |
-| `capabilities` | array of distinct capability strings in ascending byte order, empty when none |
+| `capabilities` | array of the distinct capabilities with status `supported`, in ascending byte order, empty when none |
+| `capability_status` | object with one member for every capability defined in [AGENT.md](AGENT.md#capabilities), whatever the adapter implements. the member name is the capability, and its value is `"supported"`, `"unverified"`, or `"unsupported"` |
+
+`capabilities` keeps its meaning: a capability is listed there exactly when its
+`capability_status` value is `"supported"`. a capability added to AGENT.md adds
+a member to `capability_status`. for the text example above, `--json` writes
+(whitespace added):
+
+```json
+[
+  {"name": "claude-code", "installed": true, "version": "2.1.345", "session_store": "/home/user/.claude/projects",
+   "capabilities": ["capture.import", "usage"],
+   "capability_status": {"capture.hook": "unverified", "capture.import": "supported", "launch": "unsupported", "protocol": "unverified", "usage": "supported"}},
+  {"name": "codex", "installed": false, "version": "", "session_store": "",
+   "capabilities": [],
+   "capability_status": {"capture.hook": "unsupported", "capture.import": "unsupported", "launch": "unsupported", "protocol": "unsupported", "usage": "unsupported"}},
+  {"name": "generic", "installed": true, "version": "", "session_store": "",
+   "capabilities": ["protocol"],
+   "capability_status": {"capture.hook": "unsupported", "capture.import": "unsupported", "launch": "unsupported", "protocol": "supported", "usage": "unsupported"}}
+]
+```
 
 exit 0 on success, including when a vendor agent is absent. if a probe fails,
 exit 1, identify the adapter on standard error, and emit no partial result.
@@ -540,15 +569,28 @@ erga does not promise that the deleted bytes are unrecoverable.
 installs an agent's integration into the project: the [work protocol](AGENT.md#work-protocol) and, where the adapter supports them, capture hooks. it is the explicit exception to the [principle](#principles) that a command changes only the erga repository ([#65](https://github.com/erga-sh/erga/issues/65#issuecomment-7436846159) Q5, [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). the rules that every target follows are in [AGENT.md](AGENT.md#agent-setup).
 
 ```
-erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]
+erga agent setup <agent> [--scope <project|user>] [--protocol-only] [--remove] [--dry-run | --yes]
 ```
 
 - `<agent>` is a built-in adapter name. an unknown name is exit code 2.
 - `--scope project` (the default) writes the project targets. `--scope user` writes user-level targets and must be given explicitly. a scope the adapter does not support is exit code 2.
+- `--protocol-only` selects [protocol-only setup](AGENT.md#selection): only the protocol section is installed, or with `--remove` removed, and hook targets are left unchanged. without it, setup installs, or removes, the protocol section and, where the adapter has them, erga's hook entries. it combines with every other flag and scope. erga never selects it implicitly.
 - `--remove` removes what setup installs instead of installing it.
 - `--dry-run` shows the proposed change and writes nothing.
 - `--yes` approves the proposed change without a prompt. `--dry-run` and `--yes` together are exit code 2.
 - requires an erga repository (exit code 3 otherwise). the project directory is the directory that contains the erga directory, after `-C` and `ERGA_DIR` are applied. it does not require a code repository, a task, or the repository lock, because it does not change the erga repository.
+
+#### capability requirements
+
+after usage errors (exit code 2) and the repository check (exit code 3), and before validating targets or showing a proposal, setup checks the capabilities it installs against [detection](AGENT.md#capability-status):
+
+| invocation | requirement | when not met |
+|---|---|---|
+| setup | `protocol` is `supported`, and the adapter spec's hook setup requirements are met for the installed release | exit 1. nothing is written and no proposal is shown, with `--dry-run`, with `--yes`, and at a terminal alike. standard error names the agent, the unmet requirement, and the status of the capability (`unverified` or `unsupported`). for an unmet hook requirement with `protocol` `supported`, it may mention `--protocol-only` |
+| setup `--protocol-only` | `protocol` is `supported` | exit 1, as above |
+| `--remove`, with or without `--protocol-only` | none. removal does not run detection | — |
+
+a full setup request never falls back to protocol-only setup. an adapter without hook targets for the selected scope has no hook setup requirements.
 
 #### targets
 
@@ -575,6 +617,7 @@ before any write, setup computes every change for the selected agent and scope a
 
 - standard output receives the proposed change as a Git-style unified patch, one file section per target that changes. project targets use paths relative to the project directory; user targets use absolute paths. a new file is shown against `/dev/null`, a deleted file with `/dev/null` as the new side. when nothing changes, standard output is empty.
 - standard error receives one line per target: its path, the action (`create`, `update`, `remove`, `delete`, or `unchanged`), the scope, and its Git state (`tracked`, `untracked`, `ignored`, `not in Git`, or `unknown` when `git` is not available). a tracked target is always labeled, because the change would be shared through the code repository.
+- for `--protocol-only`, standard error first states the selection and the reduced coverage when the adapter has hook targets for the selected scope: that no hooks are installed or removed, and that sessions are captured only with `erga capture`. the proposal contains no hook target.
 - the change that is applied is exactly the change that was shown.
 
 #### approval
@@ -622,13 +665,14 @@ for each instruction file target, setup and `--remove` behave as follows. errors
 
 these properties are testable for every agent and scope:
 
-- after a successful setup, a second run with the same erga version, agent, and scope shows an empty patch, writes nothing, and exits with code 0, with or without a terminal and with or without `--yes`. every target file stays byte-identical.
-- the same holds for a second `--remove`.
+- after a successful setup, a second run with the same erga version, agent, scope, and selection, while detection reports the same installation, shows an empty patch, writes nothing, and exits with code 0, with or without a terminal and with or without `--yes`. every target file stays byte-identical.
+- the same holds for a second `--remove`, with or without `--protocol-only`.
+- after a successful full setup, a protocol-only setup shows an empty patch and writes nothing. it never removes hook entries.
 - content outside the section is byte-identical after setup and after removal, including line endings and a byte order mark, except that removal also deletes an immediately preceding `SEP` line. any other byte outside the section, including a blank line, stays.
 
 #### removal
 
-`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. when setup creates the file or appends to a file without a section, a removal with no other change in between makes the instruction file byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. removal can do that because the separator append inserts is the `SEP` line, not a blank line. a blank line before a section that was already in the file stays. after setup replaced an existing section, removal deletes the section as a whole, and the `SEP` line only when it is the line immediately before that section, so the file does not return to its state before that setup. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
+`erga agent setup <agent> --remove` removes the protocol section and erga's hook entries from the targets of the selected scope, under the same proposal and approval rules as setup. with `--protocol-only` it removes only the protocol section and leaves every hook target byte-identical, erga's own hook entries included, so removal matches a protocol-only setup and never touches hook configuration. removal never removes other instructions, hooks, or configuration. when setup creates the file or appends to a file without a section, a removal with no other change in between makes the instruction file byte-identical to its state before setup, or missing if it was missing, with two exceptions: a file that was empty before setup is deleted, and a file that did not end with a line ending keeps the one that setup added. removal can do that because the separator append inserts is the `SEP` line, not a blank line. a blank line before a section that was already in the file stays. after setup replaced an existing section, removal deletes the section as a whole, and the `SEP` line only when it is the line immediately before that section, so the file does not return to its state before that setup. exclude entries stay in place. the manual procedure is in [AGENT.md](AGENT.md#removal).
 
 #### applying
 
