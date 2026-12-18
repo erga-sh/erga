@@ -110,7 +110,7 @@ demo: the user runs `erga agent setup claude-code` and works on a task in Claude
 
 **goal:** a task started with one agent is continued by another. this is the first meaningful product demo.
 
-scope: `handoff`, `capsule export`, `capsule import`, `capsule inspect`, redaction, code snapshots on checkpoint and handoff commits, `antigravity` and `ollama` adapters.
+scope: `handoff`, `capsule export`, `capsule import`, `capsule inspect`, redaction, code snapshots on checkpoint and handoff commits, the `antigravity` adapter (protocol-only is sufficient, [#157](https://github.com/erga-sh/erga/issues/157)), and a documented local-model workflow through the generic adapter ([#158](https://github.com/erga-sh/erga/issues/158)).
 
 depends on: M2.
 
@@ -122,7 +122,7 @@ acceptance criteria:
 - [ ] `erga handoff --to <agent> --launch` starts Claude Code or Codex on the brief.
 - [ ] a handoff taken while the code had uncommitted changes records a code snapshot, and the receiving agent on the same machine continues from exactly that code.
 
-demo: start a task in Claude Code, hand it off with uncommitted code, and finish it in Codex on the same machine; then export a capsule and finish it with a local model.
+demo: start a task in Claude Code, hand it off with uncommitted code, and finish it in Codex on the same machine; then export a capsule and finish it with a local model through the generic adapter.
 
 ## M4: branching and recovery
 
