@@ -241,7 +241,9 @@ func (p newFilePublisher) publish(root *os.Root, name, target string, data []byt
 // rename nor hard links. O_EXCL still guarantees that a concurrent create
 // is never overwritten. Unlike the earlier steps, the file is written in
 // place, so a concurrent reader can briefly see it partly written. If writing
-// fails, remove the file unless another process has replaced it.
+// fails, check that the target is still our file and attempt to remove it.
+// This is best effort: Remove can fail and leave the partial file, and another
+// process can replace the target between the check and the removal.
 func (p newFilePublisher) writeExclusive(root *os.Root, name string, data []byte, mode fs.FileMode) error {
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
