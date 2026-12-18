@@ -1,11 +1,14 @@
 # ADR-0010: code snapshot ref lifecycle
 
-- status: proposed
+- status: accepted
+- partially supersedes: [ADR-0004](0004-relationship-to-source-code.md#rules-for-every-phase) for the M3 snapshot ref lifecycle
 - date: 2026-12-18
+
+the maintainer approved this decision on 2026-12-18 in [PR #137](https://github.com/erga-sh/erga/pull/137).
 
 ## context
 
-[ADR-0004](0004-relationship-to-source-code.md#rules-for-every-phase) allows erga to add objects and refs under `refs/erga/` in the user's code repository. the [draft snapshot specification](../../spec/CODE.md#retention-and-cleanup) also requires deleting snapshot refs when a user explicitly removes a snapshot or when publication of an erga commit fails. it requires coordination across erga repositories and linked worktrees that share one code repository. [#128](https://github.com/erga-sh/erga/issues/128) identifies both gaps. deleting a ref can make historical checkpoints unavailable, and a separate lock file would enlarge the authorized write set in the common Git directory.
+[ADR-0004](0004-relationship-to-source-code.md#rules-for-every-phase) originally allowed erga to add objects and refs under `refs/erga/` in the user's code repository. the [draft snapshot specification](../../spec/CODE.md#retention-and-cleanup) also requires deleting snapshot refs when a user explicitly removes a snapshot or when publication of an erga commit fails. it requires coordination across erga repositories and linked worktrees that share one code repository. [#128](https://github.com/erga-sh/erga/issues/128) identifies both gaps. deleting a ref can make historical checkpoints unavailable, and a separate lock file would enlarge the authorized write set in the common Git directory.
 
 ## options
 
@@ -15,7 +18,7 @@
 
 ## decision
 
-recommend **option 2**. on acceptance, partially supersede the **what erga may change** rule in [ADR-0004](0004-relationship-to-source-code.md#rules-for-every-phase) for the M3 snapshot ref lifecycle. permit Git's own transaction and locking writes for erga-owned direct refs under `refs/erga/snapshots/`.
+choose **option 2**. this decision partially supersedes only the **what erga may change** rule in [ADR-0004](0004-relationship-to-source-code.md#rules-for-every-phase) for the M3 snapshot ref lifecycle. permit Git's own transaction and locking writes for erga-owned direct refs under `refs/erga/snapshots/`.
 
 - publish a new ref after building both snapshot layers. use a fresh name for each capture attempt and require the ref to be absent in a prepared create transaction.
 - before attaching the snapshot to an erga commit, verify the expected direct ref and its required local objects. hold the ref guard using a prepared Git verification transaction through publication of the erga commit, then release it. use the common code repository's ref backend so another erga instance cannot delete that ref during attachment. if preparation, ref verification or object validation fails, follow the draft specification's snapshot failure behavior.
@@ -29,4 +32,4 @@ keep the rest of ADR-0004 in force, including the limits on writes to the code c
 
 - the code store and erga store remain separate. interruption between their writes can leave a retained, listable ref. there is no cross-store atomic commit.
 - the ref guard coordinates Git ref updates. it cannot prevent forced object pruning or filesystem changes that bypass Git. keep snapshot operations offline and report detected loss. removal changes availability and provides no secure erasure guarantee.
-- before implementation, align [CORE](../../spec/CORE.md#code-reference), [CODE](../../spec/CODE.md), [CLI](../../spec/CLI.md), the [config schema](../../spec/schemas/config.schema.json), and the [threat model](../THREAT_MODEL.md) as tracked in #128. verify native transaction behavior for linked worktrees and supported Git ref backends, including contention, symbolic refs, interruption and rollback. if Git cannot provide the guard, fail snapshot publication safely.
+- before implementation, align [CORE](../../spec/CORE.md#code-reference), [CODE](../../spec/CODE.md), [CLI](../../spec/CLI.md), the [config schema](../../spec/schemas/config.schema.json), and the [threat model](../THREAT_MODEL.md) as tracked in #128. verify native transaction behavior on supported Git versions and both ref backends (files and reftable). cover linked worktrees, contention, symbolic refs, interruption, and rollback. when Git cannot provide the required transaction guarantees, fail the snapshot operation safely.
