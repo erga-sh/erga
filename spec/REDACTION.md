@@ -71,7 +71,7 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 - every rule runs over the whole unit. rules do not depend on file names, extensions, or position in the capsule.
 - each rule runs independently over the original unit, never over another rule's output. within one rule, matches are found from left to right and do not overlap: after a match, the search continues at its end.
 - every match of every rule is a finding, even when it overlaps a match of another rule. a match never suppresses another rule's match.
-- a match whose redacted part begins with a [replacement marker](#replacement) (`[REDACTED:` followed by rule ids and `]`) is not a finding, so that redacted output gives no findings.
+- a match whose redacted part is exactly one valid [replacement marker](#replacement) is not a finding. a valid marker is `[REDACTED:`, one or more rule ids of the current rules version in table order without repetition, separated by `,`, and `]`. any other match is a finding, including one whose redacted part starts or ends with marker text, so text shaped like a marker cannot hide a value next to it and is not an inline allow mechanism.
 - matching uses no randomness, clock, locale, environment, or network. results do not depend on the operating system or on map iteration order.
 
 ### replacement
@@ -84,7 +84,8 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 - a finding in an object key is blocking, not redacted: renaming a key changes the meaning of a record.
 - after redaction, `work/task.json` and `work/artifacts.json` must still validate against their schemas ([CORE.md](CORE.md#task-files)). if one would not, export fails and names the file.
 - a marker can be longer than the text it replaces. after redaction, every record of every included session must still pass the reader checks for normalized sessions in [AGENT.md](AGENT.md#normalized-session), including the line bound. if a record would not, for example because markers push a record of nearly 4 MiB over the bound, export fails with exit code 1, writes no capsule, and the report adds a refusal with the session id, the record's line, and the reason `limit-after-redaction`. erga never truncates, splits, or drops the record.
-- running the rules over redacted output gives no new findings, because any match left on it begins with a marker.
+- redaction of a unit repeats until a pass gives no findings: after the markers of one pass are written, the rules run again over the result. text that a merged region joined to a marker can match again (for example `PASSWORD=` followed by a marker and the text after a key end marker), and the next pass removes it. every later pass either replaces bytes that are not part of a valid marker or replaces two or more markers with one, so the number of such bytes, and then the number of markers, decreases and the process ends. findings of later passes are reported like the others, at the line of the original unit where the match starts; a match that starts inside a marker is located at the line where that marker's region starts.
+- so running the rules over redacted output gives no findings.
 
 ### order
 
@@ -224,7 +225,6 @@ the scanning limitations behind it, which this document and the user documentati
 - secret assignments with low-entropy or short values are not detected.
 - escape sequences in text units, including JSON files that are not JSON-aware units, are not decoded. encoded, compressed, split, or obfuscated values are not detected.
 - omitted files are not in the capsule, and files included with `--include-unscanned` were not scanned.
-- a value that directly follows text in the form of a replacement marker in the source is not detected.
 
 ## exit codes
 
@@ -247,6 +247,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - no leakage: no fixture secret value, and no part of one beyond its fixed rule prefix (such as `ghp_`), appears in standard output, standard error, the report, or the capsule.
   - JSON validity: redacted `capsule.json`, task files, and sessions are valid JSON and JSON Lines, records without findings are byte-identical, and escaped secrets are found.
   - idempotence: rescanning a redacted capsule gives no findings.
+  - marker text: a value that is exactly a valid marker is not a finding; `https://user:[REDACTED:url-credentials]extra@host.example` and a marker with an unknown rule id are findings.
   - secret-bearing names: an optional binary file whose name contains a synthetic token blocks export, and its name appears only in redacted form in the finding, the omission entry, and every warning, in both report forms.
   - growth: a session record just under the line bound whose markers push it over the bound is refused with `limit-after-redaction` and no capsule is written.
   - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
