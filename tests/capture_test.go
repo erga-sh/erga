@@ -143,4 +143,30 @@ func TestClaudeCodeCaptureLatest(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture().wantCode(t, 0)
+	// A newer run whose opening record has no readable timestamp cannot be
+	// placed by its start. --latest fails on it instead of picking the older
+	// run, and nothing is recorded (#121).
+	const undatedID = "40000000-0000-4000-8000-000000000004"
+	undated := filepath.Join(filepath.Dir(source), undatedID+".jsonl")
+	opening, rest, _ := strings.Cut(strings.ReplaceAll(input, vendorID, undatedID), "\n")
+	newer := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	catalog := filepath.Join(project, ".erga", "sessions", "catalog.json")
+	recorded := readFixture(t, catalog)
+	for _, stamp := range []string{``, `"timestamp":"PRIVATE_FIXTURE_MARKER",`} {
+		writeFixture(t, undated, strings.Replace(opening, `"timestamp":"2026-12-01T10:00:00+01:00",`, stamp, 1)+"\n"+rest)
+		if err := os.Chtimes(undated, newer, newer); err != nil {
+			t.Fatal(err)
+		}
+		undatedLatest := capture("--json")
+		undatedLatest.wantCode(t, 1)
+		undatedLatest.wantStdout(t)
+		undatedLatest.wantStderr(t, "claude-code: invalid origin")
+		if strings.Contains(undatedLatest.stderr, "PRIVATE_FIXTURE_MARKER") {
+			t.Fatalf("diagnostic leaked content: %q", undatedLatest.stderr)
+		}
+		if readFixture(t, normalized) != before || readFixture(t, catalog) != recorded {
+			t.Fatal("failed capture changed a stored session")
+		}
+	}
+	ergaWith(t, opts, "capture", "--agent", "claude-code", "--session", vendorID).wantCode(t, 0)
 }

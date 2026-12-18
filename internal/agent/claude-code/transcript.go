@@ -219,7 +219,9 @@ func (p *parser) accept(r record) error {
 		}
 		p.hasEnvelope = true
 		p.start = recordTime(r.Timestamp)
-		if !p.ref.StartedAt.IsZero() && !p.start.Equal(p.ref.StartedAt) {
+		// Without an opening timestamp the run cannot be ordered by its start,
+		// so --latest could otherwise pass over it to an older run.
+		if p.start.IsZero() || !p.ref.StartedAt.IsZero() && !p.start.Equal(p.ref.StartedAt) {
 			return errOrigin
 		}
 		if p.encoder != nil {
