@@ -50,7 +50,7 @@ recommend **option 3**: deferred hook capture with a durable marker, in the **al
 the hook performs the steps that identify what to capture, then records a marker instead of capturing:
 
 1. discover the repository from the invocation directory, read the payload, and resolve the vendor session with the existing [association steps](../../spec/AGENT.md#repository-and-task-association) 1–3: project authorization, project association, and validation of the source file. nothing about these checks changes.
-2. without taking the repository lock, read the current task id the same way step 4 reads it, and read the catalog's identity mapping for `(adapter id, SessionRef.Key)`. the catalog and `HEAD` are replaced atomically, so each lock-free read sees one consistent version. a capture racing with a task switch is attributed to the task this read observes, in place of the task under the lock.
+2. without taking the repository lock, read the current task id the same way step 4 reads it, and read the catalog's identity mapping for `(adapter id, SessionRef.Key)` and its [removal generation](#deletion-races). the catalog and `HEAD` are replaced atomically, so each lock-free read sees one consistent version. a capture racing with a task switch is attributed to the task this read observes, in place of the task under the lock.
 3. record the capture boundary from the opened, validated source (see [marker contents](#marker-contents)).
 4. write the marker atomically to the queue and return.
 
@@ -74,6 +74,7 @@ a marker is a small JSON object with a format version. it contains no payload by
 | adapter id and hook event name | identify the adapter. the event name is used for diagnostics |
 | `SessionRef.Key` | the vendor run identity used by the catalog mapping. it identifies the **original session** |
 | erga session id or absent | the id that the catalog mapped to this run when the marker was written. absent means the run had no id yet |
+| removal generation | the catalog's removal generation at the same lock-free read. it lets processing detect a marker that was planned before a `session rm` it could not see (see [deletion races](#deletion-races)) |
 | canonical project root | the project root that association accepted. it identifies the **project** |
 | task id | the task current at the lock-free read. it identifies the **task** |
 | source path and file identity | the validated, symlink-resolved path, plus the file identity: device and inode, or the Windows volume serial and file index |
@@ -116,7 +117,7 @@ order and work:
 resolving the session at processing:
 
 - **the marker has an erga id.** the catalog must still map `(adapter id, key)` to that same id. if the mapping is absent, or now names a different id, the session was removed, possibly with the run recaptured later. retire the marker as failed with reason `session removed`. never publish to another id and never create a new one.
-- **the marker has no id.** if the catalog now maps the run to an id, use it: it is the same vendor run, not a substitute. otherwise create a new id under the existing [identity rules](../../spec/AGENT.md#identity-and-local-storage). the [deletion rule](#deletion-races) ensures that a marker that predates a removal cannot reach this step.
+- **the marker has no id.** first compare its removal generation with the catalog's. a marker from an older generation is retired as `stale after removal` (see [deletion races](#deletion-races)). otherwise, if the catalog now maps the run to an id, use it: it is the same vendor run, not a substitute. if it does not, create a new id under the existing [identity rules](../../spec/AGENT.md#identity-and-local-storage). `rm` deletes every visible marker for the removed run, and the generation check retires the markers it could not see, so a marker that predates a removal never creates an id.
 - **the project root differs from the recheck,** for example because the `.erga` directory was copied or moved. retire the marker as failed with reason `project changed`.
 
 publishing: a marker publishes for **its recorded task**, not for the task that is current at processing. pending links are already keyed by task id, and the catalog already holds links for tasks that are not current. this keeps a queued capture on the task where the work happened, like an immediate capture that won the lock before a switch. a changed revision becomes the session's current revision and the pending revision for that task. this follows the existing rules exactly, including that an unchanged digest reuses the record and leaves every pending link as it was.
@@ -161,13 +162,32 @@ the tail digest is a cheap guard, not a proof. a rewrite that preserves the iden
 
 ### deletion races
 
-`session rm <id>` runs under the lock. before the catalog replacement that is its success point, it deletes every queued marker and failure record whose `(adapter id, key)` matches the removed entry, or whose erga id equals the removed id. this includes markers written before the run had an id. if `rm` fails after that deletion, it reports that queued captures for that session were discarded.
+`session rm <id>` runs under the lock. deleting the markers it can see is not enough. a hook can read the catalog, pause, and install its marker only after `rm` finished. while that marker is still a temporary file, `rm` cannot see it. a marker that carries an erga id is safe, because processing finds the id unmapped. a marker with no id is not safe on its own. for example, a hook reads no mapping for a run and pauses. another capture then creates the mapping, and `rm` removes it. when the hook resumes and installs its marker, the marker names no id, and nothing in the catalog or the queue shows that it predates the removal.
+
+the catalog therefore holds a **removal generation**: a counter that starts at 0 and is incremented by every successful `session rm`. it records no id, key, path, or content. it records only how many removals have happened. every marker records the generation that its hook read together with the identity mapping.
+
+`session rm` then performs these steps before the catalog replacement that is its success point:
+
+1. delete every queued marker and failure record whose `(adapter id, key)` matches the removed entry, or whose erga id equals the removed id. this includes visible markers written before the run had an id.
+2. restamp every surviving marker that has no erga id with the new generation, by atomically replacing it under the session protections. `rm` has checked these markers against the removed key, so they are known to be unrelated. markers that carry an id keep their generation, because their id already decides their fate.
+3. replace the catalog with the entry removed and the generation incremented.
+
+if `rm` fails after step 1, it reports that queued captures for that session were discarded. a failure after step 2 and before step 3 leaves markers with a generation newer than the catalog's. processing treats a marker newer than the catalog like a current one, and the next successful `rm` brings the catalog generation level with it.
+
+processing decides a marker's fate under the lock, in this order:
+
+- **marker carries an erga id:** if the catalog still maps that id to the marker's `(adapter id, key)`, process it. otherwise retire it as failed with reason `session removed`. it never creates or selects another id.
+- **marker has no id, and its generation is at or above the catalog's:** no removal happened after its hook read the catalog. process it. if the catalog now maps the key, because an earlier marker created the id, use that id. otherwise create a new id.
+- **marker has no id, and its generation is below the catalog's:** a removal happened after its hook read the catalog, and `rm` did not see the marker. it may describe a run that was removed. retire it as failed with reason `stale after removal`, and do not capture it.
+
+the last rule is deliberately conservative. it can also retire an unrelated first capture whose hook happened to be running during a removal. the next hook event for that run queues a new marker with a larger boundary, and manual capture remains available. an unrelated hook that renames over a marker that `rm` just restamped writes the old generation again. that marker is also retired, with the same remedy. a missed capture is reported and can be repeated. a removed session that comes back cannot be undone.
 
 | race | result |
 |---|---|
 | marker queued before `rm` | deleted by `rm`. it cannot resurrect the run |
 | hook reads the catalog before `rm` replaces it, and installs its marker after `rm` deleted the queue entries | the marker carries the removed id. processing finds the id unmapped and retires it as `session removed` |
-| hook reads the catalog after `rm` replaced it | the marker has no id. it is a new hook event after removal, and processing creates a new id. this is the existing documented limitation: a hook can capture a still-active vendor session after removal |
+| hook reads no mapping, another capture then creates the id, `rm` removes it, and the hook installs its marker afterwards | the marker has no id and the old generation. processing retires it as `stale after removal`. it does not create a new id |
+| hook reads the catalog after `rm` replaced it | the marker has no id and the current generation. it is a new hook event after removal, and processing creates a new id. this is the existing documented limitation: a hook can capture a still-active vendor session after removal |
 | processing holds the lock when `rm` starts | `rm` exits 1, as today. the processor completes against the catalog it holds |
 
 removal remains free of tombstones. a removed run can be captured again only by a hook event or manual capture after the removal, never by work queued before it.
@@ -193,7 +213,7 @@ the status vocabulary is **queued**: a marker waits for processing, **completed*
 
 ### failure reporting
 
-reasons form a fixed, content-free set: `session removed`, `project changed`, `source missing`, `source changed`, `unsupported format`, `size limit`, `expired`, `queue full`, `protection`. diagnostics and failure records name the erga id when one exists, and never include paths inside the transcript, transcript text, payload values, or vendor error text.
+reasons form a fixed, content-free set: `session removed`, `stale after removal`, `project changed`, `source missing`, `source changed`, `unsupported format`, `size limit`, `expired`, `queue full`, `protection`. diagnostics and failure records name the erga id when one exists, and never include paths inside the transcript, transcript text, payload values, or vendor error text.
 
 ## consequences
 
@@ -202,8 +222,8 @@ reasons form a fixed, content-free set: `session removed`, `project changed`, `s
 - commit latency grows with queued work. it is bounded by the 64-marker queue and the 64 MiB caps, and in practice is about one normalization of the latest boundary per active session. this moves the work from every turn of the agent to checkpoints.
 - the hook no longer acquires the repository lock. the synchronized lock-permission handoff between wrapper and worker is no longer needed on the hook path, which simplifies it. processing reuses the manual capture path.
 - the hook writes to `.erga/` without the repository lock. CORE must state this narrow exception, and the queue directory must tolerate concurrent lock-free writers.
-- new local state: the queue, failure records, and a recorded boundary for each current revision. these are protected, local, and never shared. the [threat model](../THREAT_MODEL.md) must list markers as local metadata. they include source paths and vendor session keys, which the catalog and normalized headers already hold.
-- `session rm` gains one step and one failure message. it still writes no tombstone.
+- new local state: the queue, failure records, a recorded boundary for each current revision, and the catalog's removal generation. these are protected, local, and never shared. the [threat model](../THREAT_MODEL.md) must list markers as local metadata. they include source paths and vendor session keys, which the catalog and normalized headers already hold.
+- `session rm` gains queue cleanup, a restamp of id-less markers, a generation increment, and one failure message. it still writes no tombstone that identifies a removed session. the removal generation is a bare counter. [CORE](../../spec/CORE.md#session) currently says that `rm` writes no deletion history, so the spec must state this exception explicitly (see [open questions](#open-questions)).
 - before implementation, the following specs need changes:
   - [AGENT](../../spec/AGENT.md): capture, limits and hook exit status, identity and local storage, and the linking table.
   - [CLI](../../spec/CLI.md): `capture`, `commit`, `status`, `session list`, `session show`, and `session rm`.
@@ -221,3 +241,4 @@ reasons form a fixed, content-free set: `session removed`, `project changed`, `s
 5. **processing caps.** should queued processing keep the 64 MiB hook-mode caps, as recommended, or use the 512 MiB manual caps, because no hook deadline applies?
 6. **tail digest.** is a SHA-256 over the final up to 64 KiB of the transcript acceptable marker content? without it, rewrite detection relies only on identity and length.
 7. **command surface.** what are the name and output of the explicit queue command (`erga capture --queued` is a working name), and should it accept a session id to process only that session's markers?
+8. **removal generation.** is a bare removal counter in the catalog compatible with the rule that `session rm` writes no deletion history? it identifies no session, but it shows how many removals have happened. the alternative is to make the hook take the repository lock briefly to publish its marker. that would remove the race, but it reintroduces the lock contention that this ADR avoids. if neither is acceptable, an id-less marker planned before a removal cannot be told apart from new work.
