@@ -30,6 +30,9 @@ func TestSchemaFixtures(t *testing.T) {
 					if ok && kind == "session" {
 						return // The session codec tests validate session fixtures.
 					}
+					if ok && kind == "config" {
+						return // The repository config tests validate config fixtures.
+					}
 					if !ok || (kind != "task" && kind != "artifacts") {
 						t.Fatalf("fixture name must start with task. or artifacts.: %s", fixture.Name())
 					}

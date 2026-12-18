@@ -1,0 +1,6 @@
+{
+  "user.name": "Task User",
+  "user.email": "task@example.test",
+  "code.path": "../source",
+  "code.snapshots": "false"
+}
