@@ -97,6 +97,7 @@ a commit contains:
 - **parents:** zero or more parent commits.
 - **message:** a human-readable description.
 - **author:** the human identity on whose behalf the work was done, and a timestamp.
+- **committer:** the identity that recorded the commit, and a timestamp. see [commit identity](CLI.md#commit-identity) for resolution of both signatures.
 - **kind:** `manual` (created by an explicit command), `checkpoint` (records a meaningful step with `erga commit --kind checkpoint`, which agents run as part of the [work protocol](AGENT.md#work-protocol)), or `handoff` (created by a handoff).
 - **agent provenance** (optional): the agent name, agent version, model, and session ids that produced the change.
 - **code reference** (optional): the state of the source code when the commit was made. see [code reference](#code-reference).
