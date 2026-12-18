@@ -199,21 +199,24 @@ func TestClaudeCodeCaptureLatestSymlinkAlias(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	dir := filepath.Dir(source)
-	run := func(id, origin string, at time.Time) string {
+	// run stores a run that opens at start and was last modified at modified.
+	run := func(id, origin string, start, modified time.Time) {
 		t.Helper()
 		path := filepath.Join(dir, id+".jsonl")
-		writeFixture(t, path, strings.ReplaceAll(transcript(origin), claudeRunID, id))
-		if err := os.Chtimes(path, at, at); err != nil {
+		data := strings.ReplaceAll(transcript(origin), claudeRunID, id)
+		writeFixture(t, path, strings.ReplaceAll(data, "2026-12-01T10:00:00+01:00", start.Format(time.RFC3339)))
+		if err := os.Chtimes(path, modified, modified); err != nil {
 			t.Fatal(err)
 		}
-		return path
 	}
-	valid := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	// The valid run opens at the fixture's timestamp.
+	valid := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(source, valid, valid); err != nil {
 		t.Fatal(err)
 	}
 	const aliasID = "20000000-0000-4000-8000-000000000002"
-	aliased := run(aliasID, alias, valid.Add(24*time.Hour))
+	newer := valid.Add(24 * time.Hour)
+	run(aliasID, alias, newer, newer)
 	sessions := filepath.Join(project, ".erga", "sessions")
 	published := func() []string {
 		t.Helper()
@@ -274,11 +277,9 @@ func TestClaudeCodeCaptureLatestSymlinkAlias(t *testing.T) {
 		t.Fatalf("failed capture published %v, had %v", got, recorded)
 	}
 
-	// An older alias run does not hide a newer valid run.
-	older := valid.Add(-24 * time.Hour)
-	if err := os.Chtimes(aliased, older, older); err != nil {
-		t.Fatal(err)
-	}
+	// An older alias run does not hide a newer valid run, even when it was
+	// written to last: its opening timestamp orders it.
+	run(aliasID, alias, valid.Add(-24*time.Hour), valid.Add(96*time.Hour))
 	ok := latest("--json")
 	ok.wantCode(t, 0)
 	var picked revision
@@ -288,12 +289,12 @@ func TestClaudeCodeCaptureLatestSymlinkAlias(t *testing.T) {
 	}
 
 	// Newer runs of an unrelated directory whose key collides do not block.
-	run("30000000-0000-4000-8000-000000000003", t.TempDir(), valid.Add(48*time.Hour))
+	run("30000000-0000-4000-8000-000000000003", t.TempDir(), valid.Add(48*time.Hour), valid.Add(48*time.Hour))
 	latest().wantCode(t, 0)
 
 	// A newer run whose origin can no longer be resolved might be an alias,
 	// so it blocks like one.
-	run("40000000-0000-4000-8000-000000000004", filepath.Join(links, "removed"), valid.Add(72*time.Hour))
+	run("40000000-0000-4000-8000-000000000004", filepath.Join(links, "removed"), valid.Add(72*time.Hour), valid.Add(72*time.Hour))
 	unresolved := latest()
 	unresolved.wantCode(t, 1)
 	unresolved.wantStderr(t, "claude-code: newest run did not start at the project root")

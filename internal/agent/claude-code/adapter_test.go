@@ -393,54 +393,69 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 	installProbe(t, "2.1.332 (Claude Code)")
 	store := makeDir(t, filepath.Join(config, "projects"))
 	dir := makeDir(t, filepath.Join(store, projectFolder(project)))
-	write := func(id, origin string, at time.Time) {
+	// write stores a run that opens at start and was last modified at
+	// modified.
+	write := func(id, origin string, start, modified time.Time) {
 		t.Helper()
 		path := filepath.Join(dir, id+".jsonl")
-		putFixture(t, path, []byte(strings.ReplaceAll(normalTranscript(t, origin), fixtureUUID, id)))
-		if err := os.Chtimes(path, at, at); err != nil {
+		data := strings.ReplaceAll(normalTranscript(t, origin), fixtureUUID, id)
+		data = strings.ReplaceAll(data, "2026-12-01T10:00:00+01:00", start.Format(time.RFC3339))
+		putFixture(t, path, []byte(data))
+		if err := os.Chtimes(path, modified, modified); err != nil {
 			t.Fatal(err)
 		}
 	}
-	const aliased = "20000000-0000-4000-8000-000000000002"
-	const unrelatedID = "30000000-0000-4000-8000-000000000003"
-	const missing = "40000000-0000-4000-8000-000000000004"
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
-	write(fixtureUUID, project, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
-	write(unrelatedID, unrelated, day(5))
+	valid := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	write(fixtureUUID, project, valid, valid)
+	write("30000000-0000-4000-8000-000000000003", unrelated, day(5), day(5))
 	// Each origin below cannot be shown to be another directory, so its run
-	// holds a place, newest first.
-	placeholders := []time.Time{day(4), day(3), day(2)}
-	write(aliased, alias, day(4))
-	write(missing, filepath.Join(base, "removed"), day(3))
+	// holds a place, ordered by its opening timestamp, not by later writes.
+	type place struct {
+		start       time.Time
+		placeholder bool
+	}
+	want := []place{{day(4), true}, {day(3), true}, {day(2), true}, {valid, false}, {valid.Add(-3 * time.Hour), true}}
+	write("20000000-0000-4000-8000-000000000002", alias, day(4), day(9))
+	write("40000000-0000-4000-8000-000000000004", filepath.Join(base, "removed"), day(3), day(3))
 	// An alias replaced by a regular file still resolves.
 	replaced := filepath.Join(base, "replaced")
 	putFixture(t, replaced, nil)
-	write("50000000-0000-4000-8000-000000000005", replaced, day(2))
+	write("50000000-0000-4000-8000-000000000005", replaced, day(2), day(2))
+	// An older alias run that received a later message does not block a
+	// newer valid run.
+	write("70000000-0000-4000-8000-000000000007", alias, valid.Add(-3*time.Hour), day(10))
 	// On a case-insensitive volume, a case variant names the project itself.
 	variant := filepath.Join(base, "WORK")
 	if a, err := os.Stat(variant); err == nil {
 		if b, err := os.Stat(project); err == nil && os.SameFile(a, b) {
-			write("60000000-0000-4000-8000-000000000006", variant, day(6))
-			placeholders = append([]time.Time{day(6)}, placeholders...)
+			write("60000000-0000-4000-8000-000000000006", variant, day(6), day(6))
+			want = append([]place{{day(6), true}}, want...)
 		}
 	}
 	refs, err := Adapter{}.Sessions(t.Context(), project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(refs) != len(placeholders)+1 {
-		t.Fatalf("listed %d runs, want %d: %+v", len(refs), len(placeholders)+1, refs)
+	if len(refs) != len(want) {
+		t.Fatalf("listed %d runs, want %d: %+v", len(refs), len(want), refs)
 	}
-	for i, at := range placeholders {
+	for i, w := range want {
 		ref := refs[i]
-		if ref.Key != "" || ref.VendorID != "" || ref.Diagnostic != errUnverifiedOrigin || !ref.StartedAt.Equal(at) {
+		if !ref.StartedAt.Equal(w.start) {
+			t.Fatalf("run %d starts at %v, want %v: %+v", i, ref.StartedAt, w.start, ref)
+		}
+		if !w.placeholder {
+			if ref.VendorID != fixtureUUID || ref.Diagnostic != "" {
+				t.Fatalf("valid run %d: %+v", i, ref)
+			}
+			continue
+		}
+		if ref.Key != "" || ref.VendorID != "" || ref.Diagnostic != errUnverifiedOrigin {
 			t.Fatalf("placeholder %d: %+v", i, ref)
 		}
 		if strings.Contains(string(ref.Diagnostic), base) {
 			t.Fatalf("diagnostic leaked a path: %q", ref.Diagnostic)
 		}
-	}
-	if last := refs[len(placeholders)]; last.VendorID != fixtureUUID || last.Diagnostic != "" {
-		t.Fatalf("valid run: %+v", last)
 	}
 }

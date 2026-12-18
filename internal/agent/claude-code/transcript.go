@@ -119,11 +119,20 @@ func (p *parser) read(ctx context.Context, source io.Reader) error {
 		if len(line) == 0 || line[0] != '{' || json.Unmarshal(line, &e) != nil || e.Type == "" {
 			return errRecord
 		}
+		primary := e.Type == "user" || e.Type == "assistant" || e.Type == "system" || e.Type == "attachment"
 		if err := p.checkOrigin(e); err != nil {
+			// A run that started elsewhere stays rejected, but a valid
+			// opening record still orders it by its start.
+			var r record
+			if p.elsewhere != "" && primary && json.Unmarshal(line, &r) == nil {
+				r.Envelope = e
+				if _, err := p.validate(r); err != nil {
+					p.start = time.Time{}
+				}
+			}
 			return err
 		}
-		switch e.Type {
-		case "user", "assistant", "system", "attachment":
+		if primary {
 			var r record
 			if json.Unmarshal(line, &r) != nil {
 				return errRecord
@@ -195,50 +204,61 @@ func (p *parser) checkOrigin(e envelope) error {
 }
 
 func (p *parser) accept(r record) error {
-	var sessionID string
-	if len(r.Envelope.CWD) == 0 || json.Unmarshal(r.SessionID, &sessionID) != nil || sessionID != p.ref.VendorID {
-		return errOrigin
+	opening, err := p.validate(r)
+	if err != nil {
+		return err
 	}
-	kind := r.Envelope.Type
-	// Compaction can replace the prefix needed to establish the project.
-	if r.CompactSummary || kind == "system" && r.Subtype == "compact_boundary" {
-		return errOrigin
-	}
-	if r.Version != release {
-		return errFormat
-	}
-	if r.Sidechain == nil || *r.Sidechain || !uuid.MatchString(r.UUID) || len(r.Parent) == 0 {
-		return errRecord
-	}
-	var parent string
-	if !bytes.Equal(r.Parent, []byte("null")) && (json.Unmarshal(r.Parent, &parent) != nil || !uuid.MatchString(parent) || parent == r.UUID) {
-		return errRecord
-	}
-	if !p.hasEnvelope {
-		if parent != "" || kind == "assistant" {
-			return errOrigin
-		}
-		p.hasEnvelope = true
-		p.start = recordTime(r.Timestamp)
-		// Without an opening timestamp the run cannot be ordered by its start,
-		// so --latest could otherwise pass over it to an older run.
-		if p.start.IsZero() || !p.ref.StartedAt.IsZero() && !p.start.Equal(p.ref.StartedAt) {
-			return errOrigin
-		}
-		if p.encoder != nil {
-			if err := p.encoder.WriteHeader(session.Header{
-				ID: p.id, Agent: name, VendorFormat: vendorFormat, Project: p.ref.Project,
-				AgentVersion: release, Model: p.model, VendorSessionID: p.ref.VendorID, StartedAt: utc(p.start),
-			}); err != nil {
-				return err
-			}
+	if opening && p.encoder != nil {
+		if err := p.encoder.WriteHeader(session.Header{
+			ID: p.id, Agent: name, VendorFormat: vendorFormat, Project: p.ref.Project,
+			AgentVersion: release, Model: p.model, VendorSessionID: p.ref.VendorID, StartedAt: utc(p.start),
+		}); err != nil {
+			return err
 		}
 	}
-	if kind != "user" && kind != "assistant" {
+	if kind := r.Envelope.Type; kind != "user" && kind != "assistant" {
 		return nil
 	}
 	p.hasMessage = true
 	return p.message(r, utc(recordTime(r.Timestamp)))
+}
+
+// validate checks a primary record's identity and chain fields. For the
+// opening record it records the start and reports opening.
+func (p *parser) validate(r record) (opening bool, err error) {
+	var sessionID string
+	if len(r.Envelope.CWD) == 0 || json.Unmarshal(r.SessionID, &sessionID) != nil || sessionID != p.ref.VendorID {
+		return false, errOrigin
+	}
+	kind := r.Envelope.Type
+	// Compaction can replace the prefix needed to establish the project.
+	if r.CompactSummary || kind == "system" && r.Subtype == "compact_boundary" {
+		return false, errOrigin
+	}
+	if r.Version != release {
+		return false, errFormat
+	}
+	if r.Sidechain == nil || *r.Sidechain || !uuid.MatchString(r.UUID) || len(r.Parent) == 0 {
+		return false, errRecord
+	}
+	var parent string
+	if !bytes.Equal(r.Parent, []byte("null")) && (json.Unmarshal(r.Parent, &parent) != nil || !uuid.MatchString(parent) || parent == r.UUID) {
+		return false, errRecord
+	}
+	if p.hasEnvelope {
+		return false, nil
+	}
+	if parent != "" || kind == "assistant" {
+		return false, errOrigin
+	}
+	p.hasEnvelope = true
+	p.start = recordTime(r.Timestamp)
+	// Without an opening timestamp the run cannot be ordered by its start,
+	// so --latest could otherwise pass over it to an older run.
+	if p.start.IsZero() || !p.ref.StartedAt.IsZero() && !p.start.Equal(p.ref.StartedAt) {
+		return false, errOrigin
+	}
+	return true, nil
 }
 
 func recordTime(raw jsontext.Value) time.Time {
