@@ -352,3 +352,27 @@ func TestAgentListCapabilityStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexProtocolOnlyOverrideRecoveryKeepsHooks(t *testing.T) {
+	f := newCommitFixture(t)
+	installCodexProbe(t, &f.opts)
+	f.gitCommand(t, exec.Command(f.git, "init"))
+	hooks := filepath.Join(f.opts.dir, codexHookFile)
+	ergaWith(t, f.opts, "agent", "setup", "codex", "--yes").wantCode(t, 0)
+	installedHooks := readFixture(t, hooks)
+	override := filepath.Join(f.opts.dir, "AGENTS.override.md")
+	writeFixture(t, override, "override\n")
+
+	// The shadowing error recommends the removal that keeps the selection.
+	r := ergaWith(t, f.opts, "agent", "setup", "codex", "--protocol-only", "--yes")
+	r.wantCode(t, 1)
+	r.wantStderr(t, "AGENTS.override.md shadows", "erga agent setup codex --remove --protocol-only")
+	ergaWith(t, f.opts, "agent", "setup", "codex", "--remove", "--protocol-only", "--yes").wantCode(t, 0)
+	ergaWith(t, f.opts, "agent", "setup", "codex", "--protocol-only", "--yes").wantCode(t, 0)
+	if !strings.Contains(readFixture(t, override), "erga:protocol begin") {
+		t.Fatal("protocol was not moved to the override")
+	}
+	if readFixture(t, hooks) != installedHooks {
+		t.Fatal("following the recovery instruction changed erga's hooks")
+	}
+}

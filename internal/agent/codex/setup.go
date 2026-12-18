@@ -60,11 +60,17 @@ func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), req agent.Set
 	}
 	hasStandard := !bytes.Equal(standard, standardRemoved)
 	hasOverride := !bytes.Equal(over, overrideRemoved)
+	// The recovery command keeps the selection: a full removal would also
+	// delete erga's hook entries, which a protocol-only request keeps.
+	removal := "erga agent setup codex --remove"
+	if req.ProtocolOnly {
+		removal += " --protocol-only"
+	}
 	if hasStandard && hasOverride {
-		return nil, errors.New("both instruction files contain an erga protocol block; manually remove one marked block, then rerun erga agent setup codex --remove")
+		return nil, fmt.Errorf("both instruction files contain an erga protocol block; manually remove one marked block, then rerun %s", removal)
 	}
 	if !remove && hasStandard && len(over) > 0 {
-		return nil, fmt.Errorf("%s shadows the protocol in %s; run erga agent setup codex --remove before reinstalling", override, instructions)
+		return nil, fmt.Errorf("%s shadows the protocol in %s; run %s before reinstalling", override, instructions, removal)
 	}
 	target, data := instructions, standard
 	if hasOverride || (!hasStandard && len(over) > 0) {

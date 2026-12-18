@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/erga-sh/erga/internal/agent"
@@ -125,6 +126,30 @@ func TestDetectCapabilityStatus(t *testing.T) {
 		for capability, want := range tc.want {
 			if got := d.Status(capability); got != want {
 				t.Errorf("%s, no store %v: %s is %s, want %s", tc.version, tc.noStore, capability, got, want)
+			}
+		}
+	}
+}
+
+func TestPlanProjectSetupRecoveryKeepsSelection(t *testing.T) {
+	block, err := agent.EditProtocol(nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range []map[string][]byte{
+		{instructions: block, override: []byte("override\n")},
+		{instructions: block, override: block},
+	} {
+		read := func(name string) ([]byte, error) { return files[name], nil }
+		for _, protocolOnly := range []bool{false, true} {
+			_, err := (Adapter{}).PlanProjectSetup(read, agent.SetupRequest{ProtocolOnly: protocolOnly})
+			if err == nil {
+				t.Fatal("conflicting instruction files accepted")
+			}
+			// A full removal would also delete erga's hook entries, so a
+			// protocol-only request recommends protocol-only removal.
+			if got := strings.Contains(err.Error(), "--remove --protocol-only"); got != protocolOnly {
+				t.Fatalf("protocol-only %v: %v", protocolOnly, err)
 			}
 		}
 	}
