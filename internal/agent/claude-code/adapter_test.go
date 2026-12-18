@@ -258,7 +258,7 @@ func TestSessionsKeepsRejectedCandidates(t *testing.T) {
 	// A newer run that started in a directory whose key collides with the
 	// project's belongs to another project and is skipped.
 	const foreign = "50000000-0000-4000-8000-000000000005"
-	elsewhere := project + "-elsewhere"
+	elsewhere := makeDir(t, project+"-elsewhere")
 	quoted := func(path string) string { s := fmt.Sprintf("%q", path); return s[1 : len(s)-1] }
 	write(foreign, strings.ReplaceAll(strings.ReplaceAll(normalTranscript(t, elsewhere), fixtureUUID, foreign), "2026-12-01T10:00:00", "2026-12-03T10:00:00"))
 	// A run that started at the root and then left the project is listed.
@@ -372,5 +372,59 @@ func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
 	// A forward-only stream cannot see later records of a response.
 	if got := usage(struct{ io.Reader }{strings.NewReader(transcript)}); slices.ContainsFunc(got, func(e string) bool { return e != "m" }) {
 		t.Fatalf("forward-only usage: %q", got)
+	}
+}
+
+// A run whose first cwd names the project through a symlink, or whose origin
+// can no longer be resolved, is not associated with the project. It keeps its
+// place without an identity so that --latest cannot fall back past it (#149).
+// A run that started in another existing directory is skipped.
+func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
+	base := t.TempDir()
+	project := makeDir(t, filepath.Join(base, "work"))
+	makeDir(t, filepath.Join(project, "child"))
+	alias := filepath.Join(makeDir(t, base), "alias")
+	if err := os.Symlink(project, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	unrelated := makeDir(t, filepath.Join(base, "unrelated"))
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	installProbe(t, "2.1.332 (Claude Code)")
+	store := makeDir(t, filepath.Join(config, "projects"))
+	dir := makeDir(t, filepath.Join(store, projectFolder(project)))
+	write := func(id, origin string, at time.Time) {
+		t.Helper()
+		path := filepath.Join(dir, id+".jsonl")
+		putFixture(t, path, []byte(strings.ReplaceAll(normalTranscript(t, origin), fixtureUUID, id)))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const aliased = "20000000-0000-4000-8000-000000000002"
+	const unrelatedID = "30000000-0000-4000-8000-000000000003"
+	const missing = "40000000-0000-4000-8000-000000000004"
+	write(fixtureUUID, project, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	write(aliased, alias, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+	write(unrelatedID, unrelated, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	write(missing, filepath.Join(base, "removed"), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	refs, err := Adapter{}.Sessions(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 {
+		t.Fatalf("listed %d runs, want 3: %+v", len(refs), refs)
+	}
+	for i, at := range []time.Time{time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)} {
+		ref := refs[i]
+		if ref.Key != "" || ref.VendorID != "" || ref.Diagnostic != errUnverifiedOrigin || !ref.StartedAt.Equal(at) {
+			t.Fatalf("placeholder %d: %+v", i, ref)
+		}
+		if strings.Contains(string(ref.Diagnostic), base) {
+			t.Fatalf("diagnostic leaked a path: %q", ref.Diagnostic)
+		}
+	}
+	if refs[2].VendorID != fixtureUUID || refs[2].Diagnostic != "" {
+		t.Fatalf("valid run: %+v", refs[2])
 	}
 }

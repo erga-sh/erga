@@ -9,7 +9,7 @@ import (
 )
 
 // inspect validates one candidate. It returns the parser, whose start and
-// foreign fields remain meaningful when the candidate is rejected.
+// elsewhere fields remain meaningful when the candidate is rejected.
 func inspect(ctx context.Context, root *os.Root, filename string, ref agent.SessionRef) (*parser, error) {
 	before, err := root.Lstat(filename)
 	if err != nil || !before.Mode().IsRegular() {

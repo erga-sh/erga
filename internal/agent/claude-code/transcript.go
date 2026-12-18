@@ -46,7 +46,7 @@ type parser struct {
 	id          string
 	start       time.Time
 	hasOrigin   bool
-	foreign     bool
+	elsewhere   string
 	hasEnvelope bool
 	hasMessage  bool
 	seq         int64
@@ -182,8 +182,9 @@ func (p *parser) checkOrigin(e envelope) error {
 		return errOrigin
 	}
 	if !p.hasOrigin && !samePath(p.ref.Project, cwd) {
-		// The run started elsewhere. Its directory key collides with the project's.
-		p.foreign = true
+		// The run did not start at the project root. Sessions decides whether
+		// it is another directory whose key collides with the project's.
+		p.elsewhere = cwd
 		return errOrigin
 	}
 	if !inProject(p.ref.Project, cwd) {

@@ -29,13 +29,16 @@ const (
 )
 
 var (
-	errFormat     = fmt.Errorf("%s: %w", name, agent.ErrTranscriptFormat)
-	errOrigin     = fmt.Errorf("%s: %w", name, agent.ErrTranscriptOrigin)
-	errRecord     = fmt.Errorf("%s: %w", name, agent.ErrTranscriptRecord)
-	errSize       = fmt.Errorf("%s: %w", name, agent.ErrTranscriptLimit)
-	errSource     = errors.New("claude-code: could not read stable transcript")
-	versionOutput = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+) \(Claude Code\)$`)
-	uuid          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errFormat = fmt.Errorf("%s: %w", name, agent.ErrTranscriptFormat)
+	errOrigin = fmt.Errorf("%s: %w", name, agent.ErrTranscriptOrigin)
+	errRecord = fmt.Errorf("%s: %w", name, agent.ErrTranscriptRecord)
+	errSize   = fmt.Errorf("%s: %w", name, agent.ErrTranscriptLimit)
+	errSource = errors.New("claude-code: could not read stable transcript")
+	// errUnverifiedOrigin marks a newer run that may belong to the project but
+	// did not start at its root. It names no path from the transcript.
+	errUnverifiedOrigin = agent.CaptureDiagnostic("claude-code: newest run did not start at the project root")
+	versionOutput       = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+) \(Claude Code\)$`)
+	uuid                = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // Adapter detects Claude Code and imports supported local primary transcripts.
@@ -223,8 +226,17 @@ func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionR
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if p.foreign {
-				continue
+			if p.elsewhere != "" {
+				// A run that started in another existing directory belongs to
+				// another project. One whose origin names the project through
+				// a symlink, or cannot be resolved, is not associated either,
+				// but it may be a newer run of this project. Keep its place
+				// without an identity so --latest cannot fall back past it.
+				origin, err := filepath.EvalSymlinks(p.elsewhere)
+				if err == nil && !samePath(origin, project) {
+					continue
+				}
+				ref.Key, ref.VendorID, ref.Diagnostic = "", "", errUnverifiedOrigin
 			}
 			start := p.start
 			if err != nil && start.IsZero() {
