@@ -3,7 +3,7 @@
 - status: accepted
 - date: 2026-12-18
 
-the maintainer approved this decision on 2026-12-18 in [PR #179](https://github.com/erga-sh/erga/pull/179).
+the maintainer approved this decision on 2026-12-18 in a [decision recorded on #153](https://github.com/erga-sh/erga/issues/153#issuecomment-7851965668): snapshot-only by default, opt-in self-contained full history in the Git pack recommended here, and deferred first-parent history transport.
 
 ## context
 
@@ -67,7 +67,7 @@ retain imported sessions as explicitly imported, untrusted transcript data outsi
 
 ## resolved questions
 
-the maintainer resolved the open questions of the proposal on 2026-12-18. each is now a rule of this decision or a constraint on the capsule spec.
+the [maintainer decision of 2026-12-18](https://github.com/erga-sh/erga/issues/153#issuecomment-7851965668) resolved the open questions of the proposal. each is now a rule of this decision or a constraint on the capsule spec.
 
 1. **encoding.** full history uses the self-contained pack with the manifest tip described above. a Git bundle is not used in M3.
 2. **first-parent transport.** deferred. M3 capsules use `none` or `full` only. any partial-graph transport needs its own decision that defines history boundaries and recovery behavior.
