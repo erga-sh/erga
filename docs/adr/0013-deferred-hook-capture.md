@@ -36,7 +36,7 @@ related constraints from accepted decisions:
 
 1. **keep the budgets and document the limits.** state in [AGENT](../../spec/AGENT.md#limits-and-hook-exit-status) that hook capture is best-effort above roughly 1 MiB, and on Windows at any size, and point to manual capture. this needs no new mechanism. the gap remains silent in practice, because agents rarely act on hook diagnostics and users do not know which turns were lost. the documented limit would also depend on the machine.
 2. **scale or raise the budgets.** allow a deadline that grows with transcript size, or a fixed budget of seconds. vendors tolerate longer hooks, but every completed turn would block the agent for that long, and lock waits would grow with it. this breaks the non-blocking guarantee that the maintainer kept in force. rejected by the decision.
-3. **deferred capture with a durable marker.** the hook records a small, content-free, owner-only marker that names the session, project, task, and capture boundary, and returns. the next erga command that publishes or consumes captures, or an explicit capture command, normalizes and publishes the marked prefix under the repository lock. hook latency no longer depends on transcript size, and no process outlives the command that started it.
+3. **deferred capture with a durable marker.** the hook records a small, content-free, owner-only marker that names the session, project, task, and capture boundary, and returns. the next erga command that publishes or consumes captures, or an explicit capture command, normalizes and publishes the marked prefix under the repository lock. the hook's remaining size-dependent work is one sequential digest of the transcript prefix, much cheaper than normalization and publication, and no process outlives the command that started it.
 4. **let the detached worker continue past the caller's return.** the caller returns at its deadline and the worker finishes the capture on its own. the code already detaches the worker. the remaining work is a background process that can outlive the agent turn and hold the repository lock while the agent's next `erga commit` fails on contention. vendor process-group cleanup and Windows job objects can kill it, and the spec forbids background retries because a killed lock owner needs [manual lock recovery](../../spec/CORE.md#concurrency). this is background orchestration in all but name. rejected.
 5. **incremental capture.** keep per-session normalizer state and the last captured offset, so each hook processes only the appended records. this reduces the steady-state cost. the first capture of a large session, a rewrite, or a resume still costs the full transcript. the normalized file digest still covers the whole file unless the revision format changes, and Windows timed out about 4% of the time even at 16 KiB, where size is not the problem. it is a later optimization that works together with option 3. it does not replace it.
 6. **protocol-driven capture.** the [work protocol](../../spec/AGENT.md#work-protocol) asks the agent to run `erga capture --latest` before each checkpoint. this needs no hook work. it depends on agent compliance, and `--latest` cannot identify the running session when several runs share a project, which is the association the hook payload provides. it remains a useful manual fallback. it is not a replacement for hooks.
@@ -51,10 +51,10 @@ the hook performs the steps that identify what to capture, then records a marker
 
 1. discover the repository from the invocation directory, read the payload, and resolve the vendor session with the existing [association steps](../../spec/AGENT.md#repository-and-task-association) 1–3: project authorization, project association, and validation of the source file. nothing about these checks changes.
 2. without taking the repository lock, read the current task id the same way step 4 reads it, and read the catalog's identity mapping for `(adapter id, SessionRef.Key)` and its [removal generation](#deletion-races). the catalog and `HEAD` are replaced atomically, so each lock-free read sees one consistent version. a capture racing with a task switch is attributed to the task this read observes, in place of the task under the lock.
-3. record the capture boundary from the opened, validated source (see [marker contents](#marker-contents)).
+3. record the capture boundary from the opened, validated source: its identity, its length `L` at opening, and a SHA-256 digest of the prefix `[0, L)`, read through the same validated handle (see [marker contents](#marker-contents)).
 4. write the marker atomically to the queue and return.
 
-the hook never takes the repository lock, never normalizes, and never publishes a revision or a pending link. the 200 ms and 150 ms budgets, the exit status rules, the neutral hook response, and content-free diagnostics are unchanged. if the deadline expires before the marker is installed, the hook reports a content-free timeout, as today, and leaves at most an unreferenced temporary file.
+the hook never takes the repository lock, never normalizes, and never publishes a revision or a pending link. the 200 ms and 150 ms budgets, the exit status rules, the neutral hook response, and content-free diagnostics are unchanged. if the deadline expires before the marker is installed, including while the prefix digest is still being computed, the hook reports a content-free timeout, as today, queues nothing, and leaves at most an unreferenced temporary file. the hook never writes a marker without a complete prefix digest.
 
 the hook does not queue, and it reports a content-free diagnostic, when any of these holds:
 
@@ -65,7 +65,7 @@ the hook does not queue, and it reports a content-free diagnostic, when any of t
 
 ### marker contents
 
-a marker is a small JSON object with a format version. it contains no payload bytes, no transcript text, and no value that is derived from message content, except for the bounded tail digest below. it records:
+a marker is a small JSON object with a format version. it contains no payload bytes, no transcript text, and no value that is derived from message content, except for the prefix digest below. it records:
 
 | field | purpose |
 |---|---|
@@ -79,7 +79,7 @@ a marker is a small JSON object with a format version. it contains no payload by
 | task id | the task current at the lock-free read. it identifies the **task** |
 | source path and file identity | the validated, symlink-resolved path, plus the file identity: device and inode, or the Windows volume serial and file index |
 | boundary length `L` | the source length observed when the hook opened it. with the next row, it is the **capture boundary** |
-| tail digest | SHA-256 over the last up to 64 KiB of the source before `L`. used to detect a rewrite cheaply. it contains no transcript content, like the digests the catalog already stores |
+| prefix digest | SHA-256 over the source bytes `[0, L)`. it is the evidence that processing captures exactly the bytes the hook observed. it contains no transcript content, like the digests the catalog already stores |
 
 bounds:
 
@@ -109,7 +109,8 @@ read-only commands such as `status`, `log`, `show`, `session list`, and `session
 order and work:
 
 - process markers in ascending boundary order for each session, and sessions in ascending queued time.
-- among markers for the same session and task, only the one with the largest boundary needs normalization. retire the others as superseded.
+- among markers for the same session and task, try the one with the largest boundary first. the hook checks no format, so a larger boundary can fail where a smaller one succeeds, for example when the later hook observed an incomplete trailing record or the larger prefix exceeds a cap. if a marker cannot be captured, record its failure and try the next smaller marker for that session and task. after the first successful capture, retire the remaining smaller markers as superseded. a smaller marker is never retired because a larger one exists, only because a larger one was captured.
+- failures that apply to the session as a whole, rather than to one boundary, retire every marker of that session at once with the same reason: `session removed`, `stale after removal`, and `project changed`. a source that is missing or replaced fails each marker's own identity check, so trying the smaller markers costs no normalization.
 - each marker is processed with the manual capture path. this means full association, project-root, and source rechecks under the lock, format validation, normalization of exactly the prefix `[0, L)`, and the hook-mode 64 MiB caps for the snapshot and the normalized output.
 - there is no wall-clock deadline, as for manual capture today. work is bounded by the queue count and the per-marker caps.
 - a command can be interrupted at any point (see [interruption recovery](#interruption-recovery)).
@@ -147,12 +148,12 @@ processing never needs more than the existing atomic catalog replacement and the
 the processor captures the marked prefix, not the current end of the file. this keeps the result equal to what the hook would have captured, even after the agent writes later turns, possibly for another task. later turns are covered by their own markers. at processing:
 
 1. the source must exist at the recorded path, have the recorded file identity, and be at least `L` bytes long.
-2. the tail digest over the bytes before `L` must match.
+2. the SHA-256 over the bytes `[0, L)` that processing reads must equal the marker's prefix digest. processing computes it over the same stream it normalizes, and compares it before the catalog replacement. a mismatch discards the normalized temporary files.
 3. the adapter's existing checks for its vendor's write pattern apply to the prefix, including the rules for an incomplete trailing record at `L`.
 
 if any check fails, retire the marker as failed with reason `source changed` or `source missing`, and publish nothing. this matches the existing rule that a replaced, truncated, or rewritten source fails capture and leaves the previous capture intact. a vendor that compacts or rewrites transcripts in place therefore loses queued boundaries before the rewrite. manual capture of the current file remains available.
 
-the tail digest is a cheap guard, not a proof. a rewrite that preserves the identity, the length, and the final 64 KiB, but changes earlier bytes, is not detected at processing. this is the same class of change that the adapter's write-pattern checks address for immediate capture.
+the prefix digest makes the guarantee exact. any change to a byte before `L` between the hook and processing, including an in-place rewrite that keeps the identity and the length, fails the marker as `source changed`. a published deferred capture therefore normalizes the same bytes that an immediate capture at hook time would have read. this holds for every adapter, and does not depend on whether a vendor writes only by appending. the Claude Code profile, for example, documents that its writer can append to or replace the file. the existing snapshot checks during one capture still apply on top of it.
 
 ### retention and expiry
 
@@ -217,7 +218,7 @@ reasons form a fixed, content-free set: `session removed`, `stale after removal`
 
 ## consequences
 
-- hook latency no longer depends on transcript size. the hook's cost is startup, association, a lock-free task and catalog read, a bounded tail read, and one protected small-file write. the [timing procedure](../hook-capture-timing.md) must measure this path on the hosted matrix, especially for Windows, where file protection and startup dominate, before this ADR is accepted.
+- hook latency no longer includes normalization, lock waits, or publication. the hook's cost is startup, association, a lock-free task and catalog read, one sequential SHA-256 read of the prefix, and one protected small-file write. only the digest grows with transcript size. SHA-256 uses hardware instructions on the measured amd64 and arm64 runners, and the transcript was usually just written and is likely still in the page cache. even so, the cost of hashing up to the 64 MiB cap has not been measured. a hook that cannot finish hashing within its deadline queues nothing, as today. the [timing procedure](../hook-capture-timing.md) must measure this path on the hosted matrix, especially for Windows, where file protection and startup dominate, before this ADR is accepted.
 - large sessions are captured reliably, but later: at the next commit, the next manual capture, or the explicit queue command. a session captured only by hooks, with no later erga command, stays queued until it expires.
 - commit latency grows with queued work. it is bounded by the 64-marker queue and the 64 MiB caps, and in practice is about one normalization of the latest boundary per active session. this moves the work from every turn of the agent to checkpoints.
 - the hook no longer acquires the repository lock. the synchronized lock-permission handoff between wrapper and worker is no longer needed on the hook path, which simplifies it. processing reuses the manual capture path.
@@ -239,6 +240,6 @@ reasons form a fixed, content-free set: `session removed`, `stale after removal`
 3. **bounds and expiry.** are an 8 KiB marker limit, 64 queued markers, a 7-day expiry, and 16 failure records the right fixed values?
 4. **processing in `commit`.** should `commit` and `handoff` process the queue, which adds latency to checkpoints, or should only manual capture and the explicit queue command do so, with commits linking only earlier completed captures? a further choice is a wall-clock bound for commit-time processing. with such a bound, a capture that stays queued could later be superseded across tasks.
 5. **processing caps.** should queued processing keep the 64 MiB hook-mode caps, as recommended, or use the 512 MiB manual caps, because no hook deadline applies?
-6. **tail digest.** is a SHA-256 over the final up to 64 KiB of the transcript acceptable marker content? without it, rewrite detection relies only on identity and length.
+6. **prefix digest.** is a full SHA-256 over `[0, L)` in the hook acceptable? it is the only size-dependent hook work, and it must be measured up to 64 MiB on the hosted matrix, Windows in particular. the alternative is a cheap tail digest, with exact replay limited to adapters whose specs establish append-only writes. other sources would then either keep today's immediate capture, or accept that an in-place rewrite before the tail is captured as rewritten. neither current adapter spec establishes append-only writes, so that alternative would defer only after new vendor evidence.
 7. **command surface.** what are the name and output of the explicit queue command (`erga capture --queued` is a working name), and should it accept a session id to process only that session's markers?
 8. **removal generation.** is a bare removal counter in the catalog compatible with the rule that `session rm` writes no deletion history? it identifies no session, but it shows how many removals have happened. the alternative is to make the hook take the repository lock briefly to publish its marker. that would remove the race, but it reintroduces the lock contention that this ADR avoids. if neither is acceptable, an id-less marker planned before a removal cannot be told apart from new work.
