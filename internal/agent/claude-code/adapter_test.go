@@ -433,6 +433,18 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 			want = append([]place{{day(6), true}}, want...)
 		}
 	}
+	// Without a readable opening timestamp, the modification time orders it.
+	write("80000000-0000-4000-8000-000000000008", alias, day(7), day(8))
+	untimed := filepath.Join(dir, "80000000-0000-4000-8000-000000000008.jsonl")
+	data, err := os.ReadFile(untimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFixture(t, untimed, []byte(strings.ReplaceAll(string(data), day(7).Format(time.RFC3339), "")))
+	if err := os.Chtimes(untimed, day(8), day(8)); err != nil {
+		t.Fatal(err)
+	}
+	want = append([]place{{day(8), true}}, want...)
 	refs, err := Adapter{}.Sessions(t.Context(), project)
 	if err != nil {
 		t.Fatal(err)
