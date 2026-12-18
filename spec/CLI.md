@@ -380,6 +380,7 @@ exit 0 on success. a valid id absent from the catalog exits 1 with a
 not-found diagnostic and no result, including when a commit still links the
 id. other catalog or transcript read errors exit 1. a malformed full id,
 other invalid argument, or invalid flag exits 2. no erga repository exits 3.
+if a pipe reader closes standard output early, exit 0 without a diagnostic.
 
 `session list`, `session show`, and `status` use local session bookkeeping
 without looking through commit history for session ids. after a session is
@@ -479,6 +480,8 @@ contents. removal adds no second format.
    transcript contents. files already deleted stay deleted. the catalog entry
    remains, so a retry is still the missing-contents case and can finish the
    removal.
+   on Windows, an open revision held by `session show` can cause this I/O
+   error. let `session show` finish or stop it, then retry `session rm`.
 5. atomically replace the catalog, with the protections in
    [CORE.md](CORE.md#session). start from the catalog after receipt recovery
    and drop that id's mapping, digests, and pending links on every task. write

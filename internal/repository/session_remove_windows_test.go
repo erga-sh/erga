@@ -20,15 +20,18 @@ func TestRemoveSessionRetriesAfterWindowsSharingViolation(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("open session: %v", err)
 	}
-	_, err = repo.RemoveSession(ctx, stored.ID)
+	removed, err := repo.RemoveSession(ctx, stored.ID)
 	if closeErr := f.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if !errors.Is(err, errSessionIO) || !bytes.Equal(readFile(t, catalogPath), before) {
-		t.Fatalf("sharing violation changed the catalog: %v", err)
+	if removed || !errors.Is(err, errSessionIO) || !bytes.Equal(readFile(t, catalogPath), before) {
+		t.Fatalf("sharing violation: removed = %t, error = %v, want I/O error and unchanged catalog", removed, err)
 	}
-	if _, err := repo.RemoveSession(ctx, stored.ID); err != nil {
-		t.Fatalf("retry after closing file: %v", err)
+	if removed, err := repo.RemoveSession(ctx, stored.ID); !removed || err != nil {
+		t.Fatalf("retry after closing file: removed = %t, error = %v", removed, err)
+	}
+	if sessions, err := repo.ListSessions(ctx); err != nil || len(sessions) != 0 {
+		t.Fatalf("catalog after retry: got %d sessions, error = %v", len(sessions), err)
 	}
 	if err := verifySessionPath(catalogPath, false); err != nil {
 		t.Fatalf("replacement catalog protection: %v", err)
