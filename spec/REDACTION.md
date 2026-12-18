@@ -90,7 +90,7 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 
 ### order
 
-1. scan every name (member paths, history paths, ref names) and every `--include-unscanned` value, so that every later diagnostic, including an integrity failure, can print names in their redacted form.
+1. scan every name (member paths, history paths, ref names) and the path of every `--include-unscanned` value, so that every later diagnostic, including an integrity failure, can print names in their redacted form.
 2. verify integrity (see [integrity](#integrity)).
 3. scan and redact the work snapshot files, artifacts, and opted-in sessions.
 4. generate `HANDOFF.md` from the redacted work files, then scan it as a text unit.
@@ -127,13 +127,17 @@ the maintainer decision is: "Exclude optional binary artifacts by default. Never
 
 ### explicit inclusion
 
-`--include-unscanned <member path>=<sha256>` includes one omitted optional file without scanning it. `<sha256>` is the file's SHA-256 digest as 64 lowercase hexadecimal characters, as listed for the file in the report's `omitted` entries. this is the consent policy:
+`--include-unscanned <member path>=<sha256>` includes one omitted optional file without scanning it. `<sha256>` is the file's SHA-256 digest as 64 lowercase hexadecimal characters, as listed for the file in the report's `omitted` entries.
+
+each value is parsed before anything else: it is split at its last `=`. the part after it must be exactly 64 lowercase hexadecimal characters, and the part before it must be a non-empty member path. a path may itself contain `=`. only the path is scanned, by itself and never together with the digest. scanning it only decides how the path is printed; it adds no finding, since a member path in the snapshot is scanned as a name anyway. a value that cannot be parsed is a usage error whose diagnostic identifies the argument by position, for example `invalid --include-unscanned value (argument 2)`, and never prints its contents.
+
+this is the consent policy:
 
 - consent is per file. the flag names the exact member path, for example `work/artifacts/diagram.png=9c1e…`. it accepts no patterns or directories and may be repeated. consent for one path does not cover the same content at another path.
 - there is no blanket bypass. no flag, configuration, or environment variable includes all unscannable files, skips scanning, or disables redaction or the report.
 - consent is to the exact bytes. the file is included only if the SHA-256 digest of its content in the exported snapshot equals the digest in the flag. if a later commit replaces the file, rerunning the same command refuses export instead of including content the user did not approve. the warning and the manifest record the digest.
 - consent is given only on the command line. export never prompts for it and reads no configuration for it, so the same command gives the same capsule.
-- a malformed value, or a named path that is not in the snapshot, is a task file, is a session, or is scannable, is a usage error (exit code 2). so is a digest that does not match the file's content; the diagnostic names the path and the actual digest. any change to the content invalidates the consent. a path in these diagnostics is printed in its [redacted form](#scanned-units) if it has a finding. this keeps a stale or mistyped consent from passing unnoticed, and no capsule is written.
+- a named path that is not in the snapshot, is a task file, is a session, or is scannable, is a usage error (exit code 2). so is a digest that does not match the file's content; the diagnostic names the path and the actual digest. any change to the content invalidates the consent. a path in these diagnostics is printed in its [redacted form](#scanned-units) if it has a finding. this keeps a stale or mistyped consent from passing unnoticed, and no capsule is written.
 - every file included this way prints a warning on standard error, even with `--json`: `warning: included without scanning: <path> (<size> bytes, sha256 <digest>). it may contain secrets.` `<path>` is the [redacted form](#scanned-units) if the name has a finding. the report lists it in `unscanned`, and `capsule.json` lists it in `redaction.unscanned`.
 
 ## history
@@ -255,7 +259,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - growth: a session record just under the line bound whose markers push it over the bound is refused with `limit-after-redaction` and no capsule is written.
   - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
   - limits: CRLF line endings, invalid UTF-8, NUL bytes, a line over 4 MiB, and an oversized file.
-  - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors, including a file replaced in a later commit so that the approved digest no longer matches.
+  - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors, including a file replaced in a later commit so that the approved digest no longer matches, a path containing `=` and an assignment-like name such as `work/artifacts/PASSWORD=<sha256>` (a valid value that gives no finding), and a malformed value whose contents never appear in the diagnostic.
   - history: a finding in a blob, a message, a ref name, and a path fails export and leaves the repository unchanged.
   - `--fail-on-findings`: every finding is reported and no capsule is written.
   - integrity: a corrupted object or session revision fails export without repair.
