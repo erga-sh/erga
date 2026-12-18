@@ -255,7 +255,10 @@ detects agents without requiring an erga repository. runs each built-in adapter'
 [detection](AGENT.md#detection), including adapters for absent agents. reports
 the [status](AGENT.md#capability-status) of every capability for the detected
 installation: `supported`, `unverified`, or `unsupported`. detection is local
-and read-only.
+and read-only. a status reports the evidence for the installed release, not the
+project's configuration: hook entries already installed can still run when
+`capture.hook` is `unverified` or `unsupported`, and each invocation is still
+validated as specified in [capture](AGENT.md#capture).
 
 text output has one line per adapter, sorted by adapter id in ascending byte
 order. show the id, installation state (`installed` or `not installed`),
@@ -617,7 +620,7 @@ before any write, setup computes every change for the selected agent and scope a
 
 - standard output receives the proposed change as a Git-style unified patch, one file section per target that changes. project targets use paths relative to the project directory; user targets use absolute paths. a new file is shown against `/dev/null`, a deleted file with `/dev/null` as the new side. when nothing changes, standard output is empty.
 - standard error receives one line per target: its path, the action (`create`, `update`, `remove`, `delete`, or `unchanged`), the scope, and its Git state (`tracked`, `untracked`, `ignored`, `not in Git`, or `unknown` when `git` is not available). a tracked target is always labeled, because the change would be shared through the code repository.
-- for `--protocol-only`, standard error first states the selection when the adapter has hook targets for the selected scope: that this operation leaves hook configuration unchanged, so it neither installs nor removes hooks, and that hook entries already present, including erga's own from an earlier setup, can still run and capture sessions. it does not claim that capture is manual-only. the proposal contains no hook target.
+- for `--protocol-only`, standard error first states the selection when the adapter has hook targets for the selected scope: that this operation leaves hook configuration unchanged, so it neither installs nor removes hooks, and that hook entries already present, including erga's own from an earlier setup, can still run and capture sessions. it does not claim that capture is manual-only. it may add that `--remove` without `--protocol-only` also removes erga's hook entries. the proposal contains no hook target.
 - the change that is applied is exactly the change that was shown.
 
 #### approval
