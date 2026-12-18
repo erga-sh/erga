@@ -142,7 +142,7 @@ the history encoding is not decided yet ([CAPSULE.md](CAPSULE.md#history)). thes
 
 - every text field of every included commit is scanned: the message including trailers, the identities, and any other metadata the encoding carries. so are ref names, the paths in every included tree, and every included blob.
 - every finding in history is blocked. history is never redacted, rewritten, or partly included. the report names the commit and, where it applies, the path and line, or the field (`message`, `ref`, `path`).
-- a history blob that is not scannable fails export, unless its SHA-256 digest equals that of a file included with `--include-unscanned`, which was consented to as that exact content. a blob is never dropped from history.
+- a history blob that is not scannable fails export, even if a file with the same content is included with `--include-unscanned`: that consent covers the work snapshot only. a blob is never dropped from history. so a task whose history contains an unscannable file can be exported only without history.
 - the remedy is to export without history, or to correct the source and use a separate, explicit history rewrite. erga does not offer to rewrite history during export.
 
 ## `--fail-on-findings`
