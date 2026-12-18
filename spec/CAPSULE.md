@@ -23,12 +23,12 @@ a capsule is a single file that packages a task so that it can be continued else
 ## layout
 
 ```
-capsule.json        manifest (required)
-HANDOFF.md          entry point for humans and agents (required)
-work/               snapshot of the work tree at the capsule commit (required)
-history/            commit history (optional)
-sessions/           normalized, redacted sessions (optional)
-artifacts/          artifact contents not already in work/ (optional)
+capsule.json          manifest (required)
+HANDOFF.md            entry point for humans and agents (required)
+work/                 snapshot of the work tree at the capsule commit (required)
+history/objects.pack  full commit history (optional)
+sessions/             normalized, redacted sessions (optional)
+artifacts/            artifact contents not already in work/ (optional)
 ```
 
 all paths are relative, use `/` as the separator, and must not contain `..` segments.
@@ -84,10 +84,10 @@ all paths are relative, use `/` as the separator, and must not contain `..` segm
 | `created_at` | yes | RFC 3339 timestamp, UTC |
 | `created_by` | yes | the tool that wrote the capsule |
 | `task` | yes | id, title, and status from `task.json` |
-| `source.commit` | yes | the erga commit the work snapshot comes from |
+| `source.commit` | yes | the full object ID of the erga commit the work snapshot comes from. in a snapshot-only capsule it is a reported origin that the receiver cannot verify |
 | `source.branch` | no | the branch at export time |
 | `source.code` | no | the code reference of that commit; `remote_url` is included only if it contains no credentials |
-| `contents.history` | yes | `none`, `first-parent`, or `full`; see [history](#history) |
+| `contents.history` | yes | `none` or `full`; see [history](#history). import rejects any other value |
 | `contents.sessions` | yes | `none` or `normalized` |
 | `redaction` | yes | `rules_version`: the [redaction rules version](REDACTION.md#rules-version). `findings`: the number of redacted findings. `omitted`: the optional files left out of `work/` because they could not be scanned, each `{ "path", "reason" }`. `unscanned`: the files included without scanning, each `{ "path", "size", "sha256" }`. see [binary and unscannable content](REDACTION.md#binary-and-unscannable-content) |
 | `files` | yes | every file in the archive except `capsule.json`, with size and SHA-256 |
@@ -111,9 +111,12 @@ generation is deterministic: the same work snapshot produces the same `HANDOFF.m
 
 ## history
 
-- `none` (default): only the work snapshot.
-- `first-parent`: the commits on the first-parent chain of `source.commit`, so that the receiver sees how the task evolved.
-- `full`: every commit reachable from `source.commit`.
+the history modes and their encoding follow [ADR-0011](../docs/adr/0011-capsule-history-encoding.md).
+
+- `none` (default): snapshot-only. the capsule carries the work snapshot and no `history/`.
+- `full` (opt-in): every commit reachable from `source.commit`, with exactly the trees and blobs those commits need, in one self-contained Git pack, `history/objects.pack`. see [full history](#full-history).
+
+`first-parent` transport is deferred. a capsule with a partial commit graph needs a later decision that defines its history boundaries and recovery behavior.
 
 history is immutable. a secret that reached an earlier commit is still in it, even if the latest snapshot is clean. so:
 
@@ -122,7 +125,27 @@ history is immutable. a secret that reached an earlier commit is still in it, ev
 - if history has a finding, export fails and names the commit and the file or field. history is never rewritten implicitly; the user can export without history, or rewrite history with a separate, explicit command.
 - history content that cannot be scanned fails export; it is never included silently. see [REDACTION.md](REDACTION.md#history).
 
-the encoding of `history/` depends on the storage architecture (ADR-0003) and is specified once that ADR is accepted. a reader that does not understand `history/` must still be able to use `work/` and `HANDOFF.md`.
+a reader that does not understand `history/` must still be able to use `work/` and `HANDOFF.md`.
+
+### full history
+
+- **original identities.** the pack carries the original Git objects byte for byte, so every commit keeps its original ID, its ordered parents, and its trailers. `source.commit` is the only tip; the pack has no ref list.
+- **self-contained.** the pack contains exactly the objects reachable from `source.commit`, including every delta base. objects outside that closure, and missing objects, fail validation. import never fetches objects from elsewhere.
+- **no redaction.** the work snapshot must match the tree of `source.commit` exactly: paths, contents, and supported modes. if the work or any included history would need redaction, full-history export fails, and the user can export snapshot-only instead. a redacted or otherwise changed snapshot is never presented as the original commit.
+- **path rules.** before export, every included historical tree is checked against the path and entry-type rules of [safety on import](#safety-on-import). a tree that would fail them fails export.
+- `history/objects.pack` is listed in `files` like any other payload file. its digest proves integrity, not who sent it.
+
+### snapshot-only import
+
+snapshot-only import creates a new parentless erga commit from `work/`, with the capsule's task ID and `source.commit` recorded as provenance. it never claims the source commit's identity. the receiver cannot infer shared Git ancestry from the task ID or the provenance.
+
+### open specification items
+
+[ADR-0011](../docs/adr/0011-capsule-history-encoding.md#resolved-questions) requires these to be specified before the import implementations ([#167](https://github.com/erga-sh/erga/issues/167), [#168](https://github.com/erga-sh/erga/issues/168)) merge. this document does not define them yet.
+
+- **durable imported provenance.** where the source commit, `source.code`, and imported-session provenance persist after snapshot-only import; whether any of them appear in the new root's `Erga-Code-*` trailers; and how users read retained transcripts while those stay untrusted and outside local capture and pending links.
+- **resource limits.** default limits and override flags for the outer archive size and file count, decoded history objects, expanded bytes, and delta work, enforced before the pack decoder allocates memory or resolves deltas. if the store cannot enforce them, full-history import is deferred.
+- **output and exit codes.** what `erga capsule import` and `erga capsule inspect` report in text and JSON, and their exit codes.
 
 ## sessions
 
@@ -148,7 +171,7 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 `erga capsule export [<revision>] [-o <file>]` (M3)
 
 - default revision: `HEAD`. default output: `<task-slug>.erga` in the current directory.
-- `--history <none|first-parent|full>`, default `none`.
+- `--history <none|full>`, default `none`. `full` is refused when the work or the history would need redaction; see [full history](#full-history).
 - `--include-sessions` includes normalized sessions, after a preview, secret scanning, and redaction (see [sessions](#sessions)).
 - runs redaction over every file of the snapshot, `HANDOFF.md`, included sessions, and the manifest, as specified in [REDACTION.md](REDACTION.md). with `--fail-on-findings`, export fails instead of redacting, so that a user can fix the source.
 - redaction detects the formats listed in its rules version only. it cannot find every secret or sensitive value. every export prints the [limitation notice](REDACTION.md#limitation-notice).
@@ -160,8 +183,8 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 
 `erga capsule import <file> [<path>]` (M3)
 
-- in an empty directory or a new `<path>`: creates a repository, imports history if present, and checks out the work snapshot on a branch named after the task.
-- in an existing repository: imports into a new branch named `capsule/<task-slug>`, and never moves the current branch.
+- only into an empty directory or a new `<path>`: creates a repository, imports history if present (or creates a [snapshot-only](#snapshot-only-import) root), and checks out the work snapshot on a branch named after the task.
+- import into an existing repository is deferred to M4. M3 refuses it and never merges into or overwrites an existing repository.
 - verifies sizes and digests of every file against the manifest before writing anything. any mismatch aborts the import.
 
 `erga capsule inspect <file>` prints the manifest and `HANDOFF.md` without writing anything.
