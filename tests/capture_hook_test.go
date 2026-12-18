@@ -3,9 +3,44 @@ package tests
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
+
+// A hosted Windows runner can exhaust the hook budget even for a small input.
+// The success fixtures still require publication, so retry only that timeout.
+func captureHookWithRetry(t *testing.T, dir string, capture func() result) result {
+	t.Helper()
+	const maxAttempts = 5
+	for attempt := 1; ; attempt++ {
+		r := capture()
+		if runtime.GOOS != "windows" || r.code != 0 ||
+			strings.TrimSpace(r.stderr) != "erga: hook capture timed out" {
+			return r
+		}
+		t.Logf("hook capture attempt %d timed out; waiting for the worker to release the lock", attempt)
+		// The caller can return while the worker still holds the lock.
+		deadline := time.Now().Add(time.Second)
+		for {
+			_, err := os.Stat(filepath.Join(dir, ".erga", "lock"))
+			if os.IsNotExist(err) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("hook worker still holds the repository lock after timeout")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if attempt == maxAttempts {
+			return r
+		}
+	}
+}
 
 func TestCaptureHookCLI(t *testing.T) {
 	t.Parallel()

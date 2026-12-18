@@ -301,8 +301,9 @@ func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	invoke(f.opts, otherRoot, source).wantStderr(t, "could not resolve hook session")
 	ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
 
-	invoke(f.opts, root, source).wantStderr(t)
-	invoke(f.opts, root, source).wantStderr(t)
+	capture := func() result { return invoke(f.opts, root, source) }
+	captureHookWithRetry(t, f.opts.dir, capture).wantStderr(t)
+	captureHookWithRetry(t, f.opts.dir, capture).wantStderr(t)
 	list := ergaWith(t, f.opts, "session", "list", "--json")
 	list.wantCode(t, 0)
 	var sessions []map[string]any

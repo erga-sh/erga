@@ -224,7 +224,15 @@ func TestM2Workflow(t *testing.T) {
 		opts.stdin = paths.Replace(payload)
 		var captured []localSession
 		for range 2 {
-			r := runWith(opts, "capture", "--hook", adapter.name)
+			r := captureHookWithRetry(t, root, func() result {
+				r := ergaWith(t, opts, "capture", "--hook", adapter.name)
+				command := strings.Join(r.args, " ")
+				checkPrivate(command+" stdout", r.stdout)
+				checkPrivate(command+" stderr", r.stderr)
+				return r
+			})
+			r.wantCode(t, 0)
+			r.wantStderr(t)
 			if strings.TrimSpace(r.stdout) != adapter.hookReply {
 				t.Fatalf("%s hook response = %q", adapter.name, r.stdout)
 			}
