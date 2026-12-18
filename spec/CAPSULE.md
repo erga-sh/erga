@@ -132,7 +132,7 @@ a reader that does not understand `history/` must still be able to use `work/` a
 - **original identities.** the pack carries the original Git objects byte for byte, so every commit keeps its original ID, its ordered parents, and its trailers. `source.commit` is the only tip; the pack has no ref list.
 - **self-contained.** the pack contains exactly the objects reachable from `source.commit`, including every delta base. objects outside that closure, and missing objects, fail validation. import never fetches objects from elsewhere.
 - **no redaction.** the work snapshot must match the tree of `source.commit` exactly: paths, contents, and supported modes. if the work or any included history would need redaction, full-history export fails, and the user can export snapshot-only instead. a redacted or otherwise changed snapshot is never presented as the original commit.
-- **path rules.** before export, every included historical tree is checked against the path and entry-type rules of [safety on import](#safety-on-import). a tree that would fail them fails export.
+- **path rules.** before export, every included historical tree is checked against the complete [path and entry-type rules](#path-rules) that import applies, including platform collisions. a commit whose tree would fail them, such as an older commit with two paths that differ only by case, fails export, even if the tip contains neither path.
 - `history/objects.pack` is listed in `files` like any other payload file. its digest proves integrity, not who sent it.
 
 ### snapshot-only import
@@ -193,7 +193,7 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 
 a capsule may come from anyone. erga must:
 
-- reject absolute paths, `..` segments, symbolic links, hard links, and device files.
+- <a id="path-rules"></a>apply the same path and entry-type rules to every archive entry and to every tree in imported history: reject absolute paths, `..` segments, backslash separators, symbolic links, hard links, device files, FIFOs, duplicate paths, and file/directory conflicts. reject paths that collide on any supported platform: case aliases, Unicode normalization aliases, trailing dots or spaces, Windows reserved device names, and alternate data stream syntax ([#153 decision 5](https://github.com/erga-sh/erga/issues/153#issuecomment-7836211018), [THREAT_MODEL](../docs/THREAT_MODEL.md#capsule-import)).
 - enforce limits on the total uncompressed size and on the number of files, with flags to raise them explicitly.
 - never execute anything from a capsule.
 - show the capsule's origin (`created_by`, `source`) before an agent is launched on imported work.
