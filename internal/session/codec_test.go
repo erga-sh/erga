@@ -153,7 +153,7 @@ func TestInvalidRecords(t *testing.T) {
 	}{
 		{"empty", "", session.ErrHeader},
 		{"header first", prefix + `"kind":"note","text":""}`, session.ErrHeader},
-		{"second header", h + "\n" + h, session.ErrRecord},
+		{"second header", h + "\n" + h, session.ErrHeader},
 		{"wrong event type", h + "\n" + `{"type":"other","seq":1,"kind":"note","text":""}`, session.ErrRecord},
 		{"version", strings.Replace(h, "0.1", "secret", 1), session.ErrHeader},
 		{"id", strings.Replace(h, "s_01", "s_81", 1), session.ErrRecord},
@@ -253,6 +253,9 @@ func TestWriterValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := out.Len()
+	if err := e.WriteHeader(h); !errors.Is(err, session.ErrHeader) || out.Len() != size {
+		t.Fatalf("second header should return ErrHeader without writing: %v", err)
+	}
 	for _, tc := range []struct {
 		event session.Event
 		want  error

@@ -107,7 +107,8 @@ func (r *Repo) sweepCommitRefTemps() error {
 		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), commitRefTempPrefix) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(root, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		path := filepath.Join(root, entry.Name())
+		if err := lock.Retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
