@@ -34,8 +34,8 @@ var (
 	errRecord = fmt.Errorf("%s: %w", name, agent.ErrTranscriptRecord)
 	errSize   = fmt.Errorf("%s: %w", name, agent.ErrTranscriptLimit)
 	errSource = errors.New("claude-code: could not read stable transcript")
-	// errUnverifiedOrigin marks a newer run that may belong to the project but
-	// did not start at its root. It names no path from the transcript.
+	// errUnverifiedOrigin marks a run in the project's directory that did not
+	// start exactly at the project root. It names no path from the transcript.
 	errUnverifiedOrigin = agent.CaptureDiagnostic("claude-code: newest run did not start at the project root")
 	versionOutput       = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+) \(Claude Code\)$`)
 	uuid                = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -226,16 +226,13 @@ func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionR
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if p.elsewhere != "" {
-				// A run that started in another existing directory belongs to
-				// another project. Any other origin, such as one that names the
-				// project through a symlink or a case variant, or that no
-				// longer names a directory, is not associated either, but it
-				// may be a newer run of this project. Keep its place without
-				// an identity so --latest cannot fall back past it.
-				if otherDirectory(p.elsewhere, project) {
-					continue
-				}
+			if p.elsewhere {
+				// Association is an exact comparison of the first cwd with the
+				// project root; transcript-supplied paths are never resolved
+				// or accessed. A run that did not start at the root may be a
+				// symlink alias of this project or another project whose
+				// directory maps to the same key. Keep its place without an
+				// identity so --latest cannot fall back past it.
 				ref.Key, ref.VendorID, ref.Diagnostic = "", "", errUnverifiedOrigin
 			}
 			start := p.start

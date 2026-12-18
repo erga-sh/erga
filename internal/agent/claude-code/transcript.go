@@ -46,7 +46,7 @@ type parser struct {
 	id          string
 	start       time.Time
 	hasOrigin   bool
-	elsewhere   string
+	elsewhere   bool
 	hasEnvelope bool
 	hasMessage  bool
 	seq         int64
@@ -124,7 +124,7 @@ func (p *parser) read(ctx context.Context, source io.Reader) error {
 			// A run that started elsewhere stays rejected, but a valid
 			// opening record still orders it by its start.
 			var r record
-			if p.elsewhere != "" && primary && json.Unmarshal(line, &r) == nil {
+			if p.elsewhere && primary && json.Unmarshal(line, &r) == nil {
 				r.Envelope = e
 				if _, err := p.validate(r); err != nil {
 					p.start = time.Time{}
@@ -191,9 +191,9 @@ func (p *parser) checkOrigin(e envelope) error {
 		return errOrigin
 	}
 	if !p.hasOrigin && !samePath(p.ref.Project, cwd) {
-		// The run did not start at the project root. Sessions decides whether
-		// it is another directory whose key collides with the project's.
-		p.elsewhere = cwd
+		// The run did not start exactly at the project root. Sessions keeps
+		// its place without an identity; the path is never resolved.
+		p.elsewhere = true
 		return errOrigin
 	}
 	if !inProject(p.ref.Project, cwd) {

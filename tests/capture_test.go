@@ -187,10 +187,11 @@ func TestClaudeCodeCaptureLatest(t *testing.T) {
 	ergaWith(t, opts, "capture", "--agent", "claude-code", "--session", vendorID).wantCode(t, 0)
 }
 
-// A run whose first cwd names the project through a symlink is not associated
-// with the project, so neither --latest nor --session captures it. When it is
-// newer than every valid run, --latest fails instead of falling back to an
-// older run, and nothing is published (#149).
+// A run whose first cwd is not exactly the project root, such as one started
+// through a symlink alias, is not associated with the project, so neither
+// --latest nor --session captures it. When it is newer than every valid run,
+// --latest fails instead of falling back to an older run, and nothing is
+// published (#149).
 func TestClaudeCodeCaptureLatestSymlinkAlias(t *testing.T) {
 	opts, project, source, transcript := claudeCodeProject(t)
 	links := t.TempDir()
@@ -288,15 +289,27 @@ func TestClaudeCodeCaptureLatestSymlinkAlias(t *testing.T) {
 		t.Fatalf("latest capture: %+v, want %+v", picked, byID)
 	}
 
-	// Newer runs of an unrelated directory whose key collides do not block.
-	run("30000000-0000-4000-8000-000000000003", t.TempDir(), valid.Add(48*time.Hour), valid.Add(48*time.Hour))
+	// A newer session of an unrelated project lives under its own key and
+	// does not block.
+	other := t.TempDir()
+	otherDir := filepath.Join(filepath.Dir(dir), "-other-project")
+	if err := os.MkdirAll(otherDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(otherDir, "30000000-0000-4000-8000-000000000003.jsonl")
+	writeFixture(t, unrelated, strings.ReplaceAll(transcript(other), claudeRunID, "30000000-0000-4000-8000-000000000003"))
+	if err := os.Chtimes(unrelated, valid.Add(48*time.Hour), valid.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	latest().wantCode(t, 0)
 
-	// A newer run whose origin can no longer be resolved might be an alias,
-	// so it blocks like one.
-	run("40000000-0000-4000-8000-000000000004", filepath.Join(links, "removed"), valid.Add(72*time.Hour), valid.Add(72*time.Hour))
-	unresolved := latest()
-	unresolved.wantCode(t, 1)
-	unresolved.wantStderr(t, "claude-code: newest run did not start at the project root")
-	contentFree(unresolved)
+	// A newer run of another directory whose key collides with the project's
+	// cannot be told apart from an alias without resolving a transcript path,
+	// so --latest fails by design. --session still captures the valid run.
+	run("40000000-0000-4000-8000-000000000004", project+"-other", valid.Add(72*time.Hour), valid.Add(72*time.Hour))
+	collided := latest()
+	collided.wantCode(t, 1)
+	collided.wantStderr(t, "claude-code: newest run did not start at the project root")
+	contentFree(collided)
+	ergaWith(t, opts, "capture", "--agent", "claude-code", "--session", claudeRunID).wantCode(t, 0)
 }

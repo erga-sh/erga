@@ -256,9 +256,9 @@ func TestSessionsKeepsRejectedCandidates(t *testing.T) {
 	// A live transcript whose newest record is still being written.
 	write(live, strings.ReplaceAll(strings.ReplaceAll(normal, fixtureUUID, live), "2026-12-01T10:00:00", "2026-12-02T10:00:00")+`{"type":"assistant"`)
 	// A newer run that started in a directory whose key collides with the
-	// project's belongs to another project and is skipped.
+	// project's is not associated. It holds its place without an identity.
 	const foreign = "50000000-0000-4000-8000-000000000005"
-	elsewhere := makeDir(t, project+"-elsewhere")
+	elsewhere := project + "-elsewhere"
 	quoted := func(path string) string { s := fmt.Sprintf("%q", path); return s[1 : len(s)-1] }
 	write(foreign, strings.ReplaceAll(strings.ReplaceAll(normalTranscript(t, elsewhere), fixtureUUID, foreign), "2026-12-01T10:00:00", "2026-12-03T10:00:00"))
 	// A run that started at the root and then left the project is listed.
@@ -280,6 +280,12 @@ func TestSessionsKeepsRejectedCandidates(t *testing.T) {
 		var ids []string
 		for _, ref := range refs {
 			ids = append(ids, ref.VendorID)
+			if ref.Key == "" {
+				if ref.Diagnostic != errUnverifiedOrigin {
+					t.Fatalf("placeholder: %+v", ref)
+				}
+				continue
+			}
 			data := readFixture(t, ref.Source)
 			err := Adapter{}.Capture(t.Context(), ref, fixtureID, bytes.NewReader(data), io.Discard)
 			var want error
@@ -299,14 +305,14 @@ func TestSessionsKeepsRejectedCandidates(t *testing.T) {
 	}
 	// The run from another release has no readable start. Its modification
 	// time orders it, so it cannot hide behind older verified runs.
-	if got := list(); !slices.Equal(got, []string{live, fixtureUUID, left, otherRelease}) {
+	if got := list(); !slices.Equal(got, []string{"", live, fixtureUUID, left, otherRelease}) {
 		t.Fatalf("order: %v", got)
 	}
 	newer := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(filepath.Join(dir, otherRelease+".jsonl"), newer, newer); err != nil {
 		t.Fatal(err)
 	}
-	if got := list(); !slices.Equal(got, []string{otherRelease, live, fixtureUUID, left}) {
+	if got := list(); !slices.Equal(got, []string{otherRelease, "", live, fixtureUUID, left}) {
 		t.Fatalf("order: %v", got)
 	}
 }
@@ -375,10 +381,12 @@ func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
 	}
 }
 
-// A run whose first cwd names the project through a symlink, or whose origin
-// can no longer be resolved, is not associated with the project. It keeps its
-// place without an identity so that --latest cannot fall back past it (#149).
-// A run that started in another existing directory is skipped.
+// Association compares the first cwd with the project root exactly and never
+// resolves it. Any other run in the project's directory, such as a symlink
+// alias of the project or another project whose directory maps to the same
+// key, keeps its place without an identity so that --latest cannot fall back
+// past it (#149). Its opening timestamp orders it when readable; otherwise its
+// modification time does.
 func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 	base := t.TempDir()
 	project := makeDir(t, filepath.Join(base, "work"))
@@ -387,20 +395,22 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 	if err := os.Symlink(project, alias); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	unrelated := makeDir(t, filepath.Join(base, "unrelated"))
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	installProbe(t, "2.1.332 (Claude Code)")
 	store := makeDir(t, filepath.Join(config, "projects"))
 	dir := makeDir(t, filepath.Join(store, projectFolder(project)))
-	// write stores a run that opens at start and was last modified at
-	// modified.
+	// write stores a run that opens at start (none if zero) and was last
+	// modified at modified.
 	write := func(id, origin string, start, modified time.Time) {
 		t.Helper()
 		path := filepath.Join(dir, id+".jsonl")
+		stamp := ""
+		if !start.IsZero() {
+			stamp = start.Format(time.RFC3339)
+		}
 		data := strings.ReplaceAll(normalTranscript(t, origin), fixtureUUID, id)
-		data = strings.ReplaceAll(data, "2026-12-01T10:00:00+01:00", start.Format(time.RFC3339))
-		putFixture(t, path, []byte(data))
+		putFixture(t, path, []byte(strings.ReplaceAll(data, "2026-12-01T10:00:00+01:00", stamp)))
 		if err := os.Chtimes(path, modified, modified); err != nil {
 			t.Fatal(err)
 		}
@@ -408,43 +418,29 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	valid := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	write(fixtureUUID, project, valid, valid)
-	write("30000000-0000-4000-8000-000000000003", unrelated, day(5), day(5))
-	// Each origin below cannot be shown to be another directory, so its run
-	// holds a place, ordered by its opening timestamp, not by later writes.
 	type place struct {
 		start       time.Time
 		placeholder bool
 	}
-	want := []place{{day(4), true}, {day(3), true}, {day(2), true}, {valid, false}, {valid.Add(-3 * time.Hour), true}}
+	want := []place{
+		{day(8), true}, // no opening timestamp: modification time
+		{day(6), true}, // another existing project with a colliding key
+		{day(5), true}, // a directory that does not exist is never probed
+		{day(4), true}, // alias written to later: opening timestamp
+		{valid, false},
+		{valid.Add(-3 * time.Hour), true}, // an older alias written to last
+	}
+	write("80000000-0000-4000-8000-000000000008", alias, time.Time{}, day(8))
+	write("30000000-0000-4000-8000-000000000003", makeDir(t, filepath.Join(base, "unrelated")), day(6), day(6))
+	write("40000000-0000-4000-8000-000000000004", filepath.Join(base, "removed"), day(5), day(5))
 	write("20000000-0000-4000-8000-000000000002", alias, day(4), day(9))
-	write("40000000-0000-4000-8000-000000000004", filepath.Join(base, "removed"), day(3), day(3))
-	// An alias replaced by a regular file still resolves.
-	replaced := filepath.Join(base, "replaced")
-	putFixture(t, replaced, nil)
-	write("50000000-0000-4000-8000-000000000005", replaced, day(2), day(2))
-	// An older alias run that received a later message does not block a
-	// newer valid run.
+	if runtime.GOOS != "windows" {
+		// Outside Windows a case variant of the root is not exact, even on a
+		// case-insensitive volume where it names the project.
+		write("50000000-0000-4000-8000-000000000005", filepath.Join(base, "WORK"), day(3), day(3))
+		want = slices.Insert(want, 4, place{day(3), true})
+	}
 	write("70000000-0000-4000-8000-000000000007", alias, valid.Add(-3*time.Hour), day(10))
-	// On a case-insensitive volume, a case variant names the project itself.
-	variant := filepath.Join(base, "WORK")
-	if a, err := os.Stat(variant); err == nil {
-		if b, err := os.Stat(project); err == nil && os.SameFile(a, b) {
-			write("60000000-0000-4000-8000-000000000006", variant, day(6), day(6))
-			want = append([]place{{day(6), true}}, want...)
-		}
-	}
-	// Without a readable opening timestamp, the modification time orders it.
-	write("80000000-0000-4000-8000-000000000008", alias, day(7), day(8))
-	untimed := filepath.Join(dir, "80000000-0000-4000-8000-000000000008.jsonl")
-	data, err := os.ReadFile(untimed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	putFixture(t, untimed, []byte(strings.ReplaceAll(string(data), day(7).Format(time.RFC3339), "")))
-	if err := os.Chtimes(untimed, day(8), day(8)); err != nil {
-		t.Fatal(err)
-	}
-	want = append([]place{{day(8), true}}, want...)
 	refs, err := Adapter{}.Sessions(t.Context(), project)
 	if err != nil {
 		t.Fatal(err)
