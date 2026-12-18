@@ -126,12 +126,12 @@ the maintainer decision is: "Exclude optional binary artifacts by default. Never
 
 ### explicit inclusion
 
-`--include-unscanned <member path>` includes one omitted optional file without scanning it. this is the consent policy:
+`--include-unscanned <member path>=<sha256>` includes one omitted optional file without scanning it. `<sha256>` is the file's SHA-256 digest as 64 lowercase hexadecimal characters, as listed for the file in the report's `omitted` entries. this is the consent policy:
 
-- consent is per file. the flag names the exact member path, for example `work/artifacts/diagram.png`. it accepts no patterns or directories and may be repeated. there is no flag that includes all unscannable files.
-- consent is to the exact content. the snapshot is read from a commit, so the path identifies one blob. the warning and the manifest record its SHA-256 digest.
+- consent is per file. the flag names the exact member path, for example `work/artifacts/diagram.png=9c1e…`. it accepts no patterns or directories and may be repeated. there is no flag that includes all unscannable files.
+- consent is to the exact bytes. the file is included only if the SHA-256 digest of its content in the exported snapshot equals the digest in the flag. if a later commit replaces the file, rerunning the same command refuses export instead of including content the user did not approve. the warning and the manifest record the digest.
 - consent is given only on the command line. export never prompts for it and reads no configuration for it, so the same command gives the same capsule.
-- a named path that is not in the snapshot, is a task file, is a session, or is scannable is a usage error (exit code 2). this keeps a stale or mistyped consent from passing unnoticed.
+- a malformed value, or a named path that is not in the snapshot, is a task file, is a session, or is scannable, is a usage error (exit code 2). so is a digest that does not match the file's content; the diagnostic names the path and the actual digest. this keeps a stale or mistyped consent from passing unnoticed, and no capsule is written.
 - every file included this way prints a warning on standard error, even with `--json`: `warning: included without scanning: <path> (<size> bytes, sha256 <digest>). it may contain secrets.` `<path>` is the [redacted form](#scanned-units) if the name has a finding. the report lists it in `unscanned`, and `capsule.json` lists it in `redaction.unscanned`.
 
 ## history
@@ -167,7 +167,7 @@ redaction rules 1: 3 findings (2 redacted, 1 blocked), 1 omitted, 1 included wit
 redacted  work/notes.md:12  github-token
 redacted  sessions/s_01JD6X4A1B2C3D4E5F6G7H8J9K.jsonl:40  bearer-token
 blocked   history 3f1c9a2… work/config.env:3  secret-assignment
-omitted   work/artifacts/trace.bin  not-text
+omitted   work/artifacts/trace.bin  not-text  1024 bytes  sha256 5d2b…
 unscanned work/artifacts/diagram.png  48213 bytes  sha256 9c1e…
 notice: redaction rules 1 detect only the formats they list. they cannot find every secret or sensitive value. review the capsule before you share it.
 ```
@@ -189,7 +189,7 @@ with `--json`, export writes one JSON object to standard output, on success and 
     { "commit": "3f1c9a2…", "path": "work/config.env", "line": 3, "rule": "secret-assignment", "action": "blocked" }
   ],
   "omitted": [
-    { "path": "work/artifacts/trace.bin", "reason": "not-text" }
+    { "path": "work/artifacts/trace.bin", "reason": "not-text", "size": 1024, "sha256": "5d2b…" }
   ],
   "unscanned": [
     { "path": "work/artifacts/diagram.png", "size": 48213, "sha256": "9c1e…" }
@@ -205,7 +205,7 @@ with `--json`, export writes one JSON object to standard output, on success and 
 | `written` | whether a capsule was written |
 | `counts` | totals; `findings` is `redacted` plus `blocked` |
 | `findings` | every finding, in report order. `path` is a member path, or a path in the commit for history. `commit` is present for history. `field` is present instead of `line` when the finding is in a name, a JSON object key, a commit message (`message`), or a ref name (`ref`); a key finding also has `line` |
-| `omitted` | optional files left out, with `reason` |
+| `omitted` | optional files left out, with `reason`, size, and SHA-256, so that a user can give [explicit consent](#explicit-inclusion) to that exact content |
 | `unscanned` | files included with `--include-unscanned`, with size and SHA-256 |
 | `refusals` | content that prevented export other than findings: `{ "path" or "session" or "commit", "reason" }`, with `line` for `limit-after-redaction` |
 | `notice` | the limitation notice |
@@ -235,7 +235,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
 |---|---|
 | 0 | the capsule was written. findings may have been redacted and optional files omitted; the report lists them |
 | 1 | no capsule was written: a blocked finding, an unscannable task file, session, or history blob, a schema or session-limit failure after redaction, or an integrity failure |
-| 2 | usage error, including an invalid `--include-unscanned` path |
+| 2 | usage error, including an invalid `--include-unscanned` value or a digest that does not match |
 | 3 | no erga repository was found |
 
 ## test fixtures
@@ -253,7 +253,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - growth: a session record just under the line bound whose markers push it over the bound is refused with `limit-after-redaction` and no capsule is written.
   - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
   - limits: CRLF line endings, invalid UTF-8, NUL bytes, a line over 4 MiB, and an oversized file.
-  - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors.
+  - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors, including a file replaced in a later commit so that the approved digest no longer matches.
   - history: a finding in a blob, a message, a ref name, and a path fails export and leaves the repository unchanged.
   - `--fail-on-findings`: every finding is reported and no capsule is written.
   - integrity: a corrupted object or session revision fails export without repair.

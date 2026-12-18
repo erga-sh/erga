@@ -152,7 +152,7 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 - `--include-sessions` includes normalized sessions, after a preview, secret scanning, and redaction (see [sessions](#sessions)).
 - runs redaction over every file of the snapshot, `HANDOFF.md`, included sessions, and the manifest, as specified in [REDACTION.md](REDACTION.md). with `--fail-on-findings`, export fails instead of redacting, so that a user can fix the source.
 - redaction detects the formats listed in its rules version only. it cannot find every secret or sensitive value. every export prints the [limitation notice](REDACTION.md#limitation-notice).
-- optional files that cannot be scanned, such as binary artifacts, are omitted and reported. `--include-unscanned <path>` includes one such file after a visible warning. task files are never omitted. see [binary and unscannable content](REDACTION.md#binary-and-unscannable-content).
+- optional files that cannot be scanned, such as binary artifacts, are omitted and reported. `--include-unscanned <path>=<sha256>` includes one such file, with exactly that content, after a visible warning. task files are never omitted. see [binary and unscannable content](REDACTION.md#binary-and-unscannable-content).
 - history is never redacted in place; see [history](#history).
 - prints the [redaction report](REDACTION.md#report) and the artifact report (embedded and reference-only artifacts) to standard error. exit codes are in [REDACTION.md](REDACTION.md#exit-codes).
 
