@@ -204,22 +204,47 @@ func publishSetupFile(root *os.Root, project, tempName string, before instructio
 	return root.Rename(tempName, before.name)
 }
 
+// newFilePublisher creates a missing instruction file without replacing a
+// target that another process creates concurrently. It tries an exclusive
+// rename, then a hard link, then an exclusive create. Each step falls back only
+// when the previous one is unsupported. Tests replace the steps to reach the
+// fallbacks that CI filesystems do not need.
+type newFilePublisher struct {
+	rename func(root *os.Root, name, target string) error
+	link   func(root *os.Root, name, target string) error
+	write  func(file *os.File, data []byte) (int, error)
+}
+
+var systemNewFilePublisher = newFilePublisher{
+	rename: renameNewInstructions,
+	link:   (*os.Root).Link,
+	write:  (*os.File).Write,
+}
+
 func publishNewSetupFile(root *os.Root, name, target string, data []byte, mode fs.FileMode) error {
-	err := renameNewInstructions(root, name, target)
+	return systemNewFilePublisher.publish(root, name, target, data, mode)
+}
+
+func (p newFilePublisher) publish(root *os.Root, name, target string, data []byte, mode fs.FileMode) error {
+	err := p.rename(root, name, target)
 	if !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
-	err = root.Link(name, target)
+	err = p.link(root, name, target)
 	if !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) && !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
-	return writeNewInstructions(root, target, data, mode)
+	return p.writeExclusive(root, target, data, mode)
 }
 
 // Some filesystems (including exFAT on macOS) provide neither exclusive
 // rename nor hard links. O_EXCL still guarantees that a concurrent create
-// cannot be overwritten. Remove our file if writing it fails.
-func writeNewInstructions(root *os.Root, name string, data []byte, mode fs.FileMode) error {
+// is never overwritten. Unlike the earlier steps, the file is written in
+// place, so a concurrent reader can briefly see it partly written. If writing
+// fails, check that the target is still our file and attempt to remove it.
+// This is best effort: Remove can fail and leave the partial file, and another
+// process can replace the target between the check and the removal.
+func (p newFilePublisher) writeExclusive(root *os.Root, name string, data []byte, mode fs.FileMode) error {
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -228,7 +253,7 @@ func writeNewInstructions(root *os.Root, name string, data []byte, mode fs.FileM
 	if statErr != nil {
 		return errors.Join(statErr, file.Close())
 	}
-	_, writeErr := file.Write(data)
+	_, writeErr := p.write(file, data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		if current, statErr := root.Lstat(name); statErr == nil && os.SameFile(info, current) {
 			return errors.Join(err, root.Remove(name))
