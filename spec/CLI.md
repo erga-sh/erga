@@ -282,7 +282,7 @@ erga capture --agent <name> (--latest | --session <vendor id>) [--keep-raw] [--j
 erga capture --hook <name>
 ```
 
-- `--agent <name>` selects a built-in adapter for manual import. `--latest` takes the first matching run in the adapter's [session ordering](AGENT.md#adapter-contract). `--session <vendor id>` requires exactly one match by vendor id. an absent or ambiguous match fails with exit 1. the vendor id is distinct from the erga id used in `commit` and `session show`.
+- `--agent <name>` selects a built-in adapter for manual import. `--latest` takes the first matching run in the adapter's [session ordering](AGENT.md#adapter-contract). it skips a candidate only when the project checks establish that the run belongs elsewhere. if association cannot be verified before a match is selected, capture fails without publishing. `--session <vendor id>` requires exactly one match by vendor id. an absent or ambiguous match fails with exit 1. the vendor id is distinct from the erga id used in `commit` and `session show`.
 - `--hook <name>` selects a built-in adapter and reads its event payload from standard input. it is incompatible with `--agent`, `--latest`, `--session`, `--keep-raw`, and `--json`. follow the [hook limits and exit status](AGENT.md#limits-and-hook-exit-status), including the 64 KiB payload limit and the bounded runtime. verify the run against the independently selected project.
 - `--keep-raw` opts this manual invocation into retention of the byte-exact selected vendor snapshot. it still normalizes the capture. without the flag, capture writes only normalized contents and preserves any retained raw copy. the vendor original is never modified. the opt-in is a flag for one invocation.
 - capture uses the [repository and task association rules](AGENT.md#repository-and-task-association). manual mode uses normal repository selection. hook mode discovers the repository from the physical invocation directory, skips before reading stdin when outside a repository, and rejects an override that would redirect it. resolve the task under the repository lock. an unborn branch with a valid work tree task supports capture. a repository with no valid current task fails capture.
@@ -311,8 +311,10 @@ transcripts are sensitive local plaintext. see the [session protections](CORE.md
 
 hook mode always exits 0 and returns within the 200 ms caller budget,
 including for invalid arguments, unknown adapters, lock contention, timeouts,
-and capture failures. outside an erga repository it exits silently. inside a
-repository it writes only the recognized adapter's neutral hook response to
+and capture failures. outside an erga repository it exits silently. a missing
+store in a discovered `.erga` directory also counts as outside. a present but
+unopenable store fails capture without publication and reports a content-free
+reason on standard error. inside a repository the hook writes only the recognized adapter's neutral hook response to
 standard output, when that adapter defines one. diagnostic reasons go to
 standard error and contain no transcript content. use manual capture to
 diagnose failures with the manual exit codes.

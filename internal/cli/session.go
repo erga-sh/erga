@@ -141,9 +141,11 @@ func runSessionShow(in invocation, args []string) error {
 			return err
 		}
 	}
-	// A reader that closes early, such as head, ends the output cleanly.
-	signal.Ignore(syscall.SIGPIPE)
-	defer signal.Reset(syscall.SIGPIPE)
+	// Deliver SIGPIPE to a channel while writing so a closed stdout returns
+	// EPIPE. Stop removes the subscription and restores the prior behavior.
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
 	err = writeSessionShow(in.stdout, info, f, *asJSON)
 	if errors.Is(err, syscall.EPIPE) {
 		return nil

@@ -83,15 +83,16 @@ func TestOpenNotARepository(t *testing.T) {
 			}
 		})
 	}
-	t.Run("empty store directory", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dir, "store"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Open(ctx, dir); !errors.Is(err, storage.ErrRepositoryNotFound) {
-			t.Errorf("Open: got %v, want ErrRepositoryNotFound", err)
-		}
-	})
+}
+
+func TestOpenDamagedStore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, dir); err == nil || errors.Is(err, storage.ErrRepositoryNotFound) {
+		t.Errorf("Open: got %v, want a damaged store error", err)
+	}
 }
 
 func TestWorkTreeElsewhere(t *testing.T) {
