@@ -3,7 +3,7 @@
 - status: accepted
 - date: 2026-12-18
 
-the maintainer approved this decision on 2026-12-18 in [PR #181](https://github.com/erga-sh/erga/pull/181), and decided its open questions in the same change.
+the maintainer approved this decision on 2026-12-18 in [#152](https://github.com/erga-sh/erga/issues/152#issuecomment-7851966124), and its open questions are decided in [PR #181](https://github.com/erga-sh/erga/pull/181).
 
 ## context
 
