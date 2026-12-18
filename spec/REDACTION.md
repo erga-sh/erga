@@ -90,11 +90,12 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 
 ### order
 
-1. verify integrity (see [integrity](#integrity)).
-2. scan and redact the work snapshot files, artifacts, and opted-in sessions.
-3. generate `HANDOFF.md` from the redacted work files, then scan it as a text unit.
-4. scan included history (see [history](#history)).
-5. build `capsule.json`. scan its string values and keys before the `redaction` and `files` fields are added; those fields contain only counts, digests, the rules version, and member paths that were already scanned.
+1. scan every name (member paths, history paths, ref names) and every `--include-unscanned` value, so that every later diagnostic, including an integrity failure, can print names in their redacted form.
+2. verify integrity (see [integrity](#integrity)).
+3. scan and redact the work snapshot files, artifacts, and opted-in sessions.
+4. generate `HANDOFF.md` from the redacted work files, then scan it as a text unit.
+5. scan included history (see [history](#history)).
+6. build `capsule.json`. scan its string values and keys before the `redaction` and `files` fields are added; those fields contain only counts, digests, the rules version, and member paths that were already scanned.
 
 a run reports every finding it can determine. it does not stop at the first blocking finding.
 
@@ -128,10 +129,11 @@ the maintainer decision is: "Exclude optional binary artifacts by default. Never
 
 `--include-unscanned <member path>=<sha256>` includes one omitted optional file without scanning it. `<sha256>` is the file's SHA-256 digest as 64 lowercase hexadecimal characters, as listed for the file in the report's `omitted` entries. this is the consent policy:
 
-- consent is per file. the flag names the exact member path, for example `work/artifacts/diagram.png=9c1e…`. it accepts no patterns or directories and may be repeated. there is no flag that includes all unscannable files.
+- consent is per file. the flag names the exact member path, for example `work/artifacts/diagram.png=9c1e…`. it accepts no patterns or directories and may be repeated. consent for one path does not cover the same content at another path.
+- there is no blanket bypass. no flag, configuration, or environment variable includes all unscannable files, skips scanning, or disables redaction or the report.
 - consent is to the exact bytes. the file is included only if the SHA-256 digest of its content in the exported snapshot equals the digest in the flag. if a later commit replaces the file, rerunning the same command refuses export instead of including content the user did not approve. the warning and the manifest record the digest.
 - consent is given only on the command line. export never prompts for it and reads no configuration for it, so the same command gives the same capsule.
-- a malformed value, or a named path that is not in the snapshot, is a task file, is a session, or is scannable, is a usage error (exit code 2). so is a digest that does not match the file's content; the diagnostic names the path and the actual digest. this keeps a stale or mistyped consent from passing unnoticed, and no capsule is written.
+- a malformed value, or a named path that is not in the snapshot, is a task file, is a session, or is scannable, is a usage error (exit code 2). so is a digest that does not match the file's content; the diagnostic names the path and the actual digest. any change to the content invalidates the consent. a path in these diagnostics is printed in its [redacted form](#scanned-units) if it has a finding. this keeps a stale or mistyped consent from passing unnoticed, and no capsule is written.
 - every file included this way prints a warning on standard error, even with `--json`: `warning: included without scanning: <path> (<size> bytes, sha256 <digest>). it may contain secrets.` `<path>` is the [redacted form](#scanned-units) if the name has a finding. the report lists it in `unscanned`, and `capsule.json` lists it in `redaction.unscanned`.
 
 ## history
