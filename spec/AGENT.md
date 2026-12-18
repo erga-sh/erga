@@ -315,7 +315,6 @@ the core does not generate handoff text with a language model. the agent that st
 | `claude-code` | M2 | 1, 2 |
 | `codex` | M2 | 1, 2 |
 | `antigravity` | M3 | 1, and 2–3 where the tool allows |
-| `ollama` | M3 | 1 |
 
 each adapter is specified in `spec/adapters/<name>.md` before implementation. that document records the vendor session store, supported hooks, run identity, and verified releases and formats with their detection rules. it describes launch for adapters that support it. M2 adapters must cite the vendor documentation they rely on and use documented, stable mechanisms.
 
