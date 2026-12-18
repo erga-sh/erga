@@ -268,6 +268,8 @@ times out before publication, the session can be captured later with an explicit
 
 the bounded retry in the Windows end-to-end success tests is a temporary test
 accommodation for runner timing. the installed hook does not retry.
+see [hook capture timing](../docs/hook-capture-timing.md) for the opt-in
+cross-platform measurement procedure and results.
 production capture reliability is tracked in [#126](https://github.com/erga-sh/erga/issues/126).
 
 ### identity and local storage
