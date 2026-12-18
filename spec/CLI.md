@@ -716,8 +716,9 @@ erga code snapshot list [--json]
 ```
 
 - the selected code repository is the Git repository associated with the erga repository, as for code references: the configured [`code.path`](#erga-config), or, without it, the repository containing the directory that contains `.erga`. linked worktrees and erga repositories that share one code repository share its refs, so the list includes snapshots captured through any of them.
-- a snapshot ref is a direct ref named `refs/erga/snapshots/<id>`, with one opaque component after the prefix ([CODE](CODE.md#object-layout-and-code-reference)). list every snapshot ref, including refs no longer referenced by an erga commit. listing does not read erga history. a symbolic ref or a deeper name under `refs/erga/snapshots/` is not a snapshot ref and is not listed.
-- read refs without dereferencing a symbolic ref and without taking a lock. listing changes nothing in either repository. it reports each ref's stored object ID and does not check object availability.
+- a snapshot ref is a ref under `refs/erga/snapshots/` that passes all three [snapshot ref recognition](CODE.md#object-layout-and-code-reference) checks: the ID format, the two-commit shape, and the snapshot identity on both commits. list every snapshot ref, including refs no longer referenced by an erga commit. listing does not read erga history.
+- read refs without dereferencing a symbolic ref and without taking a lock, and read only the commits that recognition needs. listing changes nothing in either repository and runs no Git hooks. it does not check the availability of the snapshots' trees and blobs.
+- every other entry under `refs/erga/snapshots/`, including a symbolic ref, a deeper name, and a ref whose commits are missing locally, is unrecognized. it is not listed, in text or in JSON, and erga never deletes it automatically. if there are any, print one content-free warning on standard error in both formats, `warning: <n> unrecognized refs under refs/erga/snapshots/ were not listed`. the warning gives only the count. it never includes ref names, which are user-chosen and can contain arbitrary text, ref targets, or commit content. unrecognized refs do not change the exit code. the user can inspect them with Git.
 - text output is one line per ref, `<commit> <ref>`, with the full object ID and the full ref name, ordered by ref name in byte order, as `git show-ref` prints refs. an empty list prints nothing.
 - `--json` writes an array in the same order, empty when there are no snapshot refs. each object contains:
 
@@ -726,7 +727,7 @@ erga code snapshot list [--json]
 | `ref` | full ref name, `refs/erga/snapshots/<id>` |
 | `commit` | full object ID that the ref points to, the snapshot's working commit |
 
-exit 0 on success. exit 1 when Git is missing or unusable, no code repository is associated, or its refs cannot be read. an extra argument or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
+exit 0 on success, including when unrecognized refs were skipped. exit 1 when Git is missing or unusable, no code repository is associated, or its refs cannot be read. an extra argument or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
 
 ### `erga code snapshot rm <ref> [--json]`
 
@@ -736,7 +737,7 @@ removes one snapshot ref from the selected local code repository. the selected r
 erga code snapshot rm <ref> [--json]
 ```
 
-`<ref>` is exactly one full ref name in the listed format, `refs/erga/snapshots/<id>`. abbreviations, patterns, and object IDs are not accepted. a name outside `refs/erga/snapshots/`, a name with more than one component after that prefix, a name that `git check-ref-format` rejects, a missing or extra argument, or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
+`<ref>` is exactly one full ref name in the listed format, `refs/erga/snapshots/<id>`. abbreviations, patterns, and object IDs are not accepted. removal deletes only a ref that erga [recognizes](CODE.md#object-layout-and-code-reference) as a snapshot. a name outside `refs/erga/snapshots/`, a name with more than one component after that prefix, a name that `git check-ref-format` rejects, a missing or extra argument, or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
 
 #### procedure
 
@@ -744,8 +745,9 @@ removal uses only Git's native ref transactions, as specified in [snapshot ref t
 
 1. confirm that Git and the code repository's ref backend provide the required transaction guarantees. if they do not, exit 1 and change nothing.
 2. read the ref by its exact name, without dereferencing. if it is absent, exit 1 with a diagnostic that names the ref and says it was not found. an unknown ref, a ref that was already removed, and a second run of a successful removal are this same state. if it is a symbolic ref, exit 1, refuse to remove it, and change nothing.
-3. delete the ref in a prepared delete transaction, by its exact name, without dereferencing, with the object ID read in step 2 as the expected old value. while the prepared transaction holds the ref's lock, check that the ref is still a direct ref, and abort on a symbolic ref or an inconclusive check. then commit the transaction.
-4. if the transaction cannot be prepared, the check aborts it, or the ref no longer has the expected value, exit 1. erga leaves the ref as another writer left it and does not retry.
+3. check the ID format, the two-commit shape, and the snapshot identity of the object ID read in step 2, with local reads only. if any check fails or cannot complete, for example because the commits are missing locally, exit 1 with a diagnostic that says the ref is not recognized as an erga snapshot and change nothing. the diagnostic names the ref the user gave and includes no commit content. these checks are structural safeguards, not cryptographic proof of ownership.
+4. delete the ref in a prepared delete transaction, by its exact name, without dereferencing, with the object ID read in step 2 and recognized in step 3 as the expected old value. Git objects are immutable, so this old-value check atomically revalidates that the ref still points to the recognized snapshot. while the prepared transaction holds the ref's lock, check that the ref is still a direct ref, and abort on a symbolic ref or an inconclusive check. then commit the transaction.
+5. if the transaction cannot be prepared, the check aborts it, or the ref no longer has the expected value, exit 1. erga leaves the ref as another writer left it and does not retry.
 
 the committed transaction is the success point. text output is `removed <ref>`. `--json` writes one object with these fields:
 

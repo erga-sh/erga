@@ -19,7 +19,7 @@ status: draft. terms are defined in [CORE.md](../CORE.md); the adapter contract 
 | `Capture` | returns `ErrNotSupported` |
 | `Launch` | returns `ErrNotSupported` |
 
-it installs no hooks, so it never captures sessions. sessions of an agent that uses `generic` are not recorded by erga.
+it installs no hooks, so it never captures sessions. sessions of an agent that uses `generic` are not recorded by erga. `generic` reads no vendor store and documents no [vendor home](../AGENT.md#adapter-contract), so [code snapshots](../CODE.md#privacy-and-git-rules) protect no history file of such an agent inside the checkout.
 
 ## instruction file
 
