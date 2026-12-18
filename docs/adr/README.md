@@ -14,3 +14,4 @@ an architecture decision record (ADR) captures one significant decision, its con
 | [0008](0008-agent-setup-trust-boundary.md) | agent setup trust boundary | accepted; partially supersedes [ADR-0004](0004-relationship-to-source-code.md) |
 | [0009](0009-adapter-compatibility.md) | adapter compatibility across vendor releases | accepted |
 | [0010](0010-code-snapshot-ref-lifecycle.md) | code snapshot ref lifecycle | accepted, partially supersedes [ADR-0004](0004-relationship-to-source-code.md) |
+| [0012](0012-agent-launch-trust-boundary.md) | agent launch trust boundary | accepted |
