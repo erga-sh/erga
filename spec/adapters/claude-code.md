@@ -61,7 +61,7 @@ the documented layout groups transcripts by project. the 2.1.332 local writer de
 
 accept only a primary transcript in that expected project directory in the configured local store, with a matching structured session UUID and all of the following properties.
 
-- the first structured `cwd` equals the erga project root. missing early `cwd` fails. the comparison is exact, so a run whose first `cwd` names the project through a symlinked path is treated as a run started in another directory: `Sessions` omits it, `--session` naming its id reports no matching adapter session without a hint, and `--latest` selects from the remaining candidates, so it can capture an older valid run instead.
+- the first structured `cwd` equals the erga project root. missing early `cwd` fails. the comparison is exact, so a run whose first `cwd` names the project through a symlink alias does not match the project origin and is omitted from `Sessions`. `--session` naming its id reports no matching adapter session without a hint. known limitation, tracked in [#149](https://github.com/erga-sh/erga/issues/149): `--latest` can currently select an older valid run when such an omitted run is newer. this is not intended semantics.
 - every later `cwd` is absolute and stays inside the same physical project tree. for a missing leaf, check its nearest existing ancestor. reject symlink escapes.
 - the transcript contains no `relocated` record.
 
