@@ -143,7 +143,7 @@ snapshot-only import creates a new parentless erga commit from `work/`, with the
 
 [ADR-0011](../docs/adr/0011-capsule-history-encoding.md#resolved-questions) requires these to be specified before the import implementations ([#167](https://github.com/erga-sh/erga/issues/167), [#168](https://github.com/erga-sh/erga/issues/168)) merge. this document does not define them yet.
 
-- **durable imported provenance.** where the source commit, `source.code`, and imported-session provenance persist after snapshot-only import; whether any of them appear in the new root's `Erga-Code-*` trailers; and how users read retained transcripts while those stay untrusted and outside local capture and pending links.
+- **durable imported provenance.** for both snapshot-only and full-history import: the imported marker that identifies the task's history as imported, and where the recorded `created_by` and `source` fields (including `source.commit`, `source.branch`, and `source.code`) and imported-session provenance persist. they must survive later local commits, so that every later launch can show the recorded origin and require authorization while the task's history carries imported provenance ([ADR-0012](../docs/adr/0012-agent-launch-trust-boundary.md#imported-work)). the item also decides whether any of these appear in the snapshot-only root's `Erga-Code-*` trailers, and how users read retained transcripts while those stay untrusted and outside local capture and pending links.
 - **resource limits.** default limits and override flags for the outer archive size and file count, decoded history objects, expanded bytes, and delta work, enforced before the pack decoder allocates memory or resolves deltas. if the store cannot enforce them, full-history import is deferred.
 - **output and exit codes.** what `erga capsule import` and `erga capsule inspect` report in text and JSON, and their exit codes.
 
@@ -186,6 +186,7 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 - only into an empty directory or a new `<path>`: creates a repository, imports history if present (or creates a [snapshot-only](#snapshot-only-import) root), and checks out the work snapshot on a branch named after the task.
 - import into an existing repository is deferred to M4. M3 refuses it and never merges into or overwrites an existing repository.
 - verifies sizes and digests of every file against the manifest before writing anything. any mismatch aborts the import.
+- verifies that the capsule describes one task before publishing the repository: the manifest's `task.id` must equal the ID in `work/task.json`, and in full history every commit's erga metadata and every historical task tree must belong to that same task ([ADR-0011](../docs/adr/0011-capsule-history-encoding.md#decision)). matching digests do not prove this, because the sender writes both the files and the manifest. any disagreement aborts the import.
 
 `erga capsule inspect <file>` prints the manifest and `HANDOFF.md` without writing anything.
 
