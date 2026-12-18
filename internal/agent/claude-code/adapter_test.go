@@ -297,6 +297,8 @@ func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
 		{"msg_a", `{"input_tokens":5,"cache_read_input_tokens":3}`},
 		{"msg_b", `{"input_tokens":2,"output_tokens":3}`},
 		{"msg_b", `{"input_tokens":2,"output_tokens":4}`},
+		{"msg_c", `null`},
+		{"msg_c", `{"input_tokens":7,"output_tokens":8}`},
 	} {
 		transcript += fmt.Sprintf(`{"type":"assistant","cwd":%q,"sessionId":%q,"version":"2.1.332","uuid":"20000000-0000-4000-8000-00000000010%d","parentUuid":"20000000-0000-4000-8000-000000000001","isSidechain":false,"timestamp":"2026-12-01T10:00:00+01:00","message":{"role":"assistant","content":[{"type":"text","text":"part"}],"id":%q,"model":"example-model","usage":%s}}`+"\n",
 			project, fixtureUUID, i, response.id, response.usage)
@@ -317,6 +319,9 @@ func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
 			if err := json.Unmarshal([]byte(line), &e); err != nil {
 				t.Fatal(err)
 			}
+			if e.Kind == "message" {
+				events = append(events, "m")
+			}
 			if e.Kind == "usage" {
 				show := func(n *int64) string {
 					if n == nil {
@@ -330,11 +335,13 @@ func TestUsageMergesRecordsOfOneResponse(t *testing.T) {
 		return events
 	}
 	// Agreeing and complementary fields merge. A conflicting field is omitted.
-	if got := usage(strings.NewReader(transcript)); !slices.Equal(got, []string{"5/11", "2/-"}) {
+	// The event follows the first record of the response that carries usage.
+	want := []string{"m", "m", "5/11", "m", "m", "m", "2/-", "m", "m", "m", "7/8"}
+	if got := usage(strings.NewReader(transcript)); !slices.Equal(got, want) {
 		t.Fatalf("usage events: %q", got)
 	}
 	// A forward-only stream cannot see later records of a response.
-	if got := usage(struct{ io.Reader }{strings.NewReader(transcript)}); len(got) != 0 {
+	if got := usage(struct{ io.Reader }{strings.NewReader(transcript)}); slices.ContainsFunc(got, func(e string) bool { return e != "m" }) {
 		t.Fatalf("forward-only usage: %q", got)
 	}
 }

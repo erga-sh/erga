@@ -119,7 +119,8 @@ func (p *parser) message(r record, at string) error {
 		u.output.merge(m.Usage.Output)
 		return nil
 	}
-	// Emit the counts merged by the metadata pass at the response's first record.
+	// Emit the counts merged by the metadata pass at the response's first record
+	// that carries usage.
 	u, ok := p.usage[m.ID]
 	if !ok {
 		return nil
