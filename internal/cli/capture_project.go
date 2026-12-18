@@ -12,6 +12,7 @@ import (
 )
 
 var errCaptureProject = errors.New("could not verify session project association")
+var errCaptureProjectMismatch = errors.New("session belongs to a different project")
 
 func captureProjectRoot(ctx context.Context, repo *repository.Repository) (string, error) {
 	configured, _, err := repo.GetConfig(ctx, "code.path")
@@ -47,46 +48,58 @@ func captureProject(ctx context.Context, repo *repository.Repository, selected, 
 		return captureDirectory{}, errCaptureProject
 	}
 	if _, ok := captureRelativePath(root, project); !ok {
-		return captureDirectory{}, errCaptureProject
+		return captureDirectory{}, errCaptureProjectMismatch
 	}
 
 	owner, err := repository.Discover(ctx, project, "", false)
-	if err == nil && !sameCapturePath(owner.Dir(), repo.Dir()) ||
-		err != nil && !errors.Is(err, storage.ErrRepositoryNotFound) {
+	if err != nil && !errors.Is(err, storage.ErrRepositoryNotFound) {
 		return captureDirectory{}, errCaptureProject
 	}
-	if !sameCaptureWorkTree(ctx, root, project) {
+	if owner != nil && !sameCapturePath(owner.Dir(), repo.Dir()) {
+		return captureDirectory{}, errCaptureProjectMismatch
+	}
+	sameTree, err := sameCaptureWorkTree(ctx, root, project)
+	if err != nil {
 		return captureDirectory{}, errCaptureProject
+	}
+	if !sameTree {
+		return captureDirectory{}, errCaptureProjectMismatch
 	}
 	return directory, nil
 }
 
-func sameCaptureWorkTree(ctx context.Context, root, project string) bool {
+func sameCaptureWorkTree(ctx context.Context, root, project string) (bool, error) {
 	// The callers already resolved both directories physically. A single
 	// physical directory cannot belong to two Git worktrees. Avoid launching
 	// Git for this case on the hook's deadline path.
 	if sameCapturePath(root, project) {
-		return true
+		return true, nil
 	}
 	base, err := code.Discover(ctx, root, "")
-	if errors.Is(err, code.ErrGitUnavailable) {
+	if errors.Is(err, code.ErrGitUnavailable) && !hasGitMarker(project) {
 		// Projects without Git still support capture. With a repository
 		// marker present, Git is needed to verify the work tree boundary.
-		return !hasGitMarker(project)
+		return true, nil
 	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	origin, err := code.Discover(ctx, project, "")
 	if err != nil {
-		return false
+		return false, err
 	}
 	if base == nil || origin == nil {
-		return base == origin
+		return base == origin, nil
 	}
-	baseRoot, baseErr := changeDir("", base.Root())
-	originRoot, originErr := changeDir("", origin.Root())
-	return baseErr == nil && originErr == nil && sameCapturePath(baseRoot, originRoot)
+	baseRoot, err := changeDir("", base.Root())
+	if err != nil {
+		return false, err
+	}
+	originRoot, err := changeDir("", origin.Root())
+	if err != nil {
+		return false, err
+	}
+	return sameCapturePath(baseRoot, originRoot), nil
 }
 
 func hasGitMarker(dir string) bool {

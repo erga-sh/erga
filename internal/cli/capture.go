@@ -86,18 +86,22 @@ func runCaptureWithAdapters(in invocation, args []string, adapters agent.Registr
 }
 
 // selectCaptureSession picks the run to capture. --latest takes the newest run
-// that passes the repository and work-tree association checks, and fails with
-// its diagnostic if that run has no usable identity. Rejection then applies
+// that belongs to the project. It fails if association cannot be verified or
+// the selected run has no usable identity. Rejection then applies
 // only to the chosen identity: it fails when that vendor id, or that key for
 // refs without one, has more than one candidate.
 func selectCaptureSession(ctx context.Context, repo *repository.Repository, project string, refs []agent.SessionRef, vendorID string) (agent.SessionRef, error) {
 	key := ""
 	if vendorID == "" {
-		var associationFailed bool
+		var skippedForeign bool
 		for _, ref := range refs {
-			if _, err := captureProject(ctx, repo, project, ref.Project); err != nil {
-				associationFailed = true
+			_, err := captureProject(ctx, repo, project, ref.Project)
+			if errors.Is(err, errCaptureProjectMismatch) {
+				skippedForeign = true
 				continue
+			}
+			if err != nil {
+				return agent.SessionRef{}, err
 			}
 			if ref.Diagnostic != "" {
 				return agent.SessionRef{}, ref.Diagnostic
@@ -106,7 +110,7 @@ func selectCaptureSession(ctx context.Context, repo *repository.Repository, proj
 			break
 		}
 		if vendorID == "" && key == "" {
-			if associationFailed {
+			if skippedForeign {
 				return agent.SessionRef{}, errCaptureProject
 			}
 			return agent.SessionRef{}, errors.New("no matching adapter session")
@@ -134,7 +138,7 @@ func captureSession(ctx context.Context, repo *repository.Repository, adapter ag
 		// Selection precedes the lock. Revalidate it before opening the source.
 		origin, err := captureProject(ctx, repo, project, ref.Project)
 		if err != nil {
-			sourceErr = err
+			sourceErr = errCaptureProject
 			return err
 		}
 		ref.Project = origin.path

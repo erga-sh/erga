@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/erga-sh/erga/internal/agent"
 	"github.com/erga-sh/erga/internal/agent/agenttest"
@@ -181,6 +182,41 @@ func TestManualCaptureSelectionAndAssociation(t *testing.T) {
 			}
 			if name == "oversized source" && !strings.Contains(stderr, "512 MiB") {
 				t.Fatalf("missing size limit in %q", stderr)
+			}
+		})
+	}
+}
+
+func TestManualCaptureLatestAssociation(t *testing.T) {
+	for _, name := range []string{"git unavailable", "foreign project"} {
+		t.Run(name, func(t *testing.T) {
+			repo, older, adapter := captureFixture(t)
+			newer := older
+			newer.Key, newer.VendorID = "newer", "newer-run"
+			newer.StartedAt = older.StartedAt.Add(time.Hour)
+			newer.Project = t.TempDir()
+			if name == "git unavailable" {
+				newer.Project = filepath.Join(repo.Root(), "private-project")
+				if err := os.MkdirAll(filepath.Join(newer.Project, ".git"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", t.TempDir())
+			}
+			adapter.SessionsFunc = func(context.Context, string) ([]agent.SessionRef, error) {
+				return []agent.SessionRef{newer, older}, nil
+			}
+			code, stdout, stderr := invokeFakeCapture(t, repo, adapter, "--latest")
+			infos, err := repo.ListSessions(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "git unavailable" {
+				if code != ExitFailure || stdout != "" ||
+					stderr != "erga: could not verify session project association\n" || len(infos) != 0 {
+					t.Fatalf("got %d %q %q, with %d sessions", code, stdout, stderr, len(infos))
+				}
+			} else if code != ExitOK || !strings.HasPrefix(stdout, "captured ") || stderr != "" || len(infos) != 1 {
+				t.Fatalf("got %d %q %q, with %d sessions", code, stdout, stderr, len(infos))
 			}
 		})
 	}

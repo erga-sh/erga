@@ -111,7 +111,7 @@ func restrictStoreMode(path string, entry fs.DirEntry, err error) error {
 }
 
 // Open opens the repository in dir, the erga directory. It returns an error
-// wrapping storage.ErrRepositoryNotFound if dir holds no repository. A relative
+// wrapping storage.ErrRepositoryNotFound if the store entry is missing. A relative
 // dir is resolved once, so that the handle keeps using the same repository if
 // the working directory changes.
 func Open(ctx context.Context, dir string) (*Repo, error) {
@@ -123,7 +123,7 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 		return nil, fmt.Errorf("open: %w", err)
 	}
 	storePath := filepath.Join(dir, storeDir)
-	if _, err := os.Stat(storePath); err != nil {
+	if _, err := os.Lstat(storePath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w in %s", storage.ErrRepositoryNotFound, dir)
 		}
@@ -132,9 +132,6 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 	st := newStorage(storePath)
 	g, err := git.Open(st, nil)
 	if err != nil {
-		if errors.Is(err, git.ErrRepositoryNotExists) {
-			return nil, fmt.Errorf("%w in %s", storage.ErrRepositoryNotFound, dir)
-		}
 		return nil, fmt.Errorf("open store: %w", err)
 	}
 	return &Repo{dir: dir, lockPath: filepath.Join(dir, lockFile), fs: st, git: g}, nil

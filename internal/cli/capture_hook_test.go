@@ -270,3 +270,29 @@ func TestHookEmptyErgaDirectoryStaysSilent(t *testing.T) {
 		t.Fatalf("empty .erga: stdout %q, stderr %q", stdout, stderr)
 	}
 }
+
+func TestHookDamagedStore(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+	ergaDir := filepath.Join(project, ".erga")
+	if err := os.MkdirAll(filepath.Join(ergaDir, "store"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := agent.NewRegistry(agenttest.Fake{ID: "fake", Response: "{}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, elapsed := invokeHookTest(registry, func(context.Context, string, string, []byte) hookResult {
+		t.Error("damaged repository started the worker")
+		return hookWorkerFailed
+	})
+	if stdout != "{}\n" || stderr != "erga: could not verify the hook repository\n" {
+		t.Errorf("damaged store output: %q, diagnostic: %q", stdout, stderr)
+	}
+	if elapsed >= 200*time.Millisecond {
+		t.Errorf("damaged store hook returned in %s, want under 200 ms", elapsed)
+	}
+	if _, err := os.Lstat(filepath.Join(ergaDir, "sessions")); !os.IsNotExist(err) {
+		t.Errorf("hook should leave the sessions directory absent, stat error = %v", err)
+	}
+}
