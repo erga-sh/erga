@@ -144,7 +144,7 @@ this is the consent policy:
 
 the maintainer decision is: "Do not silently include unscannable history content. History findings must fail export, not rewrite history."
 
-the history encoding is not decided yet ([CAPSULE.md](CAPSULE.md#history)). these rules apply to whatever the encoding carries:
+the history encoding is decided in [ADR-0011](../docs/adr/0011-capsule-history-encoding.md) and specified in [CAPSULE.md](CAPSULE.md#history). these rules apply to everything it carries:
 
 - every text field of every included commit is scanned: the message including trailers, the identities, and any other metadata the encoding carries. so are ref names, the paths in every included tree, and every included blob.
 - every finding in history is blocked. history is never redacted, rewritten, or partly included. the report names the commit and, where it applies, the path and line, or the field (`message`, `ref`, `path`).
