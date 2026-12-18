@@ -43,7 +43,11 @@ jobs:
       # end-to-end tests run the built binary. go test cannot tell when the
       # binary's sources change, so they always run uncached (ADR-0006).
       - name: end-to-end tests
+        if: runner.os != 'Windows'
         run: go test -race -count=1 ./tests/
+      - name: end-to-end tests with hook retry logs
+        if: runner.os == 'Windows'
+        run: go test -race -v -count=1 ./tests/
       - name: record Windows hook timing
         if: runner.os == 'Windows'
         run: go test -race -v -count=1 -run '^(TestHookCaptureDeadline|TestCaptureHookBlockedInput)$' ./internal/cli ./tests

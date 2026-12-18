@@ -596,6 +596,10 @@ usage: erga session rm <id> [--json]
 
 `Erga-Session` trailers that name the id stay. `log` and `show` still list it and mark the contents missing. the vendor transcript stays in the vendor's store. backups, file system snapshots, synchronized copies, and any copy outside the removed directory stay as well. deletion removes those directory entries. it is not secure erasure. a later capture of the same vendor run, including a hook for a session that is still active at the vendor, creates a new erga id. the old trailers keep the removed id. M2 has no automatic retention. a session stays until this command removes it.
 
+on Windows, `session rm` can report an I/O error while `session show` holds
+the revision open. wait for `session show` to finish or stop it, then retry
+`session rm`. the catalog still lists the session until removal succeeds.
+
 ## launch
 
 launch arrives in M3. in M2 every adapter's launch operation returns unsupported and omits the `launch` capability ([spec/AGENT.md](../spec/AGENT.md#adapter-contract)). erga has no command that starts Claude Code or Codex.

@@ -147,7 +147,7 @@ func runSessionShow(in invocation, args []string) error {
 	signal.Notify(pipe, syscall.SIGPIPE)
 	defer signal.Stop(pipe)
 	err = writeSessionShow(in.stdout, info, f, *asJSON)
-	if errors.Is(err, syscall.EPIPE) {
+	if isSessionOutputClosed(err) {
 		return nil
 	}
 	return err

@@ -527,7 +527,7 @@ func TestSessionShowWritesWithoutRepositoryLock(t *testing.T) {
 	var stderr bytes.Buffer
 	code := Run([]string{"session", "show", saved.ID}, nil, w, &stderr)
 	_ = w.Close()
-	if runtime.GOOS != "windows" && (code != ExitOK || stderr.Len() != 0) {
+	if code != ExitOK || stderr.Len() != 0 {
 		t.Errorf("closed stdout: exit %d, stderr %q", code, stderr.String())
 	}
 	if _, err := repo.ListSessions(t.Context()); err != nil {

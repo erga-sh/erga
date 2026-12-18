@@ -229,6 +229,7 @@ func TestClaudeCodeRemovalNeverAddsExclusion(t *testing.T) {
 
 func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	f := newCommitFixture(t)
+	runCapture := hookCaptureFixture(t, f.opts.dir)
 	other := newCommitFixture(t)
 	config := installClaudeProbe(t, &f.opts)
 	other.opts.env = f.opts.env
@@ -301,8 +302,9 @@ func TestClaudeCodeHookCapturesPendingSession(t *testing.T) {
 	invoke(f.opts, otherRoot, source).wantStderr(t, "could not resolve hook session")
 	ergaWith(t, f.opts, "session", "list", "--json").wantStdout(t, "[]")
 
-	invoke(f.opts, root, source).wantStderr(t)
-	invoke(f.opts, root, source).wantStderr(t)
+	capture := func() result { return invoke(f.opts, root, source) }
+	runCapture(capture).wantStderr(t)
+	runCapture(capture).wantStderr(t)
 	list := ergaWith(t, f.opts, "session", "list", "--json")
 	list.wantCode(t, 0)
 	var sessions []map[string]any
