@@ -16,7 +16,7 @@ func TestDetectAgents(t *testing.T) {
 	broken := errors.New("probe failed")
 	for _, err := range []error{nil, broken} {
 		registry, regErr := agent.NewRegistry(agenttest.Fake{ID: "z-last", DetectFunc: func(context.Context) (agent.Detection, error) {
-			return agent.Detection{Installed: true, Version: "1.2", SessionStore: t.TempDir(), Capabilities: []string{"protocol", "import", "protocol"}}, err
+			return agent.Detection{Installed: true, Version: "1.2", SessionStore: t.TempDir(), Capabilities: []string{"usage", "protocol", "launch-later"}, Unverified: []string{"capture.hook"}}, err
 		}}, agenttest.Fake{ID: "a-first"})
 		if regErr != nil {
 			t.Fatal(regErr)
@@ -29,9 +29,12 @@ func TestDetectAgents(t *testing.T) {
 			continue
 		}
 		if gotErr != nil || len(rows) != 2 ||
-			!reflect.DeepEqual(rows[0], agentDetection{Name: "a-first", Capabilities: []string{}}) ||
+			!reflect.DeepEqual(rows[0], agentDetection{Name: "a-first", Capabilities: []string{}, CapabilityStatus: map[string]string{
+				"capture.hook": "unsupported", "capture.import": "unsupported", "launch": "unsupported", "protocol": "unsupported", "usage": "unsupported"}}) ||
 			rows[1].Name != "z-last" || !rows[1].Installed || rows[1].Version != "1.2" || rows[1].SessionStore == "" ||
-			!reflect.DeepEqual(rows[1].Capabilities, []string{"import", "protocol"}) {
+			!reflect.DeepEqual(rows[1].Capabilities, []string{"protocol", "usage"}) ||
+			!reflect.DeepEqual(rows[1].CapabilityStatus, map[string]string{
+				"capture.hook": "unverified", "capture.import": "unsupported", "launch": "unsupported", "protocol": "supported", "usage": "supported"}) {
 			t.Fatalf("rows %v, error %v", rows, gotErr)
 		}
 	}

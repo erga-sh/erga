@@ -16,18 +16,19 @@ const instructionFile = "CLAUDE.local.md"
 // maxSettingsSize bounds the settings file that hook authorization reads.
 const maxSettingsSize = 1 << 20
 
-// PlanProjectSetup edits CLAUDE.local.md and the local SessionEnd group.
-// Installing requires the verified release; removal works with any release.
-func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool) ([]agent.SetupEdit, error) {
-	if !remove {
-		d, err := a.Detect(context.Background())
-		if err != nil {
-			return nil, err
-		}
-		if d.Version != release {
-			return nil, fmt.Errorf("%s: hook setup requires Claude Code %s on PATH", name, release)
-		}
+// HookSetupRequirement requires the release verified for SessionEnd dispatch.
+func (Adapter) HookSetupRequirement(d agent.Detection) error {
+	if d.Version != release {
+		return fmt.Errorf("hook setup requires Claude Code %s", release)
 	}
+	return nil
+}
+
+// PlanProjectSetup edits CLAUDE.local.md and, unless the request is
+// protocol-only, the local SessionEnd group. The caller checks the
+// capability requirements before installing.
+func (Adapter) PlanProjectSetup(read func(string) ([]byte, error), req agent.SetupRequest) ([]agent.SetupEdit, error) {
+	remove := req.Remove
 	instructions, err := read(instructionFile)
 	if err != nil {
 		return nil, err
@@ -35,6 +36,12 @@ func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool
 	protocol, err := agent.EditProtocol(instructions, remove)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", instructionFile, err)
+	}
+	protocolEdit := agent.SetupEdit{Path: instructionFile, After: protocol, Exclude: instructions == nil && protocol != nil}
+	if req.ProtocolOnly {
+		// The settings file is never read, so its contents and Git state
+		// cannot affect protocol-only setup or removal.
+		return []agent.SetupEdit{protocolEdit}, nil
 	}
 	settings, err := read(settingsFile)
 	if err != nil {
@@ -51,7 +58,7 @@ func (a Adapter) PlanProjectSetup(read func(string) ([]byte, error), remove bool
 	// settings file, including one removal deletes, lets the shared planner
 	// reject a tracked target; on removal it adds no exclusion.
 	return []agent.SetupEdit{
-		{Path: instructionFile, After: protocol, Exclude: instructions == nil && protocol != nil},
+		protocolEdit,
 		{Path: settingsFile, After: hooks, Exclude: hooks != nil || settings != nil},
 	}, nil
 }

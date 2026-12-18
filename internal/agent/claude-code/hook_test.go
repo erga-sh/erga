@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -162,17 +161,6 @@ func TestResolveHookRejectsSymlinks(t *testing.T) {
 	}
 	if ref, err := h.resolve(t, func(p map[string]any) { p["cwd"] = escape }); !errors.Is(err, errOrigin) || ref != (agent.SessionRef{}) {
 		t.Fatalf("cwd escaping through a symlink resolved %+v, %v", ref, err)
-	}
-}
-
-func TestDetectAdvertisesHookCaptureWithStore(t *testing.T) {
-	installProbe(t, "9.9.9 (Claude Code)")
-	config := t.TempDir()
-	makeDir(t, filepath.Join(config, "projects"))
-	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	d, err := Adapter{}.Detect(t.Context())
-	if err != nil || !slices.Contains(d.Capabilities, "capture.hook") || slices.Contains(d.Capabilities, "protocol") {
-		t.Fatalf("detection %+v, %v", d, err)
 	}
 }
 

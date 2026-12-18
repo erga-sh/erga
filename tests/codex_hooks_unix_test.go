@@ -14,6 +14,7 @@ func TestCodexSetupPreparesHookBeforePublishing(t *testing.T) {
 		t.Skip("root can create files in a read-only directory")
 	}
 	f := newCommitFixture(t)
+	installCodexProbe(t, &f.opts)
 	hook := filepath.Join(f.opts.dir, codexHookFile)
 	dir := filepath.Dir(hook)
 	if err := os.Mkdir(dir, 0700); err != nil {

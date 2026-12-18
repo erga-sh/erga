@@ -22,6 +22,7 @@ const genericInstructions = "AGENTS.md"
 func runAgentSetup(in invocation, args []string) error {
 	flags := newCommandFlags("agent setup")
 	scope := flags.String("scope", "project", "")
+	protocolOnly := flags.Bool("protocol-only", false, "")
 	remove := flags.Bool("remove", false, "")
 	dryRun := flags.Bool("dry-run", false, "")
 	yes := flags.Bool("yes", false, "")
@@ -51,6 +52,12 @@ func runAgentSetup(in invocation, args []string) error {
 	if err != nil {
 		return err
 	}
+	req := agent.SetupRequest{Remove: *remove, ProtocolOnly: *protocolOnly}
+	if !req.Remove {
+		if err := checkSetupCapabilities(ctx, adapter, planner, req); err != nil {
+			return err
+		}
+	}
 	project, err := filepath.EvalSymlinks(repo.Root())
 	if err != nil {
 		return fmt.Errorf("resolve setup project directory: %w", err)
@@ -60,7 +67,43 @@ func runAgentSetup(in invocation, args []string) error {
 		return fmt.Errorf("open setup project directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	return setupProject(ctx, in, root, project, planner, *remove, *dryRun, *yes)
+	return setupProject(ctx, in, root, project, planner, req, *dryRun, *yes)
+}
+
+// checkSetupCapabilities enforces the capability requirements before any
+// target is read or proposed. Setup never falls back to protocol-only setup:
+// a full request whose hook setup requirement is unmet fails. Removal runs
+// no detection. Only adapters with hook targets (planner != nil) have hook
+// setup requirements.
+func checkSetupCapabilities(ctx context.Context, adapter agent.Adapter, planner agent.ProjectSetup, req agent.SetupRequest) error {
+	d, err := adapter.Detect(ctx)
+	if err != nil {
+		return fmt.Errorf("detect %s: %w", adapter.Name(), err)
+	}
+	if status := d.Status("protocol"); status != agent.Supported {
+		return fmt.Errorf("agent setup %s: protocol is %s for the detected installation%s; nothing was written",
+			adapter.Name(), status, detectedVersion(d))
+	}
+	if planner == nil || req.ProtocolOnly {
+		return nil
+	}
+	if err := planner.HookSetupRequirement(d); err != nil {
+		return fmt.Errorf("agent setup %s: %w (capture.hook is %s for the detected installation%s); nothing was written. "+
+			"--protocol-only installs only the protocol section and leaves hook configuration unchanged",
+			adapter.Name(), err, d.Status("capture.hook"), detectedVersion(d))
+	}
+	return nil
+}
+
+func detectedVersion(d agent.Detection) string {
+	switch {
+	case !d.Installed:
+		return ", which is not installed"
+	case d.Version == "":
+		return ", whose version is unknown"
+	default:
+		return ", version " + d.Version
+	}
 }
 
 type instructionSnapshot struct {

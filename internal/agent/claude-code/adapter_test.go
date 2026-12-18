@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/erga-sh/erga/internal/agent"
 	"github.com/erga-sh/erga/internal/agent/agenttest"
 )
 
@@ -136,8 +137,36 @@ func TestDetect(t *testing.T) {
 	installProbe(t, "unrecognized output")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	d, err = (Adapter{}).Detect(t.Context())
-	if err != nil || !d.Installed || d.Version != "" || d.SessionStore != "" || len(d.Capabilities) != 0 {
+	if err != nil || !d.Installed || d.Version != "" || d.SessionStore != "" || len(d.Capabilities) != 0 ||
+		!slices.Equal(d.Unverified, []string{"protocol", "capture.hook"}) {
 		t.Fatalf("unknown probe: %+v %v", d, err)
+	}
+}
+
+func TestDetectCapabilityStatus(t *testing.T) {
+	config := t.TempDir()
+	makeDir(t, filepath.Join(config, "projects"))
+	for _, tc := range []struct {
+		version, store string
+		want           map[string]string
+	}{
+		{"2.1.332 (Claude Code)", config, map[string]string{"protocol": agent.Supported, "capture.hook": agent.Supported, "capture.import": agent.Supported, "usage": agent.Supported}},
+		{"2.1.345 (Claude Code)", config, map[string]string{"protocol": agent.Unverified, "capture.hook": agent.Unverified, "capture.import": agent.Supported, "usage": agent.Supported}},
+		{"2.1.332 (Claude Code)", t.TempDir(), map[string]string{"protocol": agent.Supported, "capture.hook": agent.Unsupported, "capture.import": agent.Unsupported, "usage": agent.Unsupported}},
+		{"2.1.345 (Claude Code)", t.TempDir(), map[string]string{"protocol": agent.Unverified, "capture.hook": agent.Unverified, "capture.import": agent.Unsupported, "usage": agent.Unsupported}},
+	} {
+		installProbe(t, tc.version)
+		t.Setenv("CLAUDE_CONFIG_DIR", tc.store)
+		d, err := (Adapter{}).Detect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc.want["launch"] = agent.Unsupported
+		for capability, want := range tc.want {
+			if got := d.Status(capability); got != want {
+				t.Errorf("%s, store %s: %s is %s, want %s", tc.version, tc.store, capability, got, want)
+			}
+		}
 	}
 }
 

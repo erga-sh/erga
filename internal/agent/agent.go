@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -39,13 +40,38 @@ type Adapter interface {
 	Launch(ctx context.Context, h Handoff) (Command, error)
 }
 
-// Detection describes the detected installation and its available capabilities.
-// Missing installations return a zero Detection.
+// Capability statuses for a detected installation (ADR-0009).
+const (
+	Supported   = "supported"
+	Unverified  = "unverified"
+	Unsupported = "unsupported"
+)
+
+// Capabilities lists every capability identifier in ascending byte order.
+var Capabilities = []string{"capture.hook", "capture.import", "launch", "protocol", "usage"}
+
+// Detection describes the detected installation. Capabilities holds the
+// capabilities with status supported and Unverified those with status
+// unverified; the lists are disjoint, and every other capability is
+// unsupported. Missing installations return a zero Detection.
 type Detection struct {
 	Installed    bool
 	Version      string
 	SessionStore string
 	Capabilities []string
+	Unverified   []string
+}
+
+// Status returns the status of capability for this installation.
+func (d Detection) Status(capability string) string {
+	switch {
+	case slices.Contains(d.Capabilities, capability):
+		return Supported
+	case slices.Contains(d.Unverified, capability):
+		return Unverified
+	default:
+		return Unsupported
+	}
 }
 
 // HookResponder supplies an adapter's fixed, neutral vendor response. It must
@@ -100,8 +126,18 @@ type Command struct {
 }
 
 // ProjectSetup plans adapter-owned project edits without writing any files.
+// HookSetupRequirement returns the unmet hook setup requirement of the
+// adapter spec for the detected installation, or nil when full setup may
+// install hooks. With ProtocolOnly, PlanProjectSetup proposes no hook target.
 type ProjectSetup interface {
-	PlanProjectSetup(read func(string) ([]byte, error), remove bool) ([]SetupEdit, error)
+	HookSetupRequirement(d Detection) error
+	PlanProjectSetup(read func(string) ([]byte, error), req SetupRequest) ([]SetupEdit, error)
+}
+
+// SetupRequest selects what agent setup installs or removes.
+type SetupRequest struct {
+	Remove       bool
+	ProtocolOnly bool
 }
 
 // SetupEdit is a proposed project-relative file replacement. A nil After

@@ -17,15 +17,28 @@ const (
 	claudeVendorID     = "10000000-0000-4000-8000-000000000001"
 )
 
-// installClaudeProbe puts a fake claude that reports the verified release
-// first on PATH and points the session store at a temporary config root.
+// installClaudeProbe puts a fake claude, and a fake codex, that report the
+// verified releases first on PATH and points the session store at a temporary config root.
+// ERGA_TEST_CLAUDE_VERSION selects another reported release.
 func installClaudeProbe(t *testing.T, opts *options) string {
 	t.Helper()
+	config := t.TempDir()
+	opts.env = append(opts.env, "CLAUDE_CONFIG_DIR="+config, "PATH="+installProbe(t, "claude", "codex")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return config
+}
+
+// installCodexProbe puts a fake codex that reports the verified release first
+// on PATH. ERGA_TEST_CODEX_VERSION selects another reported release.
+func installCodexProbe(t *testing.T, opts *options) {
+	t.Helper()
+	opts.env = append(opts.env, "PATH="+installProbe(t, "codex")+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// installProbe copies the test binary, which TestMain runs as a fake vendor
+// CLI under each given name, into a new directory and returns the directory.
+func installProbe(t *testing.T, names ...string) string {
+	t.Helper()
 	bin := t.TempDir()
-	probe := "claude"
-	if runtime.GOOS == "windows" {
-		probe += ".exe"
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -34,12 +47,15 @@ func installClaudeProbe(t *testing.T, opts *options) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, probe), binary, 0700); err != nil {
-		t.Fatal(err)
+	for _, name := range names {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), binary, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	config := t.TempDir()
-	opts.env = append(opts.env, "CLAUDE_CONFIG_DIR="+config, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return config
+	return bin
 }
 
 func TestClaudeCodeSetupRoundTrip(t *testing.T) {
@@ -129,7 +145,7 @@ func TestClaudeCodeSetupRejectsBeforeWriting(t *testing.T) {
 		{"malformed JSON", `{"hooks":`, "", "malformed"},
 		{"hooks not an object", `{"hooks":[]}`, "", "not an object"},
 		{"modified erga group", modified, "", "modified erga hook group"},
-		{"unverified release", "", "2.1.999", "requires Claude Code 2.1.332"},
+		{"unverified release", "", "2.1.999", "claude-code: protocol is unverified"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newCommitFixture(t)

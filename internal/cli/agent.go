@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/erga-sh/erga/internal/agent"
 	"github.com/spf13/pflag"
 )
 
-const agentUsage = "erga agent list [--json]\n       erga agent setup <agent> [--scope <project|user>] [--remove] [--dry-run | --yes]"
+const agentUsage = "erga agent list [--json]\n       erga agent setup <agent> [--scope <project|user>] [--protocol-only] [--remove] [--dry-run | --yes]"
 
 func runAgent(in invocation, args []string) error {
 	if len(args) == 0 {
@@ -35,6 +36,8 @@ type agentDetection struct {
 	Version      string   `json:"version"`
 	SessionStore string   `json:"session_store"`
 	Capabilities []string `json:"capabilities"`
+	// CapabilityStatus has one member for every capability.
+	CapabilityStatus map[string]string `json:"capability_status"`
 }
 
 func runAgentList(in invocation, args []string) error {
@@ -57,17 +60,28 @@ func runAgentList(in invocation, args []string) error {
 	if *jsonOutput {
 		return writeJSON(in.stdout, rows)
 	}
+	table := tabwriter.NewWriter(in.stdout, 0, 0, 2, ' ', 0)
 	for _, row := range rows {
 		state := "not installed"
 		if row.Installed {
 			state = "installed"
 		}
-		if _, err := fmt.Fprintf(in.stdout, "%s\t%s\t%s\t%s\t%s\n", row.Name, state,
-			cmp.Or(row.Version, "-"), cmp.Or(row.SessionStore, "-"), cmp.Or(strings.Join(row.Capabilities, ","), "-")); err != nil {
+		groups := make([]string, 0, 3)
+		for _, status := range []string{agent.Supported, agent.Unverified, agent.Unsupported} {
+			var names []string
+			for _, capability := range agent.Capabilities {
+				if row.CapabilityStatus[capability] == status {
+					names = append(names, capability)
+				}
+			}
+			groups = append(groups, status+": "+cmp.Or(strings.Join(names, ","), "-"))
+		}
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", row.Name, state,
+			cmp.Or(row.Version, "-"), cmp.Or(row.SessionStore, "-"), strings.Join(groups, "  ")); err != nil {
 			return err
 		}
 	}
-	return nil
+	return table.Flush()
 }
 
 func detectAgents(ctx context.Context, registry agent.Registry) ([]agentDetection, error) {
@@ -79,12 +93,21 @@ func detectAgents(ctx context.Context, registry agent.Registry) ([]agentDetectio
 		if err != nil {
 			return nil, fmt.Errorf("detect %s: %w", adapter.Name(), err)
 		}
-		capabilities := append([]string{}, detected.Capabilities...)
-		slices.Sort(capabilities)
-		rows = append(rows, agentDetection{
+		row := agentDetection{
 			Name: adapter.Name(), Installed: detected.Installed, Version: detected.Version,
-			SessionStore: detected.SessionStore, Capabilities: slices.Compact(capabilities),
-		})
+			SessionStore: detected.SessionStore, Capabilities: []string{},
+			CapabilityStatus: make(map[string]string, len(agent.Capabilities)),
+		}
+		// agent.Capabilities is in ascending byte order, so the supported
+		// list is sorted and distinct.
+		for _, capability := range agent.Capabilities {
+			status := detected.Status(capability)
+			row.CapabilityStatus[capability] = status
+			if status == agent.Supported {
+				row.Capabilities = append(row.Capabilities, capability)
+			}
+		}
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
