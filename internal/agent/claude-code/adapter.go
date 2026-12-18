@@ -228,8 +228,8 @@ func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionR
 			}
 			if p.elsewhere {
 				// Association is an exact comparison of the first cwd with the
-				// project root; transcript-supplied paths are never resolved
-				// or accessed. A run that did not start at the root may be a
+				// project root; a mismatched first cwd is never resolved or
+				// accessed. A run that did not start at the root may be a
 				// symlink alias of this project or another project whose
 				// directory maps to the same key. Keep its place without an
 				// identity so --latest cannot fall back past it.
