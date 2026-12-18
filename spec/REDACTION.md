@@ -52,7 +52,6 @@ a secret assignment is a name, an assignment operator, and a value.
   - it is at least 8 bytes long.
   - its Shannon entropy over byte frequencies is at least 3.0 bits per byte: `H = −Σ p(b) log2 p(b)` over the distinct bytes `b` of the value.
   - it does not start with `$`, `%`, `<`, or `{`, which mark variable references and placeholders such as `${DB_PASSWORD}`, `%TOKEN%`, or `<password>`.
-  - it is not a [replacement](#replacement).
 
 ## processing
 
@@ -69,17 +68,21 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 ### matching
 
 - every rule runs over the whole unit. rules do not depend on file names, extensions, or position in the capsule.
-- matches may not overlap. when candidates overlap, the one that starts earliest wins. among those starting at the same byte, the longest wins. a remaining tie goes to the rule listed first in the table.
+- each rule runs independently over the original unit, never over another rule's output. within one rule, matches are found from left to right and do not overlap: after a match, the search continues at its end.
+- every match of every rule is a finding, even when it overlaps a match of another rule. a match never suppresses another rule's match.
+- a match whose redacted part begins with a [replacement marker](#replacement) (`[REDACTED:` followed by rule ids and `]`) is not a finding, so that redacted output gives no findings.
 - matching uses no randomness, clock, locale, environment, or network. results do not depend on the operating system or on map iteration order.
 
 ### replacement
 
-- the redacted part of each finding is replaced with `[REDACTED:<rule id>]`, for example `[REDACTED:github-token]`.
+- the redacted parts of all findings in a unit (in a JSON-aware unit, in one decoded string) are merged: parts that overlap or touch form one region, and the region covers their union. so when two detected values overlap, everything either rule would remove is removed.
+- each region is replaced with one marker, `[REDACTED:<rule ids>]`, where `<rule ids>` are the distinct ids of the findings in the region, in the order of the rules table, separated by `,`. for example, `[REDACTED:github-token]`, or `[REDACTED:private-key-block,secret-assignment]` when a `PASSWORD=` value runs into a private key begin marker.
+- each finding is still reported and counted on its own, so `counts.redacted` can exceed the number of markers.
 - in a text unit, the replacement is written in place, and all other bytes are kept, including line endings.
 - in a JSON-aware unit, only the affected JSON string token changes: the redacted string is encoded again as a JSON string and replaces the original token. all other bytes of the document or record are kept, so a JSON Lines session keeps one record per line and stays valid JSON. a record without findings is copied byte for byte.
 - a finding in an object key is blocking, not redacted: renaming a key changes the meaning of a record.
 - after redaction, `work/task.json` and `work/artifacts.json` must still validate against their schemas ([CORE.md](CORE.md#task-files)). if one would not, export fails and names the file.
-- running the rules over redacted output gives no new findings. a replacement never matches a rule.
+- running the rules over redacted output gives no new findings, because any match left on it begins with a marker.
 
 ### order
 
@@ -219,6 +222,7 @@ the scanning limitations behind it, which this document and the user documentati
 - secret assignments with low-entropy or short values are not detected.
 - escape sequences in text units, including JSON files that are not JSON-aware units, are not decoded. encoded, compressed, split, or obfuscated values are not detected.
 - omitted files are not in the capsule, and files included with `--include-unscanned` were not scanned.
+- a value that directly follows text in the form of a replacement marker in the source is not detected.
 
 ## exit codes
 
@@ -241,6 +245,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - no leakage: no fixture secret value, and no part of one beyond its fixed rule prefix (such as `ghp_`), appears in standard output, standard error, the report, or the capsule.
   - JSON validity: redacted `capsule.json`, task files, and sessions are valid JSON and JSON Lines, records without findings are byte-identical, and escaped secrets are found.
   - idempotence: rescanning a redacted capsule gives no findings.
+  - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
   - limits: CRLF line endings, invalid UTF-8, NUL bytes, a line over 4 MiB, and an oversized file.
   - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors.
   - history: a finding in a blob, a message, a ref name, and a path fails export and leaves the repository unchanged.

@@ -136,7 +136,7 @@ this is a residual risk. it is reduced, not removed, by redaction and history sc
 - M2 does not redact at capture. the redaction engine arrives in M3 (Q2), so local transcripts are complete and may contain secrets.
 - the maintainer decision on [#155](https://github.com/erga-sh/erga/issues/155) is: "Implement a small, versioned, in-house redaction rule set." M3 adds no secret-scanning dependency. [REDACTION.md](../spec/REDACTION.md) specifies the rules, the report, and the limits.
 - redaction detects known credential formats (cloud provider keys, Git host tokens, private key blocks, bearer tokens, connection strings with passwords) and high-entropy strings in assignments such as `PASSWORD=…`.
-- a finding is replaced with `[REDACTED:<rule>]`, so that the reader knows something was removed.
+- a finding is replaced with `[REDACTED:<rule>]`, so that the reader knows something was removed. overlapping findings are merged into one marker that names every rule involved.
 - the rules are versioned. capsules record the rules version they were redacted with.
 - redaction reduces risk; it cannot guarantee that no sensitive data remains. every export prints a limitation notice that says so, and the report lists every finding, omitted file, and file included without scanning, never a matched value.
 - optional files that cannot be scanned, such as binary artifacts, are excluded by default. including one requires naming it explicitly and prints a warning. task files are never omitted.
