@@ -163,6 +163,7 @@ records the index as a new commit on the current branch.
 - `-a`/`--all` stages all changes to tracked files first.
 - `--allow-empty` permits a commit with no changes, which is useful to record a code reference or a session.
 - `--kind <manual|checkpoint>` sets the commit kind. default: `manual`. `handoff` commits are created only by `erga handoff`.
+- records separate author and committer signatures using [commit identity resolution](#commit-identity).
 - `--agent <name>` records the supplied name directly as an `Erga-Agent` trailer. it is user-supplied attribution and requires no linked session. an empty name or a name containing a line break or control character is a usage error. if no attribution is supplied, M1 writes no `Erga-Agent` trailer.
 - `--session <id>` (M2) selects a full erga session id for this commit in addition to the pending links for the task identified by the staged `task.json`. repeat to select more ids. each id is linked once. explicit selection never creates a pending link. a malformed id is a usage error (exit 2). a well-formed id absent from the local catalog exits 1 before publishing the ref. M1 rejects the flag with exit 2.
 - in M2, every successful commit links that task's pending revisions, including when `--session` is absent. an explicit id already pending for the task uses that pending revision. other explicit ids use their current revision. publication of the commit ref consumes only the pending links selected for its task. a failure before publication preserves existing pending links and records no new links. capture ordering, publication, and recovery follow [session linking](AGENT.md#linking-to-commits).
@@ -246,6 +247,21 @@ reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <k
 - a relative `code.path` is resolved from the directory containing `.erga`. without it, Git configuration is read from that containing directory.
 - an unknown key on the command line is exit code 2. reading an unset key with no fallback is exit code 1. a valid config invocation outside a repository exits with code 3.
 - reads print the value and `--list` prints stored settings as `key=value` lines. with `--json`, a read returns an object with string fields `key` and `value`, and `--list` returns an object mapping stored keys to string values. writes produce no output.
+
+#### commit identity
+
+`erga commit` resolves the name and email separately for each signature. for each field, it uses the first set value in this order:
+
+1. `GIT_AUTHOR_NAME` or `GIT_AUTHOR_EMAIL` for the author, and `GIT_COMMITTER_NAME` or `GIT_COMMITTER_EMAIL` for the committer.
+2. `user.name` or `user.email` in `.erga/config.json`.
+3. `user.name` or `user.email` in Git's effective configuration, using the same lookup as `erga config`.
+4. the operating system user's full name or username, and `username@hostname` for the email.
+
+an unset variable falls through for that field only. for example, `GIT_AUTHOR_EMAIL` alone overrides the author's email, while the author's name and both committer fields use their own lookups. identity environment variables apply only to commit creation. `erga config` reads and lists configuration as specified above.
+
+an explicitly empty value counts as set. if a selected value is empty, consists only of whitespace, or contains `<`, `>`, a carriage return, a line feed, or a NUL character, the commit fails with exit code 1 and leaves HEAD unchanged. the diagnostic names the environment variable or configuration key. invalid selected values never fall through to a lower-priority source.
+
+both signatures use the local commit time. `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` have no effect.
 
 ## M2 commands
 

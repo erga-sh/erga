@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/erga-sh/erga/internal/code"
@@ -77,7 +78,11 @@ func runCommit(in invocation, args []string) error {
 			return err
 		}
 		metadata := storage.Metadata{Version: storage.MetadataVersion, Kind: storage.Kind(*kind), Task: id, Agents: agents}
-		author, err := commitAuthor(ctx, repo)
+		author, err := commitIdentity(ctx, repo, "GIT_AUTHOR")
+		if err != nil {
+			return err
+		}
+		committer, err := commitIdentity(ctx, repo, "GIT_COMMITTER")
 		if err != nil {
 			return err
 		}
@@ -85,7 +90,7 @@ func runCommit(in invocation, args []string) error {
 			return err
 		}
 		committed, err = repo.Commit(ctx, storage.CommitRequest{
-			Message: *message, Author: author, Metadata: &metadata, AllowEmpty: *allowEmpty,
+			Message: *message, Author: author, Committer: committer, Metadata: &metadata, AllowEmpty: *allowEmpty,
 		}, *sessions)
 		return err
 	})
@@ -147,13 +152,30 @@ func readSnapshotTask(ctx context.Context, work storage.WorkTree, state storage.
 	return value, nil
 }
 
-func commitAuthor(ctx context.Context, repo *repository.Repository) (storage.Signature, error) {
-	name, _, err := repo.GetConfig(ctx, "user.name")
+func commitIdentity(ctx context.Context, repo *repository.Repository, prefix string) (storage.Signature, error) {
+	name, err := commitIdentityField(ctx, repo, prefix+"_NAME", "user.name")
 	if err != nil {
 		return storage.Signature{}, err
 	}
-	email, _, err := repo.GetConfig(ctx, "user.email")
+	email, err := commitIdentityField(ctx, repo, prefix+"_EMAIL", "user.email")
 	return storage.Signature{Name: name, Email: email}, err
+}
+
+func commitIdentityField(ctx context.Context, repo *repository.Repository, env, key string) (string, error) {
+	value, set := os.LookupEnv(env)
+	source := env
+	if !set {
+		var err error
+		value, _, err = repo.GetConfig(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		source = key
+	}
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "<>\r\n\x00") {
+		return "", fmt.Errorf("invalid commit identity for %s: expected a nonblank value without angle brackets, line breaks, or NUL", source)
+	}
+	return value, nil
 }
 
 func recordCodeReference(ctx context.Context, in invocation, repo *repository.Repository, metadata *storage.Metadata) error {

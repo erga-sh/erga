@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -254,6 +255,139 @@ func TestCommitCodeReference(t *testing.T) {
 	if trailers := f.runGit(t, "log", "-1", "--format=%(trailers)"); strings.Contains(trailers, "Erga-Code-") {
 		t.Errorf("unexpected code reference: %q", trailers)
 	}
+}
+
+func TestCommitIdentity(t *testing.T) {
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	osName := current.Name
+	if osName == "" {
+		osName = current.Username
+	}
+	username := current.Username
+	if _, name, ok := strings.Cut(username, "\\"); ok {
+		username = name
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	osIdentity := osName + " <" + username + "@" + host + ">"
+	const ergaIdentity = "Fixture Author <fixture@example.com>"
+	const gitIdentity = "Git User <git@example.test>"
+	for _, tt := range []struct {
+		name, config, author, committer string
+		env                             []string
+		noGitConfig                     bool
+	}{
+		{
+			name:   "both override erga and Git",
+			author: "Env Author <author@example.test>", committer: "Env Committer <committer@example.test>",
+			env: []string{
+				"GIT_AUTHOR_NAME=Env Author", "GIT_AUTHOR_EMAIL=author@example.test",
+				"GIT_COMMITTER_NAME=Env Committer", "GIT_COMMITTER_EMAIL=committer@example.test",
+			},
+		},
+		{
+			name: "author email only", author: "Fixture Author <author@example.test>", committer: ergaIdentity,
+			env: []string{"GIT_AUTHOR_EMAIL=author@example.test"},
+		},
+		{
+			name: "committer email only", author: ergaIdentity, committer: "Fixture Author <committer@example.test>",
+			env: []string{"GIT_COMMITTER_EMAIL=committer@example.test"},
+		},
+		{
+			name: "override Git email independently", config: `{}`,
+			author: "Git User <noreply@example.test>", committer: gitIdentity,
+			env: []string{"GIT_AUTHOR_EMAIL=noreply@example.test"},
+		},
+		{
+			name: "name overrides with Git email fallback", config: `{}`,
+			author: "Env Author <git@example.test>", committer: "Env Committer <git@example.test>",
+			env: []string{"GIT_AUTHOR_NAME=Env Author", "GIT_COMMITTER_NAME=Env Committer"},
+		},
+		{name: "missing overrides use erga config", author: ergaIdentity, committer: ergaIdentity},
+		{name: "missing erga config uses Git config", config: `{}`, author: gitIdentity, committer: gitIdentity},
+		{name: "missing Git config uses OS identity", config: `{}`, author: osIdentity, committer: osIdentity, noGitConfig: true},
+		{
+			name: "timestamps use local clock", author: ergaIdentity, committer: ergaIdentity,
+			env: []string{"GIT_AUTHOR_DATE=invalid", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newCommitFixture(t)
+			if tt.config != "" {
+				writeCommitFixtureFile(t, filepath.Join(f.opts.dir, ".erga", "config.json"), []byte(tt.config))
+			}
+			gitConfig := filepath.Join(t.TempDir(), "gitconfig")
+			if !tt.noGitConfig {
+				writeCommitFixtureFile(t, gitConfig, []byte("[user]\nname = Git User\nemail = git@example.test\n"))
+			}
+			f.opts.env = append([]string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + gitConfig}, tt.env...)
+			f.add(t, "task.json", "task.md")
+			before := time.Now().Unix()
+			r := f.commit(t, "record identity")
+			r.wantCode(t, 0)
+			if r.code != 0 {
+				return
+			}
+			var got struct {
+				Author, Committer struct {
+					Name, Email string
+					Date        time.Time
+				}
+				Date time.Time
+			}
+			show := ergaWith(t, f.opts, "show", "--json")
+			show.wantCode(t, 0)
+			if err := decodeJSON(show.stdout, &got); err != nil {
+				t.Fatal(err)
+			}
+			if author := got.Author.Name + " <" + got.Author.Email + ">"; author != tt.author {
+				t.Errorf("author = %q, want %q", author, tt.author)
+			}
+			if committer := got.Committer.Name + " <" + got.Committer.Email + ">"; committer != tt.committer {
+				t.Errorf("committer = %q, want %q", committer, tt.committer)
+			}
+			if after := time.Now().Unix(); got.Date.Unix() < before || got.Date.Unix() > after || !got.Date.Equal(got.Committer.Date) {
+				t.Errorf("expected matching local timestamps, got author %s and committer %s", got.Date, got.Committer.Date)
+			}
+		})
+	}
+}
+
+func TestCommitRejectsInvalidIdentity(t *testing.T) {
+	for _, tt := range []struct{ key, value string }{
+		{"GIT_AUTHOR_NAME", ""},
+		{"GIT_AUTHOR_EMAIL", "   "},
+		{"GIT_AUTHOR_EMAIL", "<author@example.test"},
+		{"GIT_COMMITTER_NAME", "Committer>"},
+		{"GIT_COMMITTER_EMAIL", "committer@example.test\nextra"},
+		{"GIT_COMMITTER_NAME", "Committer\r"},
+	} {
+		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
+			f := newCommitFixture(t)
+			f.add(t, "task.json", "task.md")
+			f.opts.env = []string{tt.key + "=" + tt.value}
+			r := f.commit(t, "invalid identity")
+			r.wantCode(t, 1)
+			r.wantStderr(t, tt.key)
+			ergaWith(t, f.opts, "show", "--json").wantCode(t, 1)
+		})
+	}
+	t.Run("invalid configured fallback", func(t *testing.T) {
+		f := newCommitFixture(t)
+		writeCommitFixtureFile(t, filepath.Join(f.opts.dir, ".erga", "config.json"),
+			[]byte(`{"user.name":"Fixture Author","user.email":"invalid\u0000@example.test"}`))
+		f.add(t, "task.json", "task.md")
+		f.opts.env = []string{"GIT_AUTHOR_EMAIL=author@example.test"}
+		r := f.commit(t, "invalid committer fallback")
+		r.wantCode(t, 1)
+		r.wantStderr(t, "user.email")
+		ergaWith(t, f.opts, "show", "--json").wantCode(t, 1)
+	})
 }
 
 func TestCommitRequiresStagedMarkdown(t *testing.T) {
