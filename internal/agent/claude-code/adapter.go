@@ -274,15 +274,3 @@ func samePath(a, b string) bool {
 	}
 	return a == b
 }
-
-// otherDirectory reports whether origin is an existing directory that is not
-// the project root. It follows symlinks and compares filesystem identity, so
-// an alias or a case variant of the root is not another directory.
-func otherDirectory(origin, project string) bool {
-	a, err := os.Stat(origin)
-	if err != nil || !a.IsDir() {
-		return false
-	}
-	b, err := os.Stat(project)
-	return err == nil && !os.SameFile(a, b)
-}
