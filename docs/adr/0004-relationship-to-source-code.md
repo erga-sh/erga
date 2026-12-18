@@ -1,6 +1,6 @@
 # ADR-0004: relationship to source code
 
-- status: accepted
+- status: accepted, partially superseded by [ADR-0008](0008-agent-setup-trust-boundary.md) for authorized `agent setup` operations and by [ADR-0010](0010-code-snapshot-ref-lifecycle.md) for the **what erga may change** rule on M3 snapshot refs
 - date: 2026-12-03
 
 ## context
@@ -73,6 +73,8 @@ if the prototype succeeds, checkpoint and handoff commits record a code snapshot
 moving snapshots to another machine is a separate, explicit operation: pushing them under `refs/erga/` to a code remote, or including them in a capsule. no push, clone, or export of erga state sends code snapshots unless the user asks for them.
 
 ### rules for every phase
+
+> [ADR-0010](0010-code-snapshot-ref-lifecycle.md) partially supersedes **what erga may change** below for the M3 snapshot ref lifecycle only.
 
 - **code-side operations use the `git` executable.** the user's code repository may use features go-git does not support, such as linked worktrees, sparse checkout, LFS, or SHA-256. the erga store keeps using go-git (ADR-0003), so erga without a code repository needs no Git installation.
 - **Git availability is detected, not assumed.** a Git repository can exist on a machine without a usable `git` executable, for example in a container. when a command needs code-side functionality, erga checks for `git`. if it is missing, the command reports that, and erga continues without code features where that is safe: `commit`, for example, records no code reference and warns.
