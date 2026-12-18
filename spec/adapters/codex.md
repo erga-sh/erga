@@ -151,8 +151,9 @@ lock. apply the [contract's limits](../AGENT.md#limits-and-hook-exit-status).
 on an appendable source, omit only a final unterminated UTF-8 JSON record that
 is complete except for its newline or is a valid prefix of a record, including a split final UTF-8 code point. an invalid
 complete line, impossible JSON prefix, incomplete first record, or any
-unterminated archived record fails. retain that same byte prefix, including
-any omitted tail, only if manual raw retention was explicitly requested.
+unterminated archived record fails. retain the same bytes read, including any
+unterminated tail omitted from normalization, only if manual raw retention was
+explicitly requested.
 before publication, recheck file identity and length and verify the selected
 prefix is unchanged by comparing its streaming digest on the same handle.
 permit growth of an unchanged appendable prefix. a moved or replaced path,
