@@ -404,18 +404,34 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 	const aliased = "20000000-0000-4000-8000-000000000002"
 	const unrelatedID = "30000000-0000-4000-8000-000000000003"
 	const missing = "40000000-0000-4000-8000-000000000004"
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	write(fixtureUUID, project, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
-	write(aliased, alias, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
-	write(unrelatedID, unrelated, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
-	write(missing, filepath.Join(base, "removed"), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	write(unrelatedID, unrelated, day(5))
+	// Each origin below cannot be shown to be another directory, so its run
+	// holds a place, newest first.
+	placeholders := []time.Time{day(4), day(3), day(2)}
+	write(aliased, alias, day(4))
+	write(missing, filepath.Join(base, "removed"), day(3))
+	// An alias replaced by a regular file still resolves.
+	replaced := filepath.Join(base, "replaced")
+	putFixture(t, replaced, nil)
+	write("50000000-0000-4000-8000-000000000005", replaced, day(2))
+	// On a case-insensitive volume, a case variant names the project itself.
+	variant := filepath.Join(base, "WORK")
+	if a, err := os.Stat(variant); err == nil {
+		if b, err := os.Stat(project); err == nil && os.SameFile(a, b) {
+			write("60000000-0000-4000-8000-000000000006", variant, day(6))
+			placeholders = append([]time.Time{day(6)}, placeholders...)
+		}
+	}
 	refs, err := Adapter{}.Sessions(t.Context(), project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(refs) != 3 {
-		t.Fatalf("listed %d runs, want 3: %+v", len(refs), refs)
+	if len(refs) != len(placeholders)+1 {
+		t.Fatalf("listed %d runs, want %d: %+v", len(refs), len(placeholders)+1, refs)
 	}
-	for i, at := range []time.Time{time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)} {
+	for i, at := range placeholders {
 		ref := refs[i]
 		if ref.Key != "" || ref.VendorID != "" || ref.Diagnostic != errUnverifiedOrigin || !ref.StartedAt.Equal(at) {
 			t.Fatalf("placeholder %d: %+v", i, ref)
@@ -424,7 +440,7 @@ func TestSessionsHoldsPlaceOfUnverifiedOrigins(t *testing.T) {
 			t.Fatalf("diagnostic leaked a path: %q", ref.Diagnostic)
 		}
 	}
-	if refs[2].VendorID != fixtureUUID || refs[2].Diagnostic != "" {
-		t.Fatalf("valid run: %+v", refs[2])
+	if last := refs[len(placeholders)]; last.VendorID != fixtureUUID || last.Diagnostic != "" {
+		t.Fatalf("valid run: %+v", last)
 	}
 }

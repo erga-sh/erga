@@ -228,12 +228,12 @@ func (a Adapter) Sessions(ctx context.Context, project string) ([]agent.SessionR
 			}
 			if p.elsewhere != "" {
 				// A run that started in another existing directory belongs to
-				// another project. One whose origin names the project through
-				// a symlink, or cannot be resolved, is not associated either,
-				// but it may be a newer run of this project. Keep its place
-				// without an identity so --latest cannot fall back past it.
-				origin, err := filepath.EvalSymlinks(p.elsewhere)
-				if err == nil && !samePath(origin, project) {
+				// another project. Any other origin, such as one that names the
+				// project through a symlink or a case variant, or that no
+				// longer names a directory, is not associated either, but it
+				// may be a newer run of this project. Keep its place without
+				// an identity so --latest cannot fall back past it.
+				if otherDirectory(p.elsewhere, project) {
 					continue
 				}
 				ref.Key, ref.VendorID, ref.Diagnostic = "", "", errUnverifiedOrigin
@@ -273,4 +273,16 @@ func samePath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// otherDirectory reports whether origin is an existing directory that is not
+// the project root. It follows symlinks and compares filesystem identity, so
+// an alias or a case variant of the root is not another directory.
+func otherDirectory(origin, project string) bool {
+	a, err := os.Stat(origin)
+	if err != nil || !a.IsDir() {
+		return false
+	}
+	b, err := os.Stat(project)
+	return err == nil && !os.SameFile(a, b)
 }
