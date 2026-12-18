@@ -55,7 +55,10 @@ bounded by `project_doc_max_bytes`. [OpenAI's instruction discovery guide][instr
 macOS and Linux and `%USERPROFILE%\.codex` on native Windows. WSL uses the Linux
 home inside WSL. resolve the effective home to a physical absolute directory.
 an explicit override that cannot be resolved does not fall back to another
-home. [OpenAI's configuration guide][config] · [tagged home resolution][home-source]
+home. the effective Codex home is this adapter's
+[vendor home](../AGENT.md#adapter-contract), which
+[code snapshots](../CODE.md#privacy-and-git-rules) exclude when it is inside the
+checkout. [OpenAI's configuration guide][config] · [tagged home resolution][home-source]
 
 the following storage details are **undocumented format observations** from
 the tagged release. the hook guide documents a transcript path but explicitly

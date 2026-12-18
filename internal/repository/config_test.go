@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,6 +216,36 @@ func TestConfigUsesAssociatedCodePath(t *testing.T) {
 	name, found, err := repo.GetConfig(t.Context(), "user.name")
 	if name != "Code User" || !found || err != nil {
 		t.Errorf("user.name = %q, %t, %v, want Code User", name, found, err)
+	}
+}
+
+// TestConfigSchemaFixtures checks the config schema against its examples.
+// Go config parsing gains code.snapshots with M3 (#161).
+func TestConfigSchemaFixtures(t *testing.T) {
+	schema := configSchema(t)
+	for _, group := range []string{"valid", "invalid"} {
+		paths, err := filepath.Glob(filepath.Join("..", "..", "spec", "schemas", "examples", group, "config.*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(paths) == 0 {
+			t.Fatalf("no %s config fixtures found", group)
+		}
+		for _, path := range paths {
+			t.Run(group+"/"+filepath.Base(path), func(t *testing.T) {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+				if err != nil {
+					t.Fatalf("fixtures must be valid JSON: %v", err)
+				}
+				if err := schema.Validate(instance); (err == nil) != (group == "valid") {
+					t.Fatalf("schema validation: %v; want valid: %t", err, group == "valid")
+				}
+			})
+		}
 	}
 }
 

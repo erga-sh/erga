@@ -6,7 +6,7 @@ status: draft. terms are defined in [CORE.md](CORE.md).
 
 - **Git where the semantics match.** if a Git command does the same thing in erga, it has the same name, the same common flags, and the same behavior. if the semantics differ, the difference is listed in [divergences from Git](#divergences-from-git).
 - **agents are first-class users.** state reports support `--json`. `diff` produces a Git-style patch or a text summary. commands never prompt when standard input is not a terminal and exit with documented codes.
-- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`). `erga agent setup` is the explicit exception: it writes agent instruction files and agent configuration outside the erga repository, only after showing the exact change and receiving explicit approval ([`agent setup`](#erga-agent-setup-agent), [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). `erga init` also adds `.erga/` to Git's exclude file.
+- **no surprises outside the repository.** a command changes only the erga repository, unless its flags explicitly name another target (for example `--code`). `erga agent setup` is the explicit exception: it writes agent instruction files and agent configuration outside the erga repository, only after showing the exact change and receiving explicit approval ([`agent setup`](#erga-agent-setup-agent), [ADR-0008](../docs/adr/0008-agent-setup-trust-boundary.md)). `erga init` also adds `.erga/` to Git's exclude file. from M3, a dirty checkpoint or handoff commit can add a snapshot ref to the associated code repository, and the [`code snapshot`](#erga-code-snapshot-list---json) commands list and remove those refs, only as [CODE.md](CODE.md#snapshot-ref-transactions) and [ADR-0010](../docs/adr/0010-code-snapshot-ref-lifecycle.md) permit.
 
 ## invocation
 
@@ -65,6 +65,7 @@ parity: **same** means Git semantics; **adapted** means a Git command whose beha
 | `agent list`, `agent setup` | M2 | erga | detect built-in adapters and install integrations |
 | `capture` | M2 | erga | import an agent session manually or through a hook |
 | `session list`, `session show`, `session rm` | M2 | erga | list, read, and remove captured sessions |
+| `code snapshot list`, `code snapshot rm` | M3 | erga | list and remove local code snapshot refs |
 | `handoff` | M3 | erga | prepare a task for another agent |
 | `capsule` | M3 | erga | export, import, and inspect capsules |
 | `task` | M4 | erga | create tasks and list the tasks in a repository |
@@ -143,7 +144,7 @@ the code reference object is the same in `status`, `log`, and `show`. it has the
 |---|---|
 | `commit` | string full code HEAD commit id, or null before the first code commit |
 | `branch` | string code branch name, or null when detached |
-| `snapshot` | null; reserved for code snapshots from M3 (ADR-0004) |
+| `snapshot` | string full object ID of the snapshot's working commit ([CODE](CODE.md#object-layout-and-code-reference)), or null when the reference has no snapshot. always null before M3 |
 | `path` | string path to the code work tree relative to the directory containing `.erga`, using `/` separators; null only in a recorded reference without a path |
 | `remotes` | array of sanitized remote URL strings, possibly empty |
 | `roots` | array of root commit id strings, possibly empty |
@@ -242,9 +243,10 @@ similarity scoring has fixed work limits. after those limits are reached, remain
 
 reads and writes `.erga/config.json`. `erga config <key>` reads, `erga config <key> <value>` writes, and `erga config --list` lists stored settings.
 
-- the file is a JSON object with optional string keys `user.name`, `user.email`, and `code.path`, as defined in the [config schema](schemas/config.schema.json). unknown keys, non-string values, and malformed JSON are errors. an empty string counts as a set value.
+- the file is a JSON object with optional string keys `user.name`, `user.email`, `code.path`, and, from M3, `code.snapshots`, as defined in the [config schema](schemas/config.schema.json). unknown keys, non-string values, and malformed JSON are errors. an empty string counts as a set value.
 - when `user.name` or `user.email` is unset, erga uses Git's effective configuration, then the operating system user. the operating system fallback uses the full name if available, otherwise the username, and uses `username@hostname` for the email.
 - a relative `code.path` is resolved from the directory containing `.erga`. without it, Git configuration is read from that containing directory.
+- `code.snapshots` is the string `true` or `false`. it controls local snapshot capture for dirty checkpoint and handoff commits ([CODE](CODE.md#milestones)). an unset value means capture is enabled. `erga config code.snapshots false` disables capture. writing any other value is exit code 2, and any other stored value makes the file invalid. the setting does not affect existing snapshots or the [`code snapshot`](#erga-code-snapshot-list---json) commands. it has no Git fallback.
 - an unknown key on the command line is exit code 2. reading an unset key with no fallback is exit code 1. a valid config invocation outside a repository exits with code 3.
 - reads print the value and `--list` prints stored settings as `key=value` lines. with `--json`, a read returns an object with string fields `key` and `value`, and `--list` returns an object mapping stored keys to string values. writes produce no output.
 
@@ -702,6 +704,66 @@ these properties are testable for every agent and scope:
 2. after approval, setup reads every target again. if one has changed since the proposal was computed, it writes nothing and exits with code 1.
 3. each file is written to a temporary file in the same directory and renamed over the target, so a failed write leaves the original unchanged. a new file is never published over a target that another process created after the proposal: setup moves the temporary file with an exclusive rename, or creates a hard link to it where the filesystem has no exclusive rename. on a filesystem that supports neither (for example exFAT on macOS), setup creates the target exclusively and writes the bytes into it directly. it still never overwrites a concurrently created target, but a concurrent reader can briefly see the new file partly written. if that write fails, setup checks that the target is still the file it created and, if so, attempts to remove it. this cleanup is best effort: the removal can fail and leave the partial file, and another process can replace the target between the check and the removal. an existing file keeps its permissions; a new file gets the user's default permissions. missing parent directories are created only where the adapter spec says so.
 4. if a write fails after other targets were written, setup reports which targets were written and exits with code 1. running setup again completes the change.
+
+## M3 commands
+
+### `erga code snapshot list [--json]`
+
+lists the code snapshot refs in the selected local code repository ([CODE](CODE.md#retention-and-cleanup)).
+
+```text
+erga code snapshot list [--json]
+```
+
+- the selected code repository is the Git repository associated with the erga repository, as for code references: the configured [`code.path`](#erga-config), or, without it, the repository containing the directory that contains `.erga`. linked worktrees and erga repositories that share one code repository share its refs, so the list includes snapshots captured through any of them.
+- a snapshot ref is a ref under `refs/erga/snapshots/` that passes all three [snapshot ref recognition](CODE.md#object-layout-and-code-reference) checks: the ID format, the two-commit shape, and the snapshot identity on both commits. list every snapshot ref, including refs no longer referenced by an erga commit. listing does not read erga history.
+- read refs without dereferencing a symbolic ref and without taking a lock, and read only the commits that recognition needs. listing changes nothing in either repository and runs no Git hooks. it does not check the availability of the snapshots' trees and blobs.
+- every other entry under `refs/erga/snapshots/`, including a symbolic ref, a deeper name, and a ref whose commits are missing locally, is unrecognized. it is not listed, in text or in JSON, and erga never deletes it automatically. if there are any, print one content-free warning on standard error in both formats, `warning: <n> unrecognized refs under refs/erga/snapshots/ were not listed`. if some of them are direct refs with an ID in erga's format whose commits are missing locally, such as a ref left by a failed [rollback](CODE.md#snapshot-ref-transactions), append `; <m> have erga snapshot IDs but missing commits`, where `<m>` is their count. the capture failure diagnostic named such a ref when its rollback failed. the warning gives only counts. it never includes ref names, which are user-chosen and can contain arbitrary text, ref targets, or commit content. unrecognized refs do not change the exit code. the user can inspect them with Git.
+- text output is one line per ref, `<commit> <ref>`, with the full object ID and the full ref name, ordered by ref name in byte order, as `git show-ref` prints refs. an empty list prints nothing.
+- `--json` writes an array in the same order, empty when there are no snapshot refs. each object contains:
+
+| field | value |
+|---|---|
+| `ref` | full ref name, `refs/erga/snapshots/<id>` |
+| `commit` | full object ID that the ref points to, the snapshot's working commit |
+
+exit 0 on success, including when unrecognized refs were skipped. exit 1 when Git is missing or unusable, no code repository is associated, or its refs cannot be read. an extra argument or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
+
+### `erga code snapshot rm <ref> [--json]`
+
+removes one snapshot ref from the selected local code repository. the selected repository and the snapshot ref are defined by [`code snapshot list`](#erga-code-snapshot-list---json).
+
+```text
+erga code snapshot rm <ref> [--json]
+```
+
+`<ref>` is exactly one full ref name in the listed format, `refs/erga/snapshots/<id>`. abbreviations, patterns, and object IDs are not accepted. removal deletes only a ref that erga [recognizes](CODE.md#object-layout-and-code-reference) as a snapshot. a name outside `refs/erga/snapshots/`, a name with more than one component after that prefix, a name that `git check-ref-format` rejects, a missing or extra argument, or an unknown flag exits 2. a valid invocation outside an erga repository exits 3. the command never prompts.
+
+#### procedure
+
+removal uses only Git's native ref transactions, as specified in [snapshot ref transactions](CODE.md#snapshot-ref-transactions) ([ADR-0010](../docs/adr/0010-code-snapshot-ref-lifecycle.md)). every Git invocation runs offline with all Git hooks disabled, including `reference-transaction`, so preparing, committing, or aborting the delete runs no hook.
+
+1. confirm that Git and the code repository's ref backend provide the required transaction guarantees. if they do not, exit 1 and change nothing.
+2. read the ref by its exact name, without dereferencing. if it is absent, exit 1 with a diagnostic that names the ref and says it was not found. an unknown ref, a ref that was already removed, and a second run of a successful removal are this same state. if it is a symbolic ref, exit 1, refuse to remove it, and change nothing.
+3. check the ID format, the two-commit shape, and the snapshot identity of the object ID read in step 2, with local reads only. if any check fails or cannot complete, for example because the commits are missing locally, exit 1 with a diagnostic that says the ref is not recognized as an erga snapshot and change nothing. the diagnostic names the ref the user gave and includes no commit content. these checks are structural safeguards, not cryptographic proof of ownership.
+4. delete the ref in a prepared delete transaction, by its exact name, without dereferencing, with the object ID read in step 2 and recognized in step 3 as the expected old value. Git objects are immutable, so this old-value check atomically revalidates that the ref still points to the recognized snapshot. while the prepared transaction holds the ref's lock, check that the ref is still a direct ref, and abort on a symbolic ref or an inconclusive check. then commit the transaction.
+5. if the transaction cannot be prepared, the check aborts it, or the ref no longer has the expected value, exit 1. erga leaves the ref as another writer left it and does not retry.
+
+the committed transaction is the success point. text output is `removed <ref>`. `--json` writes one object with these fields:
+
+| field | value |
+|---|---|
+| `ref` | the removed full ref name |
+| `commit` | the object ID the ref pointed to |
+| `removed` | boolean, always true |
+
+standard error is empty on success. on failure, standard output is empty, including with `--json`.
+
+#### what is kept
+
+removal changes no other ref and writes no reflog. it does not change the erga repository, erga commits, or their `Erga-Code-Snapshot` trailers. it does not change the working tree, index, branches, or `HEAD` of any worktree. it does not run pruning or garbage collection. ordinary Git reachability governs the snapshot's objects, and other refs, reflogs, and Git's grace periods can keep them. removal is not secure erasure.
+
+existing code references are immutable. a reference that names a removed snapshot can become unavailable, including checkpoints recorded through other worktrees or erga repositories that share the code repository ([CODE](CODE.md#retention-and-cleanup)). removal does not search erga history, map a recorded code reference to a checkout, or require identity verification, because it acts only on the selected repository's ref.
 
 ## divergences from Git
 

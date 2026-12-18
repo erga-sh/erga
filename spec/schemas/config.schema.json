@@ -6,6 +6,7 @@
   "properties": {
     "user.name": { "type": "string" },
     "user.email": { "type": "string" },
-    "code.path": { "type": "string" }
+    "code.path": { "type": "string" },
+    "code.snapshots": { "type": "string", "enum": ["true", "false"] }
   }
 }
