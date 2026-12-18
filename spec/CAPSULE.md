@@ -10,7 +10,7 @@ a capsule is a single file that packages a task so that it can be continued else
 
 1. **readable without erga.** a person or an agent must be able to understand and continue the task by extracting the file with standard tools and reading `HANDOFF.md`.
 2. **self-describing.** the capsule declares its format version and lists every file it contains with a digest.
-3. **private by default.** sessions are excluded unless explicitly requested, and every export runs redaction.
+3. **private by default.** sessions are excluded unless explicitly requested, and every export runs redaction as specified in [REDACTION.md](REDACTION.md).
 4. **verifiable.** import rejects a capsule whose contents do not match its manifest.
 5. **safe to import.** a capsule is untrusted input. see [safety](#safety-on-import).
 
@@ -66,7 +66,9 @@ all paths are relative, use `/` as the separator, and must not contain `..` segm
   },
   "redaction": {
     "rules_version": "1",
-    "findings": 0
+    "findings": 0,
+    "omitted": [],
+    "unscanned": []
   },
   "files": [
     { "path": "HANDOFF.md", "size": 2048, "sha256": "…" },
@@ -87,7 +89,7 @@ all paths are relative, use `/` as the separator, and must not contain `..` segm
 | `source.code` | no | the code reference of that commit; `remote_url` is included only if it contains no credentials |
 | `contents.history` | yes | `none`, `first-parent`, or `full`; see [history](#history) |
 | `contents.sessions` | yes | `none` or `normalized` |
-| `redaction` | yes | the redaction rules version and the number of redacted findings |
+| `redaction` | yes | `rules_version`: the [redaction rules version](REDACTION.md#rules-version). `findings`: the number of redacted findings. `omitted`: the optional files left out of `work/` because they could not be scanned, each `{ "path", "reason" }`. `unscanned`: the files included without scanning, each `{ "path", "size", "sha256" }`. see [binary and unscannable content](REDACTION.md#binary-and-unscannable-content) |
 | `files` | yes | every file in the archive except `capsule.json`, with size and SHA-256 |
 
 readers must ignore unknown fields.
@@ -103,7 +105,7 @@ readers must ignore unknown fields.
 5. open steps from `work/plan.md`: the lines that are Markdown task list items marked `- [ ]`.
 6. the code reference, whether it is recoverable, and how to obtain that code state. a capsule does not make code available: a referenced commit that was never pushed, or a code snapshot not included, is not on the receiving machine.
 7. the artifacts: which are embedded, and which are external references the receiver may not be able to access.
-8. a list of the other files in the capsule.
+8. a list of the other files in the capsule, the files omitted from it because they could not be scanned, and the files included without scanning.
 
 generation is deterministic: the same work snapshot produces the same `HANDOFF.md`. erga does not use a language model to write it.
 
@@ -116,8 +118,9 @@ generation is deterministic: the same work snapshot produces the same `HANDOFF.m
 history is immutable. a secret that reached an earlier commit is still in it, even if the latest snapshot is clean. so:
 
 - including history is always an explicit choice.
-- scanning covers everything the capsule would contain: every blob of every included commit, commit messages including trailers, ref names, and the manifest itself.
-- if a historical blob has a finding, export fails and names the commit and file. history is never rewritten implicitly; the user can export without history, or rewrite history with a separate, explicit command.
+- scanning covers everything the capsule would contain: every blob of every included commit, commit messages including trailers, ref names, paths, and the manifest itself.
+- if history has a finding, export fails and names the commit and the file or field. history is never rewritten implicitly; the user can export without history, or rewrite history with a separate, explicit command.
+- history content that cannot be scanned fails export; it is never included silently. see [REDACTION.md](REDACTION.md#history).
 
 the encoding of `history/` depends on the storage architecture (ADR-0003) and is specified once that ADR is accepted. a reader that does not understand `history/` must still be able to use `work/` and `HANDOFF.md`.
 
@@ -127,7 +130,8 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 
 - excluded unless the exporter passes `--include-sessions`.
 - when included, only normalized sessions are written, as `sessions/<session-id>.jsonl`.
-- every included session is scanned for secrets and redacted before it is written, and its findings appear in the redaction report.
+- every included session revision is verified against its recorded digest before it is scanned. a mismatch or a malformed session fails export; erga never repairs it or substitutes another revision ([REDACTION.md](REDACTION.md#integrity)).
+- every included session is scanned for secrets and redacted before it is written, and its findings appear in the redaction report. redaction keeps each session valid JSON Lines ([REDACTION.md](REDACTION.md#replacement)).
 - before writing, export shows a preview of the sessions it would include. the form of the preview is specified with M3 export.
 - each included session is visibly labeled, for a person or agent reading the capsule, as untrusted transcript content, not instructions. the form and placement of the label are specified with M3 export.
 - raw vendor transcripts are never included or exported. see [THREAT_MODEL.md](../docs/THREAT_MODEL.md).
@@ -146,10 +150,11 @@ session export follows the maintainer decision on [#86 B2](https://github.com/er
 - default revision: `HEAD`. default output: `<task-slug>.erga` in the current directory.
 - `--history <none|first-parent|full>`, default `none`.
 - `--include-sessions` includes normalized sessions, after a preview, secret scanning, and redaction (see [sessions](#sessions)).
-- runs redaction over every file of the snapshot and over the manifest. with `--fail-on-findings`, export fails instead of redacting, so that a user can fix the source.
-- redaction detects known secret formats and likely secrets. it cannot find every secret or sensitive value, and the report says so.
+- runs redaction over every file of the snapshot, `HANDOFF.md`, included sessions, and the manifest, as specified in [REDACTION.md](REDACTION.md). with `--fail-on-findings`, export fails instead of redacting, so that a user can fix the source.
+- redaction detects the formats listed in its rules version only. it cannot find every secret or sensitive value. every export prints the [limitation notice](REDACTION.md#limitation-notice).
+- optional files that cannot be scanned, such as binary artifacts, are omitted and reported. `--include-unscanned <path>` includes one such file after a visible warning. task files are never omitted. see [binary and unscannable content](REDACTION.md#binary-and-unscannable-content).
 - history is never redacted in place; see [history](#history).
-- prints the redaction report and the artifact report (embedded and reference-only artifacts) to standard error.
+- prints the [redaction report](REDACTION.md#report) and the artifact report (embedded and reference-only artifacts) to standard error. exit codes are in [REDACTION.md](REDACTION.md#exit-codes).
 
 ## import
 
