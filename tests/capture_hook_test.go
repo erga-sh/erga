@@ -11,33 +11,49 @@ import (
 
 // A hosted Windows runner can exhaust the hook budget even for a small input.
 // The success fixtures still require publication, so retry only that timeout.
-func captureHookWithRetry(t *testing.T, dir string, capture func() result) result {
+func hookCaptureFixture(t *testing.T, dir string) func(func() result) result {
 	t.Helper()
-	const maxAttempts = 5
-	for attempt := 1; ; attempt++ {
-		r := capture()
-		if runtime.GOOS != "windows" || r.code != 0 ||
-			strings.TrimSpace(r.stderr) != "erga: hook capture timed out" {
-			return r
-		}
-		t.Logf("hook capture attempt %d timed out; waiting for the worker to release the lock", attempt)
-		// The caller can return while the worker still holds the lock.
-		deadline := time.Now().Add(time.Second)
-		for {
-			_, err := os.Stat(filepath.Join(dir, ".erga", "lock"))
-			if os.IsNotExist(err) {
-				break
+	var attempts, retries int
+	var elapsed time.Duration
+	t.Cleanup(func() {
+		t.Logf("hook capture summary: %d attempts, %d retries, %s in hook invocations", attempts, retries, elapsed)
+	})
+	return func(capture func() result) result {
+		t.Helper()
+		const maxAttempts = 5
+		for attempt := 1; ; attempt++ {
+			attempts++
+			if attempt > 1 {
+				retries++
 			}
-			if err != nil {
-				t.Fatal(err)
+			started := time.Now()
+			r := capture()
+			duration := time.Since(started)
+			elapsed += duration
+			t.Logf("%s attempt %d returned in %s", strings.Join(r.args, " "), attempt, duration)
+			if runtime.GOOS != "windows" || r.code != 0 ||
+				strings.TrimSpace(r.stderr) != "erga: hook capture timed out" {
+				return r
 			}
-			if time.Now().After(deadline) {
-				t.Fatal("hook worker still holds the repository lock after timeout")
+			t.Logf("hook capture attempt %d timed out; waiting for the worker to release the lock", attempt)
+			// The caller can return while the worker still holds the lock.
+			deadline := time.Now().Add(time.Second)
+			for {
+				_, err := os.Stat(filepath.Join(dir, ".erga", "lock"))
+				if os.IsNotExist(err) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("hook worker still holds the repository lock after timeout")
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if attempt == maxAttempts {
-			return r
+			if attempt == maxAttempts {
+				return r
+			}
 		}
 	}
 }

@@ -150,6 +150,7 @@ func TestM2Workflow(t *testing.T) {
 	type linkedCheckpoint struct{ commit, session, agent string }
 	var linked []linkedCheckpoint
 	var wantHistory []string
+	runCapture := hookCaptureFixture(t, root)
 	for _, adapter := range adapters {
 		t.Logf("simulate %s", adapter.name)
 		run("agent", "setup", adapter.name, "--yes")
@@ -224,18 +225,18 @@ func TestM2Workflow(t *testing.T) {
 		opts.stdin = paths.Replace(payload)
 		var captured []localSession
 		for range 2 {
-			r := captureHookWithRetry(t, root, func() result {
+			r := runCapture(func() result {
 				r := ergaWith(t, opts, "capture", "--hook", adapter.name)
 				command := strings.Join(r.args, " ")
 				checkPrivate(command+" stdout", r.stdout)
 				checkPrivate(command+" stderr", r.stderr)
+				if strings.TrimSpace(r.stdout) != adapter.hookReply {
+					t.Fatalf("%s hook response = %q", adapter.name, r.stdout)
+				}
 				return r
 			})
 			r.wantCode(t, 0)
 			r.wantStderr(t)
-			if strings.TrimSpace(r.stdout) != adapter.hookReply {
-				t.Fatalf("%s hook response = %q", adapter.name, r.stdout)
-			}
 			if !maps.Equal(before, withoutSessions()) {
 				t.Fatalf("%s hook changed project files, an index or Git history", adapter.name)
 			}

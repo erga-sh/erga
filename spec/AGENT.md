@@ -261,11 +261,14 @@ cancellation 0.6 ms after its 150 ms deadline.
 
 the end-to-end suite passed, including a capture of the small synthetic Claude
 Code transcript. a separate timed rerun of that test returned a hook timeout
-after 202.9 ms of wall-clock time, including process startup. Windows hook
-timeouts can occur even for small transcripts when startup and protected file
-writes consume the available time. this run gives examples of elapsed time.
-estimating how often timeouts occur compared with other platforms would require
-repeated measurements under comparable conditions.
+after 202.9 ms of wall-clock time, including process startup. a cold Windows
+hook invocation can exceed the budget even for a small transcript. if the hook
+times out before publication, the session can be captured later with an explicit
+[`erga capture`](CLI.md#erga-capture).
+
+the bounded retry in the Windows end-to-end success tests is a temporary test
+accommodation for runner timing. the installed hook does not retry.
+production capture reliability is tracked in [#126](https://github.com/erga-sh/erga/issues/126).
 
 ### identity and local storage
 
