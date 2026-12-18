@@ -276,11 +276,14 @@ exclusion is preferred over declining every snapshot in such a checkout, because
 ## redaction
 
 - M2 does not redact at capture. the redaction engine arrives in M3 (Q2), so local transcripts are complete and may contain secrets.
-- rules version 1 is a small, versioned, in-house rule set with deterministic processing, tested with synthetic secrets only. M3 adds no secret-scanning dependency and no persistent allowlist (D6). the exact rules are specified by #155.
+- rules version 1 is a small, versioned, in-house rule set with deterministic processing, tested with synthetic secrets only. M3 adds no secret-scanning dependency and no persistent allowlist (D6). the exact rules, the report, and the limits are specified in [REDACTION.md](../spec/REDACTION.md) (#155).
 - redaction detects known credential formats (cloud provider keys, Git host tokens, private key blocks, bearer tokens, connection strings with passwords) and high-entropy strings in assignments such as `PASSWORD=…`.
-- a finding is replaced with `[REDACTED:<rule>]`, so that the reader knows something was removed.
+- a finding is replaced with `[REDACTED:<rule>]`, so that the reader knows something was removed. overlapping findings are merged into one marker that names every rule involved.
 - the rules are versioned. capsules record the rules version they were redacted with.
-- reports list findings, omissions, and scanning limitations without matched values, in output, logs, or error messages (D6).
+- optional files that cannot be scanned, such as binary artifacts, are excluded by default. including one requires naming it explicitly and prints a warning. task files are never omitted.
+- findings in history fail export. history is never rewritten by export, and unscannable history content is never included silently.
+- M3 has no allowlist. a false positive is resolved with `--fail-on-findings` and a correction of the source.
+- reports list findings, omissions, files included without scanning, and scanning limitations without matched values, in output, logs, or error messages (D6).
 - redaction reduces risk; it cannot guarantee that no sensitive data remains. every export prints this limitation notice (D9), and erga never claims comprehensive detection (D6).
 
 ## M3 residual risks
@@ -306,7 +309,7 @@ these need a maintainer decision or a specification and are not decided here.
 1. **ADR-0011 and ADR-0012.** the provisional analysis above follows their recommendations. acceptance with changes requires updating this document before the dependent implementation merges.
 2. **vendor-home exclusion: owner.** the specification changes listed in [known vendor transcript stores inside the checkout](#known-vendor-transcript-stores-inside-the-checkout) are proposed for #128 (PR #176). the maintainer may instead assign them to a new issue that blocks #160 and #161.
 3. **vendor-home exclusion: other signals.** should capture also protect the parent directories of transcript sources that erga has already captured for this repository, to cover a vendor home relocated in the agent's environment but not in the shell's?
-4. **unscannable required task files.** when a required task file cannot be scanned, does export fail, or ask for the binary consent that #154 and #155 define (D6)?
+4. **unscannable required task files.** when a required task file cannot be scanned, does export fail, or ask for the binary consent that #154 and #155 define (D6)? [REDACTION.md](../spec/REDACTION.md#binary-and-unscannable-content) proposes that export fails and that consent applies only to optional files, pending maintainer confirmation.
 5. **capsule file protection.** should every capsule be written owner-only, or only those that contain sessions, as proposed above for #154?
 6. **imported provenance scope.** does launch authorization apply on every launch while the task's history has imported provenance, or only until a local commit (ADR-0012 open question 3)?
 7. **Windows launch.** accept console attachment as a documented limitation, refuse launch on Windows, or require another safeguard (ADR-0012 open question 6)?

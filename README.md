@@ -27,7 +27,7 @@ see the [user guide](docs/GUIDE.md) to try the commands.
 - [workflows](docs/WORKFLOWS.md): target user journey, agent integration, storage boundaries, portable handoffs, and domain relationships.
 - [roadmap](docs/ROADMAP.md): milestones and acceptance criteria.
 - [architecture](docs/ARCHITECTURE.md): components and data flow.
-- [specifications](spec/): [core concepts](spec/CORE.md), [CLI](spec/CLI.md), [task capsule](spec/CAPSULE.md), [agent integration](spec/AGENT.md).
+- [specifications](spec/): [core concepts](spec/CORE.md), [CLI](spec/CLI.md), [task capsule](spec/CAPSULE.md), [redaction](spec/REDACTION.md), [agent integration](spec/AGENT.md).
 - [decisions](docs/adr/): architecture decision records.
 - [threat model](docs/THREAT_MODEL.md).
 
