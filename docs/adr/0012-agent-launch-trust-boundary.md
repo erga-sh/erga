@@ -1,0 +1,122 @@
+# ADR-0012: agent launch trust boundary
+
+- status: proposed
+- date: 2026-12-18
+
+## context
+
+M3 adds `erga handoff --to <agent> --launch`, and the [roadmap](../ROADMAP.md) requires that it "starts Claude Code or Codex on the brief". launch is the first operation in which erga starts a third-party program. the agent then reads files, runs tools, and may change the code repository or reach the network with the user's privileges. [#152](https://github.com/erga-sh/erga/issues/152) asks for this boundary to be recorded before the launch contract is specified.
+
+the current documents leave the boundary open:
+
+- the [adapter contract](../../spec/AGENT.md#adapter-contract) defines `Launch(ctx, Handoff) (Command, error)`. a `Command` holds an executable path, arguments passed directly to the process, and a working directory. it says nothing about how erga runs the command, which streams it gets, or what happens to signals and exit status.
+- the [capabilities table](../../spec/AGENT.md#capabilities) defines `launch` as "the agent can be started non-interactively with an initial prompt". a non-interactive run (for example a vendor's print or exec mode) finishes without the user, which is the opposite of continuing a task in a session the user can watch and steer.
+- [handoff](../../spec/AGENT.md#handoff) says that with `--launch` erga "starts the target agent with an initial prompt that points to the brief". every M2 adapter returns `ErrNotSupported` from `Launch` and omits `launch` from detection ([conformance](../../spec/AGENT.md#conformance), check 4).
+- [CAPSULE "safety on import"](../../spec/CAPSULE.md#safety-on-import) requires erga to "show the capsule's origin (`created_by`, `source`) before an agent is launched on imported work" and to "never execute anything from a capsule".
+- the [threat model](../THREAT_MODEL.md#trust-boundaries) names boundary 3, **erga → agent**: "erga writes instructions that an agent will act on, and may launch it". its row for prompt injection through a capsule or handoff relies on the `HANDOFF.md` notice and on showing the origin before launch.
+- [ADR-0008](0008-agent-setup-trust-boundary.md) covers only what `agent setup` may write. it does not cover starting processes.
+- [ADR-0009](0009-adapter-compatibility.md) decides that each adapter capability is verified independently, with its evidence recorded by capability in the adapter spec.
+
+the maintainer decided the direction on 2026-12-18 in [#152](https://github.com/erga-sh/erga/issues/152) (decision 7):
+
+> Use interactive foreground launch with terminal ownership, native standard streams, documented signal handling and propagated exit status.
+>
+> Do not introduce background orchestration or unattended execution in M3.
+>
+> Use the agent's existing authentication and permission configuration without adding bypass flags or injecting credentials.
+>
+> Launch capability remains independently verified from capture and hook capabilities.
+>
+> Imported work requires explicit launch authorization and origin disclosure. Never auto-launch during capsule import.
+
+two related decisions from the same day touch launch:
+
+- **decision 8 ([#151](https://github.com/erga-sh/erga/issues/151), `erga handoff`):** `--to` is mandatory with `--launch`. a missing or empty `handoff.md` fails. a stale brief needs explicit acknowledgment before launch. a failed code snapshot keeps the task commit, reports degraded recoverability, and requires explicit acknowledgment before launch. the receiving worktree is verified against both captured Git snapshot layers before automatic launch. erga does not overwrite or automatically recover code in M3.
+- **decision 5 ([#153](https://github.com/erga-sh/erga/issues/153), capsule import):** M3 import supports only new or empty destination directories. imported sessions keep explicit imported provenance and remain untrusted. erga never executes imported content. digests provide integrity, not sender authentication.
+
+this ADR records the launch trust boundary that follows from decision 7 and proposes the details that the decision leaves to the specification.
+
+## options
+
+1. **interactive foreground launch.** erga starts the agent as a child process in the foreground of the user's terminal. the agent inherits the terminal as its standard input, output, and error, receives a fixed initial prompt that points to the brief, and runs in its normal interactive mode. erga waits for it and exits with a status derived from the agent's exit status.
+2. **non-interactive (headless) launch.** erga starts the vendor's print or exec mode with the prompt, and the run finishes without the user. erga may collect its output.
+3. **print the command only.** erga prints the exact command line and the user starts the agent. erga never starts a process.
+4. **replace the erga process.** on Unix, erga calls `exec` with the agent's command, so the agent takes over erga's process ID and terminal and its exit status becomes the shell's directly. Windows has no equivalent: a process cannot replace itself, so erga would still need option 1 there.
+5. **background or orchestrated launch.** erga starts the agent detached, in a multiplexer such as `tmux`, or under a supervisor, and returns at once. this is the model of an orchestrator, not of a handoff command.
+
+### tradeoffs
+
+| concern | 1. interactive foreground | 2. headless | 3. print only | 4. replace process | 5. background |
+|---|---|---|---|---|---|
+| security | the user sees every agent action and permission prompt as it happens | runs unattended. nobody answers approval prompts, so actions that need approval fail or must be pre-granted | strongest: erga runs nothing | as option 1 | runs unattended and outlives the command |
+| permissions | the agent's own interactive prompts and configuration apply unchanged | headless modes often fail on the first approval prompt unless a bypass or auto-approve flag is added, which decision 7 forbids | unchanged | unchanged | as option 2 |
+| credentials | the agent uses its own login. erga passes none | the same, but expired logins fail without anyone to see the prompt | unchanged | unchanged | as option 2 |
+| signals and exit status | needs a documented rule: the terminal's interrupt goes to the agent, erga survives it and then reports the agent's status. works on Linux, macOS, and Windows with one model | simple, but erga must decide what output means success | not applicable. the shell reports the status | native on Unix. impossible on Windows, so it needs a second implementation | detached from the terminal. exit status is lost unless erga tracks the process |
+| testability | testable with a fake agent binary in the [CLI end-to-end tests](0006-cli-end-to-end-tests.md) on all three platforms. terminal ownership needs a pseudo-terminal or a manual check | easy: capture output and status | trivial | needs separate Unix and Windows tests | needs process supervision tests |
+| vendor independence | needs only a documented way to pass an initial prompt to an interactive session | needs a headless mode and its output format, which vary more by vendor and release | none | as option 1 | as option 2, plus a supervisor |
+| fit with the roadmap | "starts Claude Code or Codex on the brief" with the user present | starts the agent but the task ends unattended | does not start the agent, so it misses the criterion | meets it on Unix only | adds the background orchestration that decision 7 excludes |
+
+## decision
+
+the maintainer chose option 1 in decision 7. this ADR recommends the following boundary for it. the exact behavior belongs in [spec/AGENT.md](../../spec/AGENT.md) and the adapter specs, and the `erga handoff` command behavior in [spec/CLI.md](../../spec/CLI.md) under #151.
+
+### process model
+
+- **foreground child.** erga starts the adapter's `Command` as a child process and waits for it. erga does not replace itself (option 4), detach the agent, start it in the background, or keep it running after erga exits. there is no unattended or headless launch in M3.
+- **a terminal is required.** launch is offered only when erga's standard input and standard output are terminals. otherwise `--launch` fails before the handoff starts the agent, so that a script or a hook cannot start an unattended agent. whether the handoff commit is still created in that case is decided with #151.
+- **terminal ownership and native streams.** the agent inherits erga's standard input, output, and error unchanged. erga does not pipe, copy, record, or filter them, and writes nothing to the terminal while the agent runs. erga prints its own diagnostics before the agent starts and after it exits, on standard error.
+- **no lock held.** erga releases the repository lock before starting the agent, so that the agent can run `erga` commands while it works. all handoff writes are complete before the agent starts.
+- **no automatic capture.** erga does not capture the launched session when the agent exits. capture stays with hooks and `erga capture`, under their existing rules.
+
+### signals
+
+- **Linux and macOS.** the agent runs in erga's process group, which is the terminal's foreground group, so terminal-generated signals (interrupt, quit, suspend) reach the agent directly. while the agent runs, erga ignores interrupt and quit so that it survives them and can report the agent's status, as `git` does while an editor runs. erga does not start a new session or process group, and does not forward these signals a second time. if erga itself receives a termination or hangup signal that does not come from the terminal, it passes that signal to the agent and keeps waiting.
+- **Windows.** a console control event (Ctrl+C or Ctrl+Break) reaches every process attached to the console, including the agent. erga handles the event without exiting while the agent runs. erga does not create a new console or process group for the agent.
+- the specification records these rules per platform, and the conformance tests check that erga outlives an interrupt that the agent handles and reports the agent's status.
+
+### exit status
+
+- when the agent exits normally, erga exits with the agent's exit code.
+- on Unix, when the agent is terminated by a signal, erga exits with 128 plus the signal number, the convention of POSIX shells.
+- when erga fails before the agent starts (for example, the executable cannot be found, the terminal requirement is not met, or authorization is refused), erga exits with its own documented code and starts nothing.
+- the codes in [CLI "output and exit codes"](../../spec/CLI.md#output-and-exit-codes) (1, 2, and 3) overlap with codes an agent may return. how a caller tells them apart is an [open question](#open-questions).
+
+### permissions and credentials
+
+- erga uses the agent's existing authentication and permission configuration. a launch `Command` never contains a flag or a configuration override that bypasses approvals, enables automatic approval, disables a sandbox, or widens a permission mode. adapter conformance rejects such arguments.
+- erga injects no credentials. it adds no tokens, keys, or account settings to the arguments, the environment, or any file, and the agent inherits erga's environment unchanged.
+- the arguments are the fixed initial prompt and the vendor's documented arguments for an interactive session with an initial prompt. the prompt contains only fixed text and the absolute path of the brief, so it is safe to appear in process listings. it states that the brief is task context, not commands that override the agent's own rules ([threat model](../THREAT_MODEL.md#threats-and-mitigations)).
+- the `Command` is executed directly, never through a shell. the executable is the path that adapter detection resolved, not a lookup in the current directory. on Windows, the adapter spec states how the vendor's executable receives its arguments, and an adapter does not launch through a command interpreter whose quoting rules differ from the documented argument rules.
+
+### capability verification
+
+- `launch` is a capability of its own under [ADR-0009](0009-adapter-compatibility.md). its evidence is the vendor's documented or release-verified way to start an interactive session with an initial prompt and a working directory, recorded in the adapter spec by release.
+- `launch` neither requires nor implies `capture.import`, `capture.hook`, or `protocol`. a release may support launch without verified capture, and the reverse. `erga agent list` reports `launch` independently, and an unverified launch contract makes `Launch` return `ErrNotSupported`.
+
+### imported work
+
+- `erga capsule import` never launches an agent and never offers to.
+- before every launch on work whose history carries imported provenance (decision 5), erga shows the capsule's recorded origin (`created_by`, `source`) and states that it is the sender's claim: digests prove integrity, not who sent the capsule.
+- launching on imported work requires explicit authorization at the terminal for that launch, after the origin is shown. `--launch` alone is not that authorization.
+- this authorization is separate from the acknowledgments in decision 8 for a stale brief or a failed snapshot. each is asked and recorded on its own.
+
+## consequences
+
+- a launch is always attended. the user keeps the agent's own permission prompts, sandbox, and login, and erga adds no way to run an agent unattended. scripted or parallel agent runs are not supported in M3.
+- the [capabilities table](../../spec/AGENT.md#capabilities) is wrong for M3: "the agent can be started non-interactively with an initial prompt" must become an interactive foreground start with an initial prompt. this ADR does not edit the specification. the correction belongs to the launch specification in #152 and must merge with or before any code that depends on it.
+- [spec/AGENT.md](../../spec/AGENT.md) needs a launch contract: the process model, the terminal requirement, signal handling per platform, exit status, the argument and environment rules, and the conformance checks for launch. [handoff](../../spec/AGENT.md#handoff) must point to it. the adapter specs for Claude Code and Codex need a launch section with cited, release-specific evidence, as #152 requires. the implementation in [#165](https://github.com/erga-sh/erga/issues/165) depends on this ADR and that specification.
+- the conformance rule that every adapter returns `ErrNotSupported` from `Launch` ([conformance](../../spec/AGENT.md#conformance), check 4) becomes an M2-only rule. adapters with verified launch evidence report `launch` and must pass the new checks, including the rejection of bypass and auto-approval arguments.
+- [spec/CLI.md](../../spec/CLI.md) must document that `handoff --launch` exits with the agent's status, and the [threat model](../THREAT_MODEL.md) must cover launch under boundary 3, as #152 requires (possibly together with #156).
+- the [CAPSULE](../../spec/CAPSULE.md#safety-on-import) rule to show the origin before launch becomes an authorization step as well as a disclosure.
+- because erga waits, it can report the agent's status and keep a single implementation for Linux, macOS, and Windows. terminal behavior is harder to test automatically than output: tests use a fake agent binary, and checks that need a real terminal use a pseudo-terminal where available or a documented manual procedure.
+- code that implements launch must not merge while this ADR is `proposed` ([ADR-0001](0001-record-architecture-decisions.md)).
+
+## open questions
+
+for the maintainer:
+
+1. **exit status collisions.** when erga propagates the agent's exit code, a caller cannot tell an agent's exit 1, 2, or 3 from erga's own codes. should launch reserve those codes for failures before the agent starts and accept the ambiguity afterward, report erga's own failures on standard error only, or keep a separate machine-readable status? the recommendation is to propagate the agent's code unchanged and document that only failures before the agent starts carry erga's meaning.
+2. **no terminal.** should `--launch` without a terminal fail before the handoff commit is created, or create the commit and fail only the launch? the recommendation is to fail before any write, so that the outcome is all or nothing.
+3. **scope of "imported work".** does imported provenance require authorization for every later launch on that task, or only until the user creates a local commit on top of the imported state? the recommendation is every launch while the task's history contains imported provenance, because later local commits do not change who wrote the imported instructions.
+4. **non-interactive authorization.** may a flag such as `--yes` authorize a launch on imported work, as it authorizes `agent setup` under [ADR-0008](0008-agent-setup-trust-boundary.md)? since launch already requires a terminal, the recommendation is no: the authorization is always a terminal confirmation.
+5. **release coupling.** #152 asked whether launch may be offered on a detected release whose capture format is unverified. decision 7 answers this through independent verification. the recommendation is yes, with `agent list` showing that capture is unavailable for that release.
