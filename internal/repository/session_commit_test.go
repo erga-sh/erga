@@ -25,6 +25,49 @@ func sessionCommitRequest(taskID string) storage.CommitRequest {
 	}
 }
 
+func TestCommitSweepsAbandonedRefTempUnderLock(t *testing.T) {
+	repo := sessionRepo(t)
+	ctx := t.Context()
+	taskID, err := repo.captureTask(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.WorkTree().StageAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(ctx, repo.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	if err := repo.Locked(ctx, func(context.Context) error {
+		f, err := os.CreateTemp(repo.store.StorePath(), ".commit-ref-*")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		path = f.Name()
+		// Use a separate handle and context while the first writer still owns
+		// the lock and its open temp file.
+		if _, err := other.Commit(ctx, sessionCommitRequest(taskID), nil); !errors.Is(err, storage.ErrLocked) {
+			t.Fatalf("contending commit = %v, want repository lock contention", err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("live ref temp was removed: %v", err)
+		}
+		// Leave the file behind, as an interrupted publication would.
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Commit(ctx, sessionCommitRequest(taskID), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned ref temp still present: stat returned %v", err)
+	}
+}
+
 func TestCommitReceiptSurvivesProcessExit(t *testing.T) {
 	const code = 46
 	if dir := os.Getenv("ERGA_TEST_COMMIT_CRASH_DIR"); dir != "" {

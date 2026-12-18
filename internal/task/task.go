@@ -79,7 +79,7 @@ func (t Task) Validate() error {
 	if t.Version != Version {
 		return fmt.Errorf("version: must be %d", Version)
 	}
-	if !validID(t.ID) {
+	if !ValidID(t.ID) {
 		return fmt.Errorf("id: must be t_ followed by a ULID")
 	}
 	if t.Title == "" || !utf8.ValidString(t.Title) {

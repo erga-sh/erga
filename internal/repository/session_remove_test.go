@@ -39,7 +39,8 @@ func TestRemoveSessionPreservesInterruptedCapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog.Pending["unrelated-empty-task"] = map[string]string{}
+	const unrelatedTask = "t_00000000000000000000000000"
+	catalog.Pending[unrelatedTask] = map[string]string{}
 	if _, err := publishSessionCatalog(ctx, dir, catalog, lock.ReplaceFile); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestRemoveSessionPreservesInterruptedCapture(t *testing.T) {
 		t.Fatalf("selected directory remains: %v", err)
 	}
 	catalog, err = loadSessionCatalog(dir)
-	if err != nil || len(catalog.Pending) != 1 || catalog.Pending["unrelated-empty-task"] == nil {
+	if err != nil || len(catalog.Pending) != 1 || catalog.Pending[unrelatedTask] == nil {
 		t.Fatalf("removal changed an unrelated pending entry: %v", err)
 	}
 	for _, path := range []string{

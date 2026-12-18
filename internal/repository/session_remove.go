@@ -15,6 +15,8 @@ func (r *Repository) RemoveSession(ctx context.Context, id string) (bool, error)
 
 func (r *Repository) removeSession(ctx context.Context, id string, replace func(string, string) error, syncDir func(string) error) (bool, error) {
 	var removed bool
+	// WithReadLock takes the exclusive lock and skips automatic receipt
+	// recovery, so we can recover only after confirming the ID exists.
 	err := r.store.WithReadLock(ctx, func() error {
 		dir := filepath.Join(r.dir, "sessions")
 		catalog, err := loadCommitCatalog(dir)

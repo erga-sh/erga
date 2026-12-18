@@ -24,7 +24,7 @@ func TestULIDSpecVectors(t *testing.T) {
 		if err != nil || got != "t_"+tt.want {
 			t.Errorf("timestamp %d: got %q (%v), want t_%s", tt.ms, got, err, tt.want)
 		}
-		if !validID(got) || !validID(strings.ToLower(got)) {
+		if !ValidID(got) || !ValidID(strings.ToLower(got)) {
 			t.Errorf("valid ULID rejected: %q", got)
 		}
 	}
@@ -78,7 +78,7 @@ func TestGeneratedIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !validID(id) || seen[id] || id <= previous {
+		if !ValidID(id) || seen[id] || id <= previous {
 			t.Fatalf("invalid, repeated or out-of-order id %q after %q", id, previous)
 		}
 		seen[id] = true

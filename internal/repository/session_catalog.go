@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/erga-sh/erga/internal/lock"
+	"github.com/erga-sh/erga/internal/task"
 	"io"
 	"io/fs"
 	"os"
@@ -68,7 +69,7 @@ func (c sessionCatalog) valid() bool {
 		identities[entry.sessionIdentity] = true
 	}
 	for taskID, links := range c.Pending {
-		if taskID == "" {
+		if !task.ValidID(taskID) {
 			return false
 		}
 		for id, rev := range links {

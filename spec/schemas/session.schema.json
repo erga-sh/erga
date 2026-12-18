@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Validators that represent JSON numbers as float64 may round the signed 64-bit maximum and accept out-of-range integers. The erga decoder enforces the integer bound exactly.",
   "title": "erga normalized session record",
   "description": "writer record shapes for normalized session version 0.1. readers validate the header and common event envelope, then check payload shape for known kinds only.",
   "oneOf": [
@@ -29,7 +30,7 @@
     "timestamp": {
       "type": "string",
       "format": "date-time",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-5][0-9](\\.[0-9]+)?Z$"
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$"
     },
     "header": {
       "type": "object",

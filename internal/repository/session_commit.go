@@ -78,6 +78,8 @@ func (r *Repository) commit(ctx context.Context, req storage.CommitRequest, expl
 		if err := sweepSessions(ctx, dir, catalog); err != nil {
 			return err
 		}
+		// Selection and publication share the repository lock without an
+		// intervening catalog write, so this is the selected pending set.
 		pending := make(map[string]string)
 		maps.Copy(pending, catalog.Pending[metadata.Task])
 		catalog.Receipt = &commitReceipt{
