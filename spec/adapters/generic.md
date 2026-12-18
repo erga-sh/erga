@@ -8,7 +8,7 @@ status: draft. terms are defined in [CORE.md](../CORE.md); the adapter contract 
 
 ## capabilities
 
-`generic` reports only the `protocol` capability.
+`generic` reports `protocol` as `supported` and every other capability as `unsupported` ([capability status](../AGENT.md#capability-status)). it involves no vendor release, so no capability is `unverified`.
 
 | method | behavior |
 |---|---|
@@ -37,8 +37,9 @@ it installs no hooks, so it never captures sessions. sessions of an agent that u
 - setup writes only the marked protocol section in `AGENTS.md`. it writes no hook configuration and no generated local file, so it adds nothing to the Git exclude file.
 - if the project directory is inside a larger repository, the file is a nested `AGENTS.md` and applies to the project directory's subtree.
 - `AGENTS.md` is an instruction file that is commonly tracked and shared. a tracked `AGENTS.md` is changed only with explicit approval, and the proposal labels it as tracked. a new `AGENTS.md` is created untracked; whether to commit it is the user's choice. because it is not a generated local file, setup does not exclude it.
+- `generic` has no hook targets and no hook setup requirements, so `--protocol-only` is accepted and writes the same change as full setup, with or without `--remove`.
 - removal: `erga agent setup generic --remove`, or by hand as described in [AGENT.md](../AGENT.md#removal).
 
 ## conformance
 
-`generic` has no capture, so it has no session fixtures. the conformance suite checks that it reports exactly the `protocol` capability and that `Sessions`, `ResolveHook`, `Capture`, and `Launch` return `ErrNotSupported`.
+`generic` has no capture, so it has no session fixtures. the conformance suite checks that it reports exactly the `protocol` capability, with every other capability `unsupported`, and that `Sessions`, `ResolveHook`, `Capture`, and `Launch` return `ErrNotSupported`.
