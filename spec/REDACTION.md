@@ -61,7 +61,8 @@ redaction scans each unit in its final form, that is, as it would be written to 
 
 - **JSON-aware units** are the members whose structure erga defines: `capsule.json`, `work/task.json`, `work/artifacts.json`, and every `sessions/<session-id>.jsonl` line. each JSON document or JSON Lines record is decoded. the rules run over every decoded string value and every decoded object key, independently. numbers, booleans, and nulls are not scanned. escaped content is decoded before matching, so `AKIA…` and an escaped key block are found.
 - **text units** are every other member, including Markdown task files, other work tree files, and `HANDOFF.md`. the rules run over the bytes as UTF-8 text. other `.json` files are text units, so escape sequences inside them are not decoded; this is a [scanning limitation](#limitation-notice).
-- **names** are scanned as text too: every member path, and the path of every file in included history. a finding in a name cannot be redacted without changing the capsule's structure, so it is [blocking](#outcomes).
+- **names** are scanned as text too: every member path, the path of every file in included history, and every included ref name. a finding in a name cannot be redacted without changing the capsule's structure, so it is [blocking](#outcomes).
+- a name with a finding is never printed as it is. wherever erga would print it, in a finding, an omission entry, a refusal, a warning, or any other diagnostic, on standard output or standard error, it prints the **redacted form** instead: the name with each redacted region replaced by its [marker](#replacement), for example `work/artifacts/[REDACTED:github-token].bin`. names are scanned before any output that could contain them is produced.
 
 a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line longer than 4 MiB, and is at most 512 MiB. a line ends at `LF`. a `CR` immediately before `LF` belongs to the line ending. the 4 MiB line bound equals the normalized session line bound in [AGENT.md](AGENT.md#limits-and-hook-exit-status), so every valid normalized session line is scannable. a whole JSON document other than a JSON Lines record must fit in one 4 MiB bound. scanning streams by line, so memory is bounded by the line limit and the 64 KiB private key window, not by the size of a file.
 
@@ -82,6 +83,7 @@ a unit is **scannable** if it is valid UTF-8, contains no NUL byte, has no line 
 - in a JSON-aware unit, only the affected JSON string token changes: the redacted string is encoded again as a JSON string and replaces the original token. all other bytes of the document or record are kept, so a JSON Lines session keeps one record per line and stays valid JSON. a record without findings is copied byte for byte.
 - a finding in an object key is blocking, not redacted: renaming a key changes the meaning of a record.
 - after redaction, `work/task.json` and `work/artifacts.json` must still validate against their schemas ([CORE.md](CORE.md#task-files)). if one would not, export fails and names the file.
+- a marker can be longer than the text it replaces. after redaction, every record of every included session must still pass the reader checks for normalized sessions in [AGENT.md](AGENT.md#normalized-session), including the line bound. if a record would not, for example because markers push a record of nearly 4 MiB over the bound, export fails with exit code 1, writes no capsule, and the report adds a refusal with the session id, the record's line, and the reason `limit-after-redaction`. erga never truncates, splits, or drops the record.
 - running the rules over redacted output gives no new findings, because any match left on it begins with a marker.
 
 ### order
@@ -118,7 +120,7 @@ the maintainer decision is: "Exclude optional binary artifacts by default. Never
 - **task files** are the files listed in [CORE.md](CORE.md#task-files) other than `artifacts/`: `task.json`, `task.md`, `plan.md`, `decisions.md`, `handoff.md`, and `artifacts.json`. if a task file present in the snapshot is not scannable, export fails with exit code 1 and names the file and the reason. a task file is never omitted.
 - **optional files** are every other work tree file, including everything under `artifacts/`. an optional file that is not scannable is omitted by default. export continues, the report lists the file and the reason, `capsule.json` lists it in `redaction.omitted`, and `HANDOFF.md` lists it among the files not included. the receiver therefore knows that the work snapshot is incomplete.
 - **sessions** are never omitted silently or included unscanned. an opted-in session that is not scannable fails export with exit code 1 and names the session id.
-- the reason is one of `not-text` (invalid UTF-8 or a NUL byte), `line-too-long`, or `too-large`.
+- the reason is one of `not-text` (invalid UTF-8 or a NUL byte), `line-too-long`, or `too-large`. a session can also be refused with `limit-after-redaction` (see [replacement](#replacement)).
 
 ### explicit inclusion
 
@@ -128,7 +130,7 @@ the maintainer decision is: "Exclude optional binary artifacts by default. Never
 - consent is to the exact content. the snapshot is read from a commit, so the path identifies one blob. the warning and the manifest record its SHA-256 digest.
 - consent is given only on the command line. export never prompts for it and reads no configuration for it, so the same command gives the same capsule.
 - a named path that is not in the snapshot, is a task file, is a session, or is scannable is a usage error (exit code 2). this keeps a stale or mistyped consent from passing unnoticed.
-- every file included this way prints a warning on standard error, even with `--json`: `warning: included without scanning: <path> (<size> bytes, sha256 <digest>). it may contain secrets.` the report lists it in `unscanned`, and `capsule.json` lists it in `redaction.unscanned`.
+- every file included this way prints a warning on standard error, even with `--json`: `warning: included without scanning: <path> (<size> bytes, sha256 <digest>). it may contain secrets.` `<path>` is the [redacted form](#scanned-units) if the name has a finding. the report lists it in `unscanned`, and `capsule.json` lists it in `redaction.unscanned`.
 
 ## history
 
@@ -150,7 +152,7 @@ the history encoding is not decided yet ([CAPSULE.md](CAPSULE.md#history)). thes
 
 export always produces a redaction report, on success and on refusal. the report states the rules version, every finding, every omitted file, every file included without scanning, and the limitation notice.
 
-a finding's location never contains matched content. it is the member path or history location and a 1-based line number in the unit as scanned. for a JSON Lines session, the line is the record's line. for a block that spans lines, it is the first line. the report never includes the value, an excerpt, its length, a hash or other derivative of it, or the column of a match. a path or field name that is itself the location of a finding is reported by its position only (for example, the containing commit and `field: "path"`).
+a finding's location never contains matched content. it is the member path or history location and a 1-based line number in the unit as scanned. for a JSON Lines session, the line is the record's line. for a block that spans lines, it is the first line. the report never includes the value, an excerpt, its length, a hash or other derivative of it, or the column of a match. a path or ref name that itself contains a finding is reported in its [redacted form](#scanned-units), with `field: "path"` or `field: "ref"`. the same redacted form is used for that name in `omitted`, `unscanned`, `refusals`, and every warning.
 
 findings are ordered by location: work snapshot and artifact members, `HANDOFF.md`, sessions, `capsule.json`, then history in the order the encoding stores commits. within a unit, by line, then by rule order in the table. members are ordered by path in ascending byte order.
 
@@ -172,7 +174,7 @@ the text form is not a stable interface.
 
 ### JSON form
 
-with `--json`, export writes one JSON object to standard output, on success and on a refusal caused by a blocked finding or by an unscannable task file, session, or history blob. its `redaction` member is the report object. other failures, such as a usage error, an integrity failure, or an I/O error, follow the general rule in [CLI.md](CLI.md#output-and-exit-codes) and write nothing to standard output. the rest of export's JSON result is specified with the capsule CLI ([#154](https://github.com/erga-sh/erga/issues/154)).
+with `--json`, export writes one JSON object to standard output, on success and on a refusal caused by a blocked finding, by an unscannable task file, session, or history blob, or by `limit-after-redaction`. its `redaction` member is the report object. other failures, such as a usage error, an integrity failure, or an I/O error, follow the general rule in [CLI.md](CLI.md#output-and-exit-codes) and write nothing to standard output. the rest of export's JSON result is specified with the capsule CLI ([#154](https://github.com/erga-sh/erga/issues/154)).
 
 ```json
 {
@@ -203,7 +205,7 @@ with `--json`, export writes one JSON object to standard output, on success and 
 | `findings` | every finding, in report order. `path` is a member path, or a path in the commit for history. `commit` is present for history. `field` is present instead of `line` when the finding is in a name, a JSON object key, a commit message (`message`), or a ref name (`ref`); a key finding also has `line` |
 | `omitted` | optional files left out, with `reason` |
 | `unscanned` | files included with `--include-unscanned`, with size and SHA-256 |
-| `refusals` | unscannable content that prevented export: `{ "path" or "session" or "commit", "reason" }` |
+| `refusals` | content that prevented export other than findings: `{ "path" or "session" or "commit", "reason" }`, with `line` for `limit-after-redaction` |
 | `notice` | the limitation notice |
 
 every array is present and may be empty. fields may be added within a major version, as for any JSON output.
@@ -231,7 +233,7 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
 | exit code | redaction outcome |
 |---|---|
 | 0 | the capsule was written. findings may have been redacted and optional files omitted; the report lists them |
-| 1 | no capsule was written: a blocked finding, an unscannable task file, session, or history blob, a schema failure after redaction, or an integrity failure |
+| 1 | no capsule was written: a blocked finding, an unscannable task file, session, or history blob, a schema or session-limit failure after redaction, or an integrity failure |
 | 2 | usage error, including an invalid `--include-unscanned` path |
 | 3 | no erga repository was found |
 
@@ -245,6 +247,8 @@ capsule export uses the codes in [CLI.md](CLI.md#output-and-exit-codes):
   - no leakage: no fixture secret value, and no part of one beyond its fixed rule prefix (such as `ghp_`), appears in standard output, standard error, the report, or the capsule.
   - JSON validity: redacted `capsule.json`, task files, and sessions are valid JSON and JSON Lines, records without findings are byte-identical, and escaped secrets are found.
   - idempotence: rescanning a redacted capsule gives no findings.
+  - secret-bearing names: an optional binary file whose name contains a synthetic token blocks export, and its name appears only in redacted form in the finding, the omission entry, and every warning, in both report forms.
+  - growth: a session record just under the line bound whose markers push it over the bound is refused with `limit-after-redaction` and no capsule is written.
   - overlap: a `PASSWORD=` value that runs into a private key begin marker on the same line is reported under both rules, and one merged marker removes the whole key block and the value.
   - limits: CRLF line endings, invalid UTF-8, NUL bytes, a line over 4 MiB, and an oversized file.
   - binaries: an omitted optional file, an unscannable task file and session that fail export, and `--include-unscanned` with its warning, manifest entry, and usage errors.
