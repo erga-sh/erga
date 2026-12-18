@@ -632,7 +632,7 @@ these properties are testable for every agent and scope:
 
 1. setup validates every target before writing any. a validation error writes nothing.
 2. after approval, setup reads every target again. if one has changed since the proposal was computed, it writes nothing and exits with code 1.
-3. each file is written to a temporary file in the same directory and renamed over the target, so a failed write leaves the original unchanged. an existing file keeps its permissions; a new file gets the user's default permissions. missing parent directories are created only where the adapter spec says so.
+3. each file is written to a temporary file in the same directory and renamed over the target, so a failed write leaves the original unchanged. a new file is never published over a target that another process created after the proposal: setup moves the temporary file with an exclusive rename, or creates a hard link to it where the filesystem has no exclusive rename. on a filesystem that supports neither (for example exFAT on macOS), setup creates the target exclusively and writes the bytes into it directly. it still never overwrites a concurrently created target, but a concurrent reader can briefly see the new file partly written. if that write fails, setup removes the file unless another process has replaced it. an existing file keeps its permissions; a new file gets the user's default permissions. missing parent directories are created only where the adapter spec says so.
 4. if a write fails after other targets were written, setup reports which targets were written and exits with code 1. running setup again completes the change.
 
 ## divergences from Git
