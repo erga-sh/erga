@@ -740,7 +740,7 @@ erga code snapshot rm <ref> [--json]
 
 #### procedure
 
-removal uses only Git's native ref transactions, as specified in [snapshot ref transactions](CODE.md#snapshot-ref-transactions) ([ADR-0010](../docs/adr/0010-code-snapshot-ref-lifecycle.md)).
+removal uses only Git's native ref transactions, as specified in [snapshot ref transactions](CODE.md#snapshot-ref-transactions) ([ADR-0010](../docs/adr/0010-code-snapshot-ref-lifecycle.md)). every Git invocation runs offline with all Git hooks disabled, including `reference-transaction`, so preparing, committing, or aborting the delete runs no hook.
 
 1. confirm that Git and the code repository's ref backend provide the required transaction guarantees. if they do not, exit 1 and change nothing.
 2. read the ref by its exact name, without dereferencing. if it is absent, exit 1 with a diagnostic that names the ref and says it was not found. an unknown ref, a ref that was already removed, and a second run of a successful removal are this same state. if it is a symbolic ref, exit 1, refuse to remove it, and change nothing.

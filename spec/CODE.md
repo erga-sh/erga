@@ -65,6 +65,8 @@ use the code reference's `Erga-Code-Path` relative to the erga repository and it
 
 snapshot removal and capture publication are coordinated per common code repository only through these transactions. linked worktrees and erga repositories that share a code repository use its one ref backend. erga's repository lock does not coordinate them. other Git commands take part only through Git's own ref locks.
 
+every snapshot ref transaction (create, verify, and delete, including a rollback and an abort) must run with all Git hooks disabled, including `reference-transaction`, which Git would otherwise run when a transaction is prepared, committed, or aborted. like capture, a transaction must not run external helpers, must stay [offline](#capture-and-isolation), and must not let inherited Git environment variables redirect it to another repository. if erga cannot ensure that hooks will not run, the operation fails safely as [compatibility and safe failure](#snapshot-ref-transactions) specifies.
+
 every transaction names the exact full ref name and is prepared without dereferencing symbolic refs. while the prepared transaction holds the ref's lock, erga checks the ref's type and aborts on a symbolic ref or an inconclusive check, because an expected object ID alone can also match a symbolic ref's target.
 
 - **create.** after both snapshot layers have been built, create the ref in a prepared transaction with a zero old value, which requires the ref to be absent.
@@ -75,7 +77,7 @@ a concurrent deletion before attachment makes attachment fail. a deletion after 
 
 the ref guard coordinates Git ref updates only. it cannot prevent forced object pruning or file system changes that bypass Git. keep snapshot operations offline and report detected loss.
 
-**compatibility and safe failure.** the implementation must verify these guarantees with native Git on every supported Git version and on both ref backends, `files` and `reftable`, covering linked worktrees, contention, symbolic refs, interruption, and rollback. before writing or deleting a snapshot ref, erga must establish that the installed Git and the code repository's ref backend provide the guarantees above. if they cannot, for example because Git lacks the transaction commands or the backend is not one that erga has verified, the snapshot operation fails safely without changing a ref: capture follows [capture failure in M3](#moving-checkouts-and-failures), and removal exits 1.
+**compatibility and safe failure.** the implementation must verify these guarantees with native Git on every supported Git version and on both ref backends, `files` and `reftable`, covering linked worktrees, contention, symbolic refs, interruption, and rollback. before writing or deleting a snapshot ref, erga must establish that the installed Git and the code repository's ref backend provide the guarantees above, including running the transaction with hooks disabled. if they cannot, for example because Git lacks the transaction commands or the backend is not one that erga has verified, the snapshot operation fails safely without changing a ref: capture follows [capture failure in M3](#moving-checkouts-and-failures), and removal exits 1.
 
 ## retention and cleanup
 
